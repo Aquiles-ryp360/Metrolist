@@ -89,6 +89,88 @@ class LyricsTranslationClient(
         ).map { verifiedModel }
     }
 
+    /**
+     * Exposes the shared structured-completion engine so other features (e.g. DJ mode's BPM second
+     * opinion) can reuse the configured AI provider, key and protocol without duplicating transport.
+     * The returned string is the model's raw JSON content matching [schema].
+     */
+    suspend fun askStructured(
+        provider: String,
+        apiKey: String,
+        baseUrl: String,
+        model: String,
+        systemPrompt: String,
+        userPrompt: String,
+        schemaName: String,
+        schema: JsonObject,
+        maxTokens: Int,
+        temperature: Double = 0.0,
+    ): Result<String> =
+        requestStructuredAi(
+            provider = provider,
+            apiKey = apiKey,
+            baseUrl = baseUrl,
+            model = model,
+            systemPrompt = systemPrompt,
+            userPrompt = userPrompt,
+            schemaName = schemaName,
+            schema = schema,
+            maxTokens = maxTokens,
+            temperature = temperature,
+        )
+
+    /**
+     * Like [askStructured], but lets the model look the answer up on the web when the provider
+     * supports grounding. On Gemini this attaches the google_search tool and returns the plain-text
+     * answer (no JSON schema, which Gemini forbids alongside the tool), so the caller must parse the
+     * value itself. Providers without a grounding path fall back to the structured engine. Used by
+     * DJ mode so tempo (BPM) is searched rather than recalled, which is far more accurate.
+     */
+    suspend fun askGrounded(
+        provider: String,
+        apiKey: String,
+        baseUrl: String,
+        model: String,
+        systemPrompt: String,
+        userPrompt: String,
+        schemaName: String,
+        schema: JsonObject,
+        maxTokens: Int,
+        temperature: Double = 0.0,
+    ): Result<String> {
+        validateAiCredentials(provider, apiKey, model, baseUrl)?.let { return Result.failure(it) }
+        return when (AiProviderPresets.protocolFor(provider, baseUrl, model)) {
+            AiProtocol.GEMINI ->
+                requestGeminiCompatible(
+                    provider,
+                    apiKey,
+                    baseUrl,
+                    model,
+                    systemPrompt,
+                    userPrompt,
+                    schema,
+                    maxTokens,
+                    temperature,
+                    grounded = true,
+                )
+
+            else ->
+                requestStructuredAi(
+                    provider = provider,
+                    apiKey = apiKey,
+                    baseUrl = baseUrl,
+                    model = model,
+                    systemPrompt = systemPrompt,
+                    userPrompt = userPrompt,
+                    schemaName = schemaName,
+                    schema = schema,
+                    maxTokens = maxTokens,
+                    temperature = temperature,
+                    grounded = true,
+                )
+        }
+    }
+
     private suspend fun validateAiCredentials(
         provider: String,
         apiKey: String,
@@ -364,6 +446,7 @@ class LyricsTranslationClient(
         schema: JsonObject,
         maxTokens: Int,
         temperature: Double,
+        grounded: Boolean = false,
         onModelSelected: (String) -> Unit = {},
     ): Result<String> {
         validateAiCredentials(provider, apiKey, model, baseUrl)?.let { return Result.failure(it) }
@@ -410,6 +493,7 @@ class LyricsTranslationClient(
                         schema,
                         maxTokens,
                         temperature,
+                        grounded,
                     ).onSuccess { onModelSelected(selectedModel) }
                 }
             }
@@ -539,7 +623,9 @@ class LyricsTranslationClient(
         schema: JsonObject,
         maxTokens: Int,
         temperature: Double,
+        grounded: Boolean = false,
     ): Result<String> {
+        val isOpenRouter = provider.equals("OpenRouter", ignoreCase = true) || baseUrl.contains("openrouter.ai")
         fun body(
             responseFormat: JsonObject?,
             includeReasoning: Boolean = true,
@@ -562,7 +648,22 @@ class LyricsTranslationClient(
             )
             put("temperature", JsonPrimitive(temperature))
             put("max_tokens", JsonPrimitive(maxTokens))
-            val isOpenRouter = provider.equals("OpenRouter", ignoreCase = true) || baseUrl.contains("openrouter.ai")
+            // OpenRouter enables web search for any model through its "web" plugin. Used by DJ mode so
+            // the tempo is looked up rather than recalled; the lyrics path never sets grounded. A BPM
+            // sits in the top result, so cap results (billed per result) to keep the lookup cheap.
+            if (grounded && isOpenRouter) {
+                put(
+                    "plugins",
+                    JsonArray(
+                        listOf(
+                            buildJsonObject {
+                                put("id", JsonPrimitive("web"))
+                                put("max_results", JsonPrimitive(3))
+                            },
+                        ),
+                    ),
+                )
+            }
             val isKilo = provider.equals("Kilo", ignoreCase = true) || baseUrl.contains("ai-gateway.kilo.ai")
             if (includeReasoning && (isOpenRouter || isKilo)) {
                 put(
@@ -704,6 +805,7 @@ class LyricsTranslationClient(
         schema: JsonObject,
         maxTokens: Int,
         temperature: Double,
+        grounded: Boolean = false,
     ): Result<String> {
         val geminiPreset =
             AiProviderPresets.find("Gemini")
@@ -728,7 +830,7 @@ class LyricsTranslationClient(
                     resolvedBase
                 }
             }
-        val body = buildGeminiRequestBody(systemPrompt, userPrompt, temperature, maxTokens, schema)
+        val body = buildGeminiRequestBody(systemPrompt, userPrompt, temperature, maxTokens, schema, grounded)
         val response =
             httpClient.post(url) {
                 contentType(ContentType.Application.Json)
@@ -752,6 +854,7 @@ class LyricsTranslationClient(
         temperature: Double,
         maxTokens: Int,
         schema: JsonObject,
+        grounded: Boolean = false,
     ): JsonObject =
         buildJsonObject {
             put(
@@ -768,13 +871,20 @@ class LyricsTranslationClient(
                     ),
                 ),
             )
+            // Google rejects responseSchema together with the google_search tool, so a grounded
+            // request drops structured output and the caller parses the answer from plain text.
+            if (grounded) {
+                put("tools", JsonArray(listOf(buildJsonObject { put("google_search", buildJsonObject {}) })))
+            }
             put(
                 "generationConfig",
                 buildJsonObject {
                     put("temperature", JsonPrimitive(temperature))
                     put("maxOutputTokens", JsonPrimitive(maxTokens))
-                    put("responseMimeType", JsonPrimitive("application/json"))
-                    put("responseSchema", geminiSchema(schema))
+                    if (!grounded) {
+                        put("responseMimeType", JsonPrimitive("application/json"))
+                        put("responseSchema", geminiSchema(schema))
+                    }
                 },
             )
         }

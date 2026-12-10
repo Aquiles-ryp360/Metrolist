@@ -1,9 +1,18 @@
 package com.metrolist.desktop.state.playback
 
+import com.metrolist.shared.api.lyrics.LyricsTranslationClient
 import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.model.isPodcast
+import com.metrolist.shared.playback.CrossfadeCurve
+import com.metrolist.shared.playback.DjAiBpmOracle
+import com.metrolist.shared.playback.DjAiCredentials
 import com.metrolist.shared.playback.MusicPlayer
 import com.metrolist.shared.playback.MusicQueue
+import com.metrolist.shared.playback.TempoEstimate
+import com.metrolist.shared.playback.beatmatchSpeed
+import com.metrolist.shared.playback.corroboratedConfidence
+import com.metrolist.shared.playback.djBassSwapGainsDb
+import com.metrolist.shared.playback.djOutgoingHighPassHz
 import com.metrolist.shared.playback.playbackCrossfadeGains
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.youtube.playback.PlaybackResource
@@ -11,12 +20,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.koin.core.context.GlobalContext
 
 internal class DesktopQueueTransitions(
     private val scope: CoroutineScope,
@@ -51,6 +62,15 @@ internal class DesktopQueueTransitions(
     private var preloadInstanceId = 0L
     private var retiredPlaybackInstanceId: Long? = null
 
+    // DJ beatmatch (Phase 2b): tempos measured during preload, and the glide-back after a match.
+    private var outgoingTempo: TempoEstimate? = null
+    private var incomingTempo: TempoEstimate? = null
+    private var beatmatchJob: Job? = null
+    private var appliedBeatmatchSpeed: Float? = null
+
+    // DJ beatmatch (Phase 2, online second opinion): reuses the app's AI engine to corroborate BPM.
+    private val djAiBpmOracle by lazy { DjAiBpmOracle(GlobalContext.get().get<LyricsTranslationClient>()) }
+
     fun retireCurrentPlayback() {
         retiredPlaybackInstanceId = player.currentPlaybackInstanceId
         pendingEof = false
@@ -68,6 +88,11 @@ internal class DesktopQueueTransitions(
         preloadResource = null
         preloadInstanceId = 0L
         player.cancelNext()
+        beatmatchJob?.cancel()
+        beatmatchJob = null
+        outgoingTempo = null
+        incomingTempo = null
+        appliedBeatmatchSpeed = null
         resetCrossfade()
         pendingEof = false
     }
@@ -199,10 +224,47 @@ internal class DesktopQueueTransitions(
                 preloadSong = next
                 preloadResource = resource
                 preloadToken = token
-                if (!gapless && Settings.shared.crossfadeEnabled && fadeDurationMs > 0L) {
+                outgoingTempo = null
+                incomingTempo = null
+                if (!gapless && (Settings.shared.crossfadeEnabled || Settings.shared.djModeEnabled) && fadeDurationMs > 0L) {
                     crossfadeJob = launch { crossfade(next, resource, token, fadeDurationMs) }
                 }
+                if (Settings.shared.djModeEnabled) {
+                    // Measure tempo off the critical path: the blend is already armed above, so this
+                    // never delays when the incoming track starts. It only has to finish before the
+                    // fade window is reached; if it does not, crossfade() falls back to a normal blend.
+                    val outgoingResource = player.currentPlaybackResource.value
+                    val outgoingSong = player.currentSong.value
+                    launch {
+                        incomingTempo = player.analyzeTempo(resource, startMs = 15_000L, windowMs = 30_000L)
+                        outgoingTempo = outgoingResource?.let { player.analyzeTempo(it, startMs = 15_000L, windowMs = 30_000L) }
+                        // Online second opinion: when AI is configured, ask it each track's BPM and
+                        // raise the offline confidence where they agree, so the beatmatch gate below
+                        // can trust tracks the DSP measured correctly but scored conservatively.
+                        Settings.shared.djAiCredentials()?.let { credentials ->
+                            incomingTempo = incomingTempo?.corroborate(resource.videoId, next, credentials)
+                            if (outgoingResource != null && outgoingSong != null) {
+                                outgoingTempo = outgoingTempo?.corroborate(outgoingResource.videoId, outgoingSong, credentials)
+                            }
+                        }
+                    }
+                }
             }
+    }
+
+    private suspend fun TempoEstimate.corroborate(
+        videoId: String,
+        song: SongItem,
+        credentials: DjAiCredentials,
+    ): TempoEstimate {
+        val artist = song.artists.joinToString(", ") { it.name }.ifBlank { null }
+        val aiBpm = runCatching { djAiBpmOracle.bpmFor(videoId, song.title, artist, credentials) }.getOrNull()
+        val boosted = corroboratedConfidence(this, aiBpm)
+        println(
+            "[DJ-AI] ${song.title}: DSP=${bpm.toInt()}bpm conf ${(confidence * 100).toInt()}% | " +
+                "AI=${aiBpm?.toInt() ?: "?"} -> conf ${(boosted * 100).toInt()}%",
+        )
+        return copy(confidence = boosted)
     }
 
     private suspend fun crossfade(
@@ -226,6 +288,22 @@ internal class DesktopQueueTransitions(
         player.isCrossfading = true
         video.stopVideo()
         player.setNextVolume(0f)
+        appliedBeatmatchSpeed = null
+        if (Settings.shared.djModeEnabled) {
+            player.setTransitionLowGain(djBassSwapGainsDb(0f).first)
+            player.setNextLowGain(djBassSwapGainsDb(0f).second)
+            // Beatmatch only when both tracks have a confidently steady beat and close-enough tempos.
+            val out = outgoingTempo
+            val inc = incomingTempo
+            if (out != null && inc != null && out.confidence >= DJ_BEAT_CONFIDENCE && inc.confidence >= DJ_BEAT_CONFIDENCE) {
+                val speed = beatmatchSpeed(out.bpm, inc.bpm)
+                if (speed != null) {
+                    player.setNextPlaybackSpeed(speed)
+                    appliedBeatmatchSpeed = speed
+                    println("[DJ-MATCH] outgoing=${out.bpm.toInt()} incoming=${inc.bpm.toInt()} -> incoming speed ${"%.3f".format(speed)}")
+                }
+            }
+        }
         if (!player.startNextPlayback(token)) {
             abortCrossfade()
             return
@@ -242,9 +320,16 @@ internal class DesktopQueueTransitions(
             val sampledPlaying = player.isPlaying.value
             progress = maxOf(progress, clock.sample(sampledPosition, player.playbackSpeed.value, sampledPlaying, pendingEof))
             if (sampledPlaying || pendingEof) {
-                val (outgoingGain, incomingGain) = playbackCrossfadeGains(progress)
+                val curve = if (Settings.shared.djModeEnabled) CrossfadeCurve.EQUAL_POWER else CrossfadeCurve.SMOOTH
+                val (outgoingGain, incomingGain) = playbackCrossfadeGains(progress, curve)
                 player.setTransitionVolume(outgoingGain * 100f)
                 player.setNextVolume(incomingGain * 100f)
+                if (Settings.shared.djModeEnabled) {
+                    val (outLowDb, inLowDb) = djBassSwapGainsDb(progress)
+                    player.setTransitionLowGain(outLowDb)
+                    player.setNextLowGain(inLowDb)
+                    player.setTransitionHighPass(djOutgoingHighPassHz(progress))
+                }
             }
             if (progress < 1f) {
                 combine(
@@ -279,7 +364,18 @@ internal class DesktopQueueTransitions(
         onSongChanged(next, resource, originalSong?.id)
         player.setTransitionVolume(100f)
         player.setNextVolume(0f)
+        player.setTransitionLowGain(0f)
+        player.setNextLowGain(0f)
+        player.setTransitionHighPass(0f)
         player.setCrossfadeSampling(null)
+        // The beatmatched track is now current; ease it back from the matched tempo to the real one.
+        appliedBeatmatchSpeed?.let { matched ->
+            beatmatchJob?.cancel()
+            beatmatchJob = scope.launch { glideBeatmatchBack(matched, player.userPlaybackSpeed()) }
+        }
+        appliedBeatmatchSpeed = null
+        outgoingTempo = null
+        incomingTempo = null
         isCrossfading = false
         player.isCrossfading = false
         originalSong = null
@@ -288,9 +384,34 @@ internal class DesktopQueueTransitions(
         pendingEof = false
     }
 
+    // Eases the (now current) track from its blend-matched speed back to the user's speed over [durationMs].
+    private suspend fun glideBeatmatchBack(
+        from: Float,
+        to: Float,
+        durationMs: Long = 3_000L,
+    ) {
+        if (from == to) {
+            player.setCurrentPlaybackSpeedTransient(to)
+            return
+        }
+        val steps = 30
+        val stepMs = (durationMs / steps).coerceAtLeast(1L)
+        for (i in 1..steps) {
+            if (!currentCoroutineContext().isActive) return
+            val t = i.toFloat() / steps
+            val eased = t * t * (3f - 2f * t)
+            player.setCurrentPlaybackSpeedTransient(from + (to - from) * eased)
+            delay(stepMs)
+        }
+        player.setCurrentPlaybackSpeedTransient(to)
+    }
+
     private fun resetCrossfade() {
         isCrossfading = false
         player.isCrossfading = false
+        player.setTransitionLowGain(0f)
+        player.setNextLowGain(0f)
+        player.setTransitionHighPass(0f)
         player.setCrossfadeSampling(null)
         crossfadeJob = null
         originalSong?.let { player.setCurrentSong(it, originalResource) }
@@ -312,6 +433,9 @@ internal class DesktopQueueTransitions(
         }
     }
 }
+
+// Minimum detector confidence on BOTH tracks before DJ mode will beatmatch; below it, a plain blend.
+private const val DJ_BEAT_CONFIDENCE = 0.5f
 
 internal fun desktopRemainingOutputMs(
     positionMs: Long,

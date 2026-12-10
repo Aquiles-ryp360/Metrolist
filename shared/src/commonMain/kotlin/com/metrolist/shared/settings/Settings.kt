@@ -237,6 +237,7 @@ import com.metrolist.shared.model.LyricsProvider
 import com.metrolist.shared.model.PlaylistPickerSort
 import com.metrolist.shared.model.PlaylistSongSort
 import com.metrolist.shared.model.SortDirection
+import com.metrolist.shared.playback.DjAiCredentials
 import com.metrolist.shared.playback.SleepTimerDefaults
 import com.metrolist.shared.update.ReleaseVersion
 import com.metrolist.shared.youtube.playback.PlaybackNetworkState
@@ -521,6 +522,43 @@ class Settings(
     var crossfadeEnabled by preference(false)
     var crossfadeDuration by preference(10f)
     var crossfadeGapless by preference(true)
+    var djModeEnabled by preference(false)
+    var djBlendDuration by preference(12f)
+    var djAiEnabled by preference(false)
+    var djAiProvider by preference("")
+    var djAiApiKey by preference("")
+    var djAiModel by preference("")
+
+    /**
+     * DJ mode (Phase 2, online second opinion): resolves which AI credentials the DJ uses to
+     * corroborate the offline BPM. A dedicated [djAiProvider] with its own [djAiApiKey] takes
+     * precedence; otherwise (blank provider) the DJ shares whatever AI the user configured for
+     * lyrics translation. Returns null when the second opinion is off or no usable key is available.
+     */
+    fun djAiCredentials(): DjAiCredentials? {
+        if (!djAiEnabled) return null
+        djAiProvider.takeIf(String::isNotBlank)?.let { providerId ->
+            val preset = AiProviderPresets.find(providerId) ?: return null
+            val key = djAiApiKey.takeIf(String::isNotBlank) ?: return null
+            return DjAiCredentials(preset.id, key, preset.endpoint, djAiModelOrDefault(preset.id, preset.defaultModel))
+        }
+        val (key, baseUrl) = lyricsAiCredentials(lyricsAiProvider)
+        if (key.isBlank()) return null
+        return DjAiCredentials(lyricsAiProvider, key, baseUrl, djAiModelOrDefault(lyricsAiProvider, lyricsAiModel))
+    }
+
+    /**
+     * The DJ's tempo-lookup model: the one the user picked ([djAiModel]) if any, else a capable
+     * default on Gemini (so BPM answers are web-searched, not recalled), else the provider's own
+     * default. Kept separate from the lyrics model so the DJ can run a stronger model than lyrics.
+     */
+    private fun djAiModelOrDefault(
+        provider: String,
+        fallback: String,
+    ): String {
+        djAiModel.takeIf(String::isNotBlank)?.let { return it }
+        return if (provider.contains("gemini", ignoreCase = true)) AiProviderPresets.DEFAULT_DJ_GEMINI_MODEL else fallback
+    }
     var sponsorBlockEnabled by preference(SponsorBlockEnabledKey, false)
     var skipSilence by preference(false)
     var skipSilenceInstant by preference(false)

@@ -4,8 +4,11 @@ import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.settings.LoudnessLevel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.nextDown
 import kotlin.math.pow
+import kotlin.math.sin
 
 data class PlaybackCrossfadeState<T>(
     val nextSong: T,
@@ -108,12 +111,70 @@ fun playbackCrossfadeDurationMs(
     return minOf(configuredDurationMs.coerceIn(0L, 15_000L), outgoingDurationMs.coerceAtLeast(0L), incomingDurationMs.coerceAtLeast(0L))
 }
 
-fun playbackCrossfadeGains(progress: Float): Pair<Float, Float> {
+// How the outgoing and incoming gains are shaped across a transition.
+// SMOOTH is the stock complementary smootherstep fade. EQUAL_POWER keeps the
+// combined acoustic power roughly constant through the blend, as a DJ crossfader
+// does, so the mix does not dip in the middle. DJ mode selects EQUAL_POWER.
+enum class CrossfadeCurve {
+    SMOOTH,
+    EQUAL_POWER,
+}
+
+fun playbackCrossfadeGains(
+    progress: Float,
+    curve: CrossfadeCurve = CrossfadeCurve.SMOOTH,
+): Pair<Float, Float> {
     if (!progress.isFinite() || progress <= 0f) return 1f to 0f
     if (progress >= 1f) return 0f to 1f
     val t = progress.coerceIn(0f, 1f)
-    val shaped = t * t * t * (t * (t * 6f - 15f) + 10f)
-    return (1f - shaped).coerceAtLeast(0f) to shaped.coerceAtMost(1f.nextDown())
+    return when (curve) {
+        CrossfadeCurve.SMOOTH -> {
+            val shaped = t * t * t * (t * (t * 6f - 15f) + 10f)
+            (1f - shaped).coerceAtLeast(0f) to shaped.coerceAtMost(1f.nextDown())
+        }
+        CrossfadeCurve.EQUAL_POWER -> {
+            val angle = t * (PI.toFloat() / 2f)
+            cos(angle).coerceIn(0f, 1f) to sin(angle).coerceIn(0f, 1f.nextDown())
+        }
+    }
+}
+
+// DJ bass swap: the outgoing track keeps its low end through the first part of the
+// blend and then loses it, while the incoming track enters with its bass cut and only
+// gains it in the second half, so two full basslines never overlap. Returns the low-shelf
+// gain in dB for (outgoing, incoming); 0 dB means full bass.
+fun djBassSwapGainsDb(
+    progress: Float,
+    cutDb: Float = 20f,
+): Pair<Float, Float> {
+    if (!progress.isFinite()) return 0f to -cutDb
+    val p = progress.coerceIn(0f, 1f)
+    val outgoingLowDb = -cutDb * smoothRamp(p, 0.30f, 0.80f)
+    val incomingLowDb = -cutDb * (1f - smoothRamp(p, 0.45f, 0.95f))
+    return outgoingLowDb to incomingLowDb
+}
+
+// DJ "filter out": the high-pass cutoff (Hz) applied to the outgoing track during the second
+// half of the blend, so it thins and lifts away as it leaves. 0 means no filter.
+fun djOutgoingHighPassHz(
+    progress: Float,
+    maxHz: Float = 500f,
+    startAt: Float = 0.5f,
+): Float {
+    if (!progress.isFinite()) return 0f
+    val r = smoothRamp(progress.coerceIn(0f, 1f), startAt, 1f)
+    return if (r <= 0f) 0f else 30f + (maxHz - 30f) * r
+}
+
+private fun smoothRamp(
+    x: Float,
+    start: Float,
+    end: Float,
+): Float {
+    if (x <= start) return 0f
+    if (x >= end) return 1f
+    val t = (x - start) / (end - start)
+    return t * t * (3f - 2f * t)
 }
 
 fun playbackNormalizationGain(

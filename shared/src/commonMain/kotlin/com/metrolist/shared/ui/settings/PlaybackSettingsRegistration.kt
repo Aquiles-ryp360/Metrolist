@@ -14,6 +14,7 @@ package com.metrolist.shared.ui.settings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.runtime.Composable
+import com.metrolist.shared.api.lyrics.AiProviderPresets
 import com.metrolist.shared.generated.resources.*
 import com.metrolist.shared.settings.KeepScreenOnMode
 import com.metrolist.shared.settings.LoudnessLevel
@@ -291,6 +292,113 @@ internal fun SettingsUiRegistryBuilder.registerPlaybackSettings(host: SharedSett
             ) {
                 settings.crossfadeGapless = it
                 host.onSettingChanged(SettingsChangeEffect.AUDIO, null)
+            }
+            switch(
+                id = "djModeEnabled",
+                title = stringResource(Res.string.dj_mode),
+                description = stringResource(Res.string.dj_mode_desc),
+                checked = settings.djModeEnabled,
+            ) {
+                settings.djModeEnabled = it
+                host.onSettingChanged(SettingsChangeEffect.AUDIO, null)
+            }
+            inlineSlider(
+                id = "djBlendDuration",
+                title = stringResource(Res.string.dj_blend_duration),
+                valueLabel =
+                    pluralStringResource(
+                        Res.plurals.seconds,
+                        settings.djBlendDuration.roundToInt(),
+                        settings.djBlendDuration.roundToInt(),
+                    ),
+                value = settings.djBlendDuration,
+                defaultValue = settings.defaultValue(settings::djBlendDuration),
+                range = 4f..15f,
+                steps = 10,
+                enabled = settings.djModeEnabled,
+            ) {
+                settings.djBlendDuration = it.roundToInt().toFloat()
+                host.onSettingChanged(SettingsChangeEffect.AUDIO, null)
+            }
+            switch(
+                id = "djAiEnabled",
+                title = stringResource(Res.string.dj_ai),
+                description = stringResource(Res.string.dj_ai_desc),
+                checked = settings.djAiEnabled,
+                enabled = settings.djModeEnabled,
+            ) {
+                settings.djAiEnabled = it
+            }
+            // Ordered best-first by capability for this factual lookup; "Shared" reuses the
+            // lyrics-translation AI. Gemini is the tested default and has a free tier.
+            val djAiProviderChoices =
+                listOf(
+                    SettingsChoice("", stringResource(Res.string.dj_ai_shared)),
+                    SettingsChoice("Gemini", lyricsAiProviderLabel("Gemini")),
+                    SettingsChoice("OpenRouter", lyricsAiProviderLabel("OpenRouter")),
+                    SettingsChoice("Anthropic", lyricsAiProviderLabel("Anthropic")),
+                    SettingsChoice("OpenAI-compatible", lyricsAiProviderLabel("OpenAI-compatible")),
+                    SettingsChoice("XAi", lyricsAiProviderLabel("XAi")),
+                    SettingsChoice("DeepSeek", lyricsAiProviderLabel("DeepSeek")),
+                    SettingsChoice("Mistral", lyricsAiProviderLabel("Mistral")),
+                    SettingsChoice("Perplexity", lyricsAiProviderLabel("Perplexity")),
+                )
+            choice(
+                id = "djAiProvider",
+                title = stringResource(Res.string.dj_ai_provider),
+                description = stringResource(Res.string.dj_ai_provider_desc),
+                valueLabel = djAiProviderChoices.firstOrNull { it.id == settings.djAiProvider }?.label,
+                choices = djAiProviderChoices,
+                selectedChoiceId = settings.djAiProvider,
+                enabled = settings.djModeEnabled && settings.djAiEnabled,
+            ) {
+                // A model saved for one provider is meaningless for another, so reset to Automatic.
+                settings.djAiModel = ""
+                settings.djAiProvider = it
+            }
+            text(
+                id = "djAiApiKey",
+                title = stringResource(Res.string.dj_ai_api_key),
+                description = stringResource(Res.string.dj_ai_api_key_desc),
+                value = settings.djAiApiKey,
+                placeholder = stringResource(Res.string.dj_ai_api_key_placeholder),
+                secret = true,
+                enabled = settings.djModeEnabled && settings.djAiEnabled && settings.djAiProvider.isNotBlank(),
+            ) {
+                settings.djAiApiKey = it
+            }
+            // When Shared, the DJ borrows the lyrics provider; otherwise it uses the dedicated one.
+            // Both reach the same dynamic catalog, so the model list is populated from the API.
+            val djProviderId = settings.djAiProvider.ifBlank { settings.lyricsAiProvider }
+            val djPreset = AiProviderPresets.find(djProviderId)
+            if (djPreset != null && djPreset.isAi) {
+                val (djModelKey, djModelUrl) =
+                    if (settings.djAiProvider.isBlank()) {
+                        settings.lyricsAiCredentials(djProviderId)
+                    } else {
+                        settings.djAiApiKey to djPreset.endpoint
+                    }
+                val djModelsReady =
+                    settings.djModeEnabled && settings.djAiEnabled &&
+                        (djModelKey.isNotBlank() || djPreset.publicModelList || djPreset.keyless)
+                custom(
+                    id = "djAiModel",
+                    title = stringResource(Res.string.dj_ai_model),
+                    description = stringResource(Res.string.dj_ai_model_desc),
+                    enabled = djModelsReady,
+                ) {
+                    AiModelPicker(
+                        title = stringResource(Res.string.dj_ai_model),
+                        description = stringResource(Res.string.dj_ai_model_desc),
+                        preset = djPreset,
+                        model = settings.djAiModel,
+                        apiKey = djModelKey,
+                        baseUrl = djModelUrl,
+                        allowBlank = true,
+                        blankLabel = stringResource(Res.string.automatic),
+                        enabled = djModelsReady,
+                    ) { settings.djAiModel = it }
+                }
             }
         }
         group("queue", stringResource(Res.string.queue)) {

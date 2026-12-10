@@ -3138,6 +3138,32 @@
     <string name="crossfade_gapless">Disable for gapless albums</string>
     <!-- Translators: Supporting text beneath the crossfade gapless option in the settings. -->
     <string name="crossfade_gapless_desc">Don\u0027t crossfade if the album is gapless</string>
+    <!-- Translators: Toggle label for DJ mode in the settings; blends tracks continuously like a DJ. -->
+    <string name="dj_mode">DJ mode</string>
+    <!-- Translators: Supporting text beneath the DJ mode option in the settings. -->
+    <string name="dj_mode_desc">Blend tracks continuously with a longer, equal-power transition</string>
+    <!-- Translators: Option or section label for the DJ mode blend length in the settings. -->
+    <string name="dj_blend_duration">Blend length</string>
+    <!-- Translators: Toggle label for the DJ mode AI second opinion in the settings. -->
+    <string name="dj_ai">AI assist</string>
+    <!-- Translators: Supporting text beneath the DJ mode AI assist option in the settings. -->
+    <string name="dj_ai_desc">Ask an AI for each track\'s tempo to confirm the detected beat before matching. Uses your lyrics-translation AI unless you pick a dedicated provider below.</string>
+    <!-- Translators: Label for the DJ AI provider dropdown in the settings. -->
+    <string name="dj_ai_provider">AI provider</string>
+    <!-- Translators: Supporting text beneath the DJ AI provider dropdown in the settings. -->
+    <string name="dj_ai_provider_desc">Which AI answers the DJ\'s tempo questions, most capable first. Gemini is tested and has a free tier. Keep Shared to reuse your lyrics AI.</string>
+    <!-- Translators: First DJ AI provider option; reuses the AI configured for lyrics translation. -->
+    <string name="dj_ai_shared">Shared (lyrics AI)</string>
+    <!-- Translators: Label for the dedicated DJ AI API key field in the settings. -->
+    <string name="dj_ai_api_key">API key</string>
+    <!-- Translators: Supporting text beneath the dedicated DJ AI key field in the settings. -->
+    <string name="dj_ai_api_key_desc">Key for the chosen provider. Stored on this device.</string>
+    <!-- Translators: Placeholder shown in the empty DJ AI key field. -->
+    <string name="dj_ai_api_key_placeholder">Paste API key</string>
+    <!-- Translators: Label for the DJ AI model picker in the settings. -->
+    <string name="dj_ai_model">AI model</string>
+    <!-- Translators: Supporting text beneath the DJ AI model picker in the settings. -->
+    <string name="dj_ai_model_desc">Which model looks up the tempo. On OpenRouter and Gemini the answer is web-searched, so a capable model is more accurate. Automatic picks a tested default.</string>
 
     <!-- Romanization Settings -->
     <!-- Translators: Option to show translations included with lyrics. -->

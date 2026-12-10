@@ -110,6 +110,7 @@ import com.metrolist.shared.youtube.playback.JvmPlaybackNetworkMonitor
 import com.metrolist.shared.youtube.playback.PlaybackErrorMessages
 import com.metrolist.shared.youtube.playback.PlaybackEventKind
 import com.metrolist.shared.youtube.playback.PlaybackEventLog
+import kotlin.math.roundToInt
 import com.metrolist.shared.youtube.playback.PlaybackNetworkStateStore
 import com.metrolist.shared.youtube.playback.PlaybackResource
 import com.metrolist.shared.youtube.playback.WebPoTokenHealth
@@ -820,6 +821,12 @@ object PlayerState {
     var previousVolume by Settings.shared::previousVolume
     var crossfadeEnabled by Settings.shared::crossfadeEnabled
     var crossfadeDuration by Settings.shared::crossfadeDuration
+    var djModeEnabled by Settings.shared::djModeEnabled
+    var djBlendDuration by Settings.shared::djBlendDuration
+
+    // DJ "ending eye": the analyzed blend length for the current track, or null to use djBlendDuration.
+    private var djEndingVideoId: String? = null
+    private var djEndingBlendMs: Long? = null
     val isCrossfading: Boolean get() = transitions.isCrossfading
     private val transitions by lazy {
         DesktopQueueTransitions(
@@ -2168,7 +2175,7 @@ object PlayerState {
                 player.playbackSpeed,
                 snapshotFlow {
                     Triple(
-                        crossfadeEnabled to crossfadeDuration,
+                        Triple(crossfadeEnabled to crossfadeDuration, djModeEnabled, djBlendDuration),
                         Settings.shared.crossfadeGapless to repeatMode,
                         Triple(sleepTimerStopAfterCurrentSong, sleepTimerFadeOut, deviceConnect.isActive),
                     )
@@ -2194,13 +2201,21 @@ object PlayerState {
                     }
                     val gapless =
                         Settings.shared.crossfadeGapless && songsShareAlbum(currentTrack, next)
+                    // DJ mode drives its own blend even when the plain crossfade is off,
+                    // and uses its own, typically longer, blend length.
+                    val blendActive = crossfadeEnabled || djModeEnabled
+                    val blendDurationSeconds = if (djModeEnabled) djBlendDuration else crossfadeDuration
+                    // DJ "ending eye": use the analyzed blend for the current track (short for a cold
+                    // stop, longer for an outro); otherwise the configured length.
+                    val blendOverrideMs = djEndingBlendMs?.takeIf { djModeEnabled && djEndingVideoId == currentTrack?.id }
+                    val configuredBlendMs = blendOverrideMs ?: (blendDurationSeconds * 1000f).toLong()
                     val threshold =
-                        if (crossfadeEnabled) {
+                        if (blendActive) {
                             playbackCrossfadeDurationMs(
                                 enabled = true,
                                 preserveSameAlbumGapless = Settings.shared.crossfadeGapless,
                                 sameAlbum = gapless,
-                                configuredDurationMs = (crossfadeDuration * 1000f).toLong(),
+                                configuredDurationMs = configuredBlendMs,
                                 outgoingDurationMs = (dur / speed).toLong(),
                                 incomingDurationMs = ((next.duration?.times(1000L) ?: dur) / speed).toLong(),
                             )
@@ -2213,6 +2228,36 @@ object PlayerState {
                     ) {
                         transitions.nearEnd(next, gapless, threshold)
                     }
+                }
+        }
+
+        scope.launch {
+            combine(player.currentPlaybackResource, snapshotFlow { djModeEnabled }) { resource, dj -> resource to dj }
+                .distinctUntilChanged()
+                .collectLatest { (resource, dj) ->
+                    djEndingVideoId = null
+                    djEndingBlendMs = null
+                    if (!dj || resource == null) return@collectLatest
+                    // Phase 2a: detect tempo (detection only, no audio change) so BPM accuracy can be validated.
+                    val tempo = player.analyzeTempo(resource, startMs = 15_000L, windowMs = 30_000L)
+                    val beatSummary =
+                        tempo?.let { "${it.bpm.roundToInt()} BPM, confidence ${(it.confidence * 100).roundToInt()}%" }
+                            ?: "no steady beat"
+                    // Temporary 2a diagnostic: echo to stdout so detection can be validated from the run log.
+                    println("[DJ-BPM] ${currentTrack?.title ?: resource.videoId}: $beatSummary")
+                    PlaybackEventLog.info(
+                        PlaybackEventKind.PLAYER,
+                        "DJ beat analysis: $beatSummary",
+                        videoId = resource.videoId,
+                    )
+                    val suggestion =
+                        player.analyzeEnding(
+                            resource,
+                            windowMs = 20_000L,
+                            maxBlendMs = (djBlendDuration * 1000f).toLong(),
+                        ) ?: return@collectLatest
+                    djEndingVideoId = resource.videoId
+                    djEndingBlendMs = suggestion.blendMs
                 }
         }
 

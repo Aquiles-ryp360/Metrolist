@@ -16,6 +16,7 @@ import com.metrolist.shared.playback.ffmpeg.AudioPlayerFailureSource
 import com.metrolist.shared.playback.ffmpeg.AudioRenderer
 import com.metrolist.shared.playback.ffmpeg.DirectPlaybackCache
 import com.metrolist.shared.playback.ffmpeg.Frame
+import com.metrolist.shared.playback.ffmpeg.AudioDecoder
 import com.metrolist.shared.playback.ffmpeg.HttpRangeInputStream
 import com.metrolist.shared.playback.ffmpeg.SabrInputStream
 import com.metrolist.shared.playback.ffmpeg.directMediaHttpClient
@@ -976,6 +977,21 @@ class MusicPlayer(
         }
     }
 
+    /** DJ bass swap: low-shelf gain (dB) for the outgoing (current) player. */
+    fun setTransitionLowGain(db: Float) {
+        synchronized(playerLock) { audioPlayer.setTransitionLowShelfDb(db.toDouble()) }
+    }
+
+    /** DJ bass swap: low-shelf gain (dB) for the incoming (next) player. */
+    fun setNextLowGain(db: Float) {
+        synchronized(playerLock) { nextPlayer?.setTransitionLowShelfDb(db.toDouble()) }
+    }
+
+    /** DJ "filter out": high-pass cutoff (Hz) for the outgoing (current) player. */
+    fun setTransitionHighPass(hz: Float) {
+        synchronized(playerLock) { audioPlayer.setTransitionHighPassHz(hz.toDouble()) }
+    }
+
     fun setSleepTimerGain(gain: Float) {
         synchronized(playerLock) {
             sleepTimerGain = gain.coerceIn(0f, 1f)
@@ -1041,6 +1057,24 @@ class MusicPlayer(
             sampleChanges.trySend(Unit)
         }
     }
+
+    /** DJ beatmatch: playback speed for ONLY the incoming (next) player; leaves the user setting untouched. */
+    fun setNextPlaybackSpeed(speed: Float) {
+        if (!speed.isFinite() || speed !in 0.5f..2f) return
+        synchronized(playerLock) { nextPlayer?.setPlaybackSpeed(speed) }
+    }
+
+    /** DJ beatmatch glide: transient speed for the current player while easing back, without changing the user setting. */
+    fun setCurrentPlaybackSpeedTransient(speed: Float) {
+        if (!speed.isFinite() || speed !in 0.5f..2f) return
+        synchronized(playerLock) {
+            audioPlayer.setPlaybackSpeed(speed)
+            sampleChanges.trySend(Unit)
+        }
+    }
+
+    /** The user-configured playback speed (the glide target after a beatmatched transition). */
+    fun userPlaybackSpeed(): Float = _playbackSpeed.value
 
     fun setQueue(
         songs: List<SongItem>,
@@ -1920,6 +1954,107 @@ class MusicPlayer(
             ?.coerceIn(1L, Int.MAX_VALUE.toLong() - 8L)
             ?.toInt()
             ?: 1
+
+    /**
+     * DJ mode "ending eye": decodes the final [windowMs] of [resource] off the playback path
+     * and classifies how the track ends, so the blend length can match an outro or a cold stop.
+     * Reuses the same stream construction as playback. Returns null on any failure, so the caller
+     * falls back to the configured blend length.
+     */
+    // Opens a throwaway decoder for off-path analysis, reusing playback's stream construction.
+    private fun openProbeDecoder(resource: PlaybackResource): Pair<AudioDecoder, java.io.InputStream?>? {
+        val sabr = resource.sabrInputStream()
+        val direct = if (sabr == null) resource.httpRangeInputStream() else null
+        val input = sabr ?: direct
+        return try {
+            val decoder =
+                when {
+                    sabr != null -> AudioDecoder(sabr, resource.maximumSabrInputSize())
+                    direct != null -> AudioDecoder(direct, resource.maximumDirectInputSize())
+                    else -> AudioDecoder(resource.url, resource.headers)
+                }
+            decoder to input
+        } catch (_: Throwable) {
+            runCatching { input?.close() }
+            null
+        }
+    }
+
+    /**
+     * DJ mode (Phase 2a): decodes a [windowMs] window of [resource] starting near [startMs] and
+     * estimates its tempo. Detection only; it does not change playback. Returns null on failure
+     * or when no steady beat is found.
+     */
+    suspend fun analyzeTempo(
+        resource: PlaybackResource,
+        startMs: Long,
+        windowMs: Long,
+    ): TempoEstimate? =
+        withContext(Dispatchers.IO) {
+            val opened = openProbeDecoder(resource) ?: return@withContext null
+            val (decoder, input) = opened
+            try {
+                val durationMs = decoder.duration.takeIf { it > 0L } ?: return@withContext null
+                val start = startMs.coerceIn(0L, (durationMs - 2_000L).coerceAtLeast(0L))
+                decoder.seekTo(start)
+                val endAt = (start + windowMs).coerceAtMost(durationMs)
+                val blocks = ArrayList<ByteArray>()
+                var frames = 0
+                while (frames < 8_000 && (decoder.lastDecodedPtsMs ?: start) < endAt) {
+                    val pcm = decoder.readPCMFrame() ?: break
+                    blocks.add(pcm)
+                    frames++
+                }
+                val onset = onsetEnvelopePcm16(blocks, decoder.audioChannels, decoder.sampleRate) ?: return@withContext null
+                detectTempo(onset, hopMs = 10)
+            } catch (_: Throwable) {
+                null
+            } finally {
+                runCatching { decoder.close() }
+                runCatching { input?.close() }
+            }
+        }
+
+    suspend fun analyzeEnding(
+        resource: PlaybackResource,
+        windowMs: Long,
+        maxBlendMs: Long,
+    ): DjEndingSuggestion? =
+        withContext(Dispatchers.IO) {
+            val blockMs = 100
+            val maxFrames = 6_000
+            val sabr = resource.sabrInputStream()
+            val direct = if (sabr == null) resource.httpRangeInputStream() else null
+            val input = sabr ?: direct
+            var decoder: AudioDecoder? = null
+            try {
+                decoder =
+                    when {
+                        sabr != null -> AudioDecoder(sabr, resource.maximumSabrInputSize())
+                        direct != null -> AudioDecoder(direct, resource.maximumDirectInputSize())
+                        else -> AudioDecoder(resource.url, resource.headers)
+                    }
+                val durationMs = decoder.duration.takeIf { it > 0L } ?: return@withContext null
+                if (durationMs < windowMs + 5_000L) return@withContext null
+                decoder.seekTo((durationMs - windowMs).coerceAtLeast(0L))
+                val blocks = ArrayList<ByteArray>()
+                var frames = 0
+                while (frames < maxFrames) {
+                    val pcm = decoder.readPCMFrame() ?: break
+                    blocks.add(pcm)
+                    frames++
+                }
+                val levels =
+                    pcm16RmsEnvelope(blocks, decoder.audioChannels, decoder.sampleRate, blockMs)
+                        ?: return@withContext null
+                suggestDjBlend(levels, blockMs, maxBlendMs = maxBlendMs)
+            } catch (_: Throwable) {
+                null
+            } finally {
+                runCatching { decoder?.close() }
+                runCatching { input?.close() }
+            }
+        }
 
     private data class RecoveryReportingFloor(
         val playbackInstanceId: Long,

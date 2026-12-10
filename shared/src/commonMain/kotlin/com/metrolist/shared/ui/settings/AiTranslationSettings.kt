@@ -192,10 +192,11 @@ internal fun AiModelPicker(
     allowBlank: Boolean,
     enabled: Boolean = true,
     freeOnly: Boolean = false,
+    blankLabel: String? = null,
     onSelected: (String) -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
-    val blankLabel = stringResource(Res.string.ai_model_same_as_translation)
+    val blankLabel = blankLabel ?: stringResource(Res.string.ai_model_same_as_translation)
     AiPickerRow(
         title,
         model.ifBlank { if (allowBlank) blankLabel else stringResource(Res.string.ai_provider_default) },
