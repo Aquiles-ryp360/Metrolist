@@ -116,7 +116,8 @@ class DjAiBpmOracle(
                     println("[DJ-AI] $model HTTP 429, cooling down ${(until - now) / 1_000}s: ${error.responseBody.take(300)}")
                     break
                 }
-                println("[DJ-AI] $model failed (attempt ${attempt + 1}): ${error?.message}")
+                val httpBody = (error as? LyricsTranslationHttpException)?.responseBody?.take(400)
+                println("[DJ-AI] $model failed (attempt ${attempt + 1}): ${error?.message}${httpBody?.let { " body=$it" }.orEmpty()}")
                 attempt++
                 if (attempt < MAX_ATTEMPTS) delay(BACKOFF_MS * attempt)
             }
@@ -144,8 +145,13 @@ class DjAiBpmOracle(
     }
 
     private fun parseBpm(content: String): Float? {
-        runCatching { Json.parseToJsonElement(content).jsonObject["bpm"]?.jsonPrimitive?.int }
-            .getOrNull()
+        runCatching {
+            Json
+                .parseToJsonElement(content)
+                .jsonObject["bpm"]
+                ?.jsonPrimitive
+                ?.int
+        }.getOrNull()
             ?.let { return if (it in VALID_BPM) it.toFloat() else null }
         // Grounded answers come back as plain text (optionally with prose or citations): take the
         // first standalone 2-3 digit number in a plausible tempo range, so a stray year or count

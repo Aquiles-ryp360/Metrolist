@@ -52,6 +52,45 @@ fun pcm16RmsEnvelope(
 }
 
 /**
+ * Estimates where a track's intro ends from the RMS [levels] of its opening seconds (oldest→newest,
+ * each covering [blockMs]). The intro is the quiet, percussive build before the main body; it ends at
+ * the first point where the energy climbs above [bodyFraction] of the opening peak and stays there for
+ * at least [sustainMs]. Returns that position in ms, or null when the track opens straight into its body
+ * (no distinct intro) or the rise is shorter than [minIntroMs], so the caller treats it as intro-less.
+ */
+fun detectIntroEndMs(
+    levels: FloatArray,
+    blockMs: Int,
+    bodyFraction: Float = 0.55f,
+    sustainMs: Int = 1_500,
+    minIntroMs: Long = 4_000L,
+): Long? {
+    if (levels.isEmpty() || blockMs <= 0) return null
+    var peak = 0f
+    for (l in levels) if (l > peak) peak = l
+    if (peak <= 0f) return null
+    val threshold = bodyFraction * peak
+    val sustain = (sustainMs / blockMs).coerceAtLeast(1)
+    var i = 0
+    while (i + sustain <= levels.size) {
+        var allAbove = true
+        var j = 0
+        while (j < sustain) {
+            if (levels[i + j] < threshold) {
+                allAbove = false
+                break
+            }
+            j++
+        }
+        if (allAbove) break
+        i++
+    }
+    if (i + sustain > levels.size) return null
+    val introMs = i.toLong() * blockMs
+    return introMs.takeIf { it >= minIntroMs }
+}
+
+/**
  * Classifies a track's ending from the RMS [levels] of its final seconds (oldest→newest,
  * each covering [blockMs]) and suggests how long the DJ blend should be. A long, decaying
  * tail is an outro and earns a long blend up to [maxBlendMs]; a tail that stays loud to the

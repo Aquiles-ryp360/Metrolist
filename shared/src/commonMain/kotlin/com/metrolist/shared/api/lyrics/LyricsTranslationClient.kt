@@ -140,7 +140,7 @@ class LyricsTranslationClient(
     ): Result<String> {
         validateAiCredentials(provider, apiKey, model, baseUrl)?.let { return Result.failure(it) }
         return when (AiProviderPresets.protocolFor(provider, baseUrl, model)) {
-            AiProtocol.GEMINI ->
+            AiProtocol.GEMINI -> {
                 requestGeminiCompatible(
                     provider,
                     apiKey,
@@ -153,8 +153,9 @@ class LyricsTranslationClient(
                     temperature,
                     grounded = true,
                 )
+            }
 
-            else ->
+            else -> {
                 requestStructuredAi(
                     provider = provider,
                     apiKey = apiKey,
@@ -168,7 +169,51 @@ class LyricsTranslationClient(
                     temperature = temperature,
                     grounded = true,
                 )
+            }
         }
+    }
+
+    /**
+     * DJ mode: a one-shot check that the configured provider, key and model actually answer, so the
+     * user learns up front about a wrong key, an exhausted credit balance or a rate limit instead of
+     * only when a live transition silently falls back. It drives the exact structured path the DJ
+     * brain uses. Returns null when the model answered, or the classified reason it did not.
+     */
+    suspend fun verifyAiModel(
+        provider: String,
+        apiKey: String,
+        baseUrl: String,
+        model: String,
+    ): LyricsTranslationFailure? {
+        val schema =
+            buildJsonObject {
+                put("type", JsonPrimitive("object"))
+                put(
+                    "properties",
+                    buildJsonObject { put("ok", buildJsonObject { put("type", JsonPrimitive("boolean")) }) },
+                )
+                put("required", JsonArray(listOf(JsonPrimitive("ok"))))
+                put("additionalProperties", JsonPrimitive(false))
+            }
+        val result =
+            askStructured(
+                provider = provider,
+                apiKey = apiKey,
+                baseUrl = baseUrl,
+                model = model,
+                systemPrompt = "Connectivity check. Reply with ok set to true.",
+                userPrompt = "Are you reachable?",
+                schemaName = "connectivity_check",
+                schema = schema,
+                maxTokens = 256,
+                temperature = 0.0,
+            )
+        val failure = result.exceptionOrNull()
+        if (failure != null) {
+            val http = failure as? LyricsTranslationHttpException
+            println("[DJ-TEST] $provider/$model failed: ${failure.message}${http?.responseBody?.take(400)?.let { " body=$it" }.orEmpty()}")
+        }
+        return failure?.lyricsTranslationFailure()
     }
 
     private suspend fun validateAiCredentials(
@@ -462,7 +507,6 @@ class LyricsTranslationClient(
                     schemaName,
                     schema,
                     maxTokens,
-                    temperature,
                 )
             }
 
@@ -626,6 +670,7 @@ class LyricsTranslationClient(
         grounded: Boolean = false,
     ): Result<String> {
         val isOpenRouter = provider.equals("OpenRouter", ignoreCase = true) || baseUrl.contains("openrouter.ai")
+
         fun body(
             responseFormat: JsonObject?,
             includeReasoning: Boolean = true,
@@ -717,7 +762,6 @@ class LyricsTranslationClient(
         schemaName: String,
         schema: JsonObject,
         maxTokens: Int,
-        temperature: Double,
     ): Result<String> {
         val toolName = "return_$schemaName"
         val body =
@@ -728,7 +772,6 @@ class LyricsTranslationClient(
                 toolName = toolName,
                 schema = schema,
                 maxTokens = maxTokens,
-                temperature = temperature,
             )
         val url = baseUrl.ifBlank { "https://api.anthropic.com/v1/messages" }
         val response =
@@ -756,12 +799,12 @@ class LyricsTranslationClient(
         toolName: String,
         schema: JsonObject,
         maxTokens: Int,
-        temperature: Double,
     ): JsonObject =
         buildJsonObject {
             put("model", JsonPrimitive(model.ifBlank { "claude-3-5-haiku-latest" }))
             put("max_tokens", JsonPrimitive(maxTokens))
-            put("temperature", JsonPrimitive(temperature))
+            // Claude 5 models reject `temperature` (400 invalid_request_error); the forced tool call
+            // already pins the output, so the default temperature is left in place for every model.
             put("system", JsonPrimitive(systemPrompt))
             put(
                 "messages",

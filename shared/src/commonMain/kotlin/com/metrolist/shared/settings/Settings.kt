@@ -527,7 +527,49 @@ class Settings(
     var djAiEnabled by preference(false)
     var djAiProvider by preference("")
     var djAiApiKey by preference("")
+    var djAiApiKeys by preference("")
     var djAiModel by preference("")
+
+    // DJ mode (Phase Voz): the ElevenLabs announcer. Enabled on its own toggle; the key stays in plain
+    // settings (not the OS keyring) so it still loads on a desktop whose keyring is unavailable, like the
+    // dedicated DJ AI key. The announcer's voices come from the ElevenLabs account at runtime, and the AI
+    // brain writes each line and picks a voice, so no voice ids are stored here.
+    var djVoiceEnabled by preference(false)
+    var djVoiceApiKey by preference("")
+
+    /**
+     * DJ mode: the dedicated AI key for [provider], stored per provider so switching the DJ's
+     * provider never carries over (or sends) another provider's key. Falls back to the legacy single
+     * [djAiApiKey] for the current provider while [djAiApiKeys] is still empty. Unlike the lyrics keys
+     * these stay in plain settings rather than the OS keyring, so a dedicated DJ key still loads on a
+     * desktop whose keyring is unavailable.
+     */
+    fun djAiApiKeyFor(provider: String): String =
+        djAiApiKeys
+            .takeIf(String::isNotBlank)
+            ?.let {
+                runCatching {
+                    Json
+                        .parseToJsonElement(it)
+                        .jsonObject[provider]
+                        ?.jsonPrimitive
+                        ?.contentOrNull
+                }.getOrNull()
+            }
+            ?: djAiApiKey.takeIf { provider == djAiProvider && djAiApiKeys.isBlank() }.orEmpty()
+
+    fun setDjAiApiKey(
+        provider: String,
+        key: String,
+    ) {
+        val current =
+            djAiApiKeys
+                .takeIf(String::isNotBlank)
+                ?.let { runCatching { Json.parseToJsonElement(it).jsonObject.mapValues { (_, v) -> v.jsonPrimitive.content } }.getOrNull() }
+                ?: djAiApiKey.takeIf(String::isNotBlank)?.let { mapOf(djAiProvider to it) }.orEmpty()
+        djAiApiKeys =
+            JsonObject((current + (provider to key)).filterValues(String::isNotBlank).mapValues { JsonPrimitive(it.value) }).toString()
+    }
 
     /**
      * DJ mode (Phase 2, online second opinion): resolves which AI credentials the DJ uses to
@@ -539,7 +581,7 @@ class Settings(
         if (!djAiEnabled) return null
         djAiProvider.takeIf(String::isNotBlank)?.let { providerId ->
             val preset = AiProviderPresets.find(providerId) ?: return null
-            val key = djAiApiKey.takeIf(String::isNotBlank) ?: return null
+            val key = djAiApiKeyFor(preset.id).takeIf(String::isNotBlank) ?: return null
             return DjAiCredentials(preset.id, key, preset.endpoint, djAiModelOrDefault(preset.id, preset.defaultModel))
         }
         val (key, baseUrl) = lyricsAiCredentials(lyricsAiProvider)
@@ -559,6 +601,7 @@ class Settings(
         djAiModel.takeIf(String::isNotBlank)?.let { return it }
         return if (provider.contains("gemini", ignoreCase = true)) AiProviderPresets.DEFAULT_DJ_GEMINI_MODEL else fallback
     }
+
     var sponsorBlockEnabled by preference(SponsorBlockEnabledKey, false)
     var skipSilence by preference(false)
     var skipSilenceInstant by preference(false)

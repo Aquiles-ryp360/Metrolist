@@ -87,11 +87,12 @@ fun onsetEnvelopePcm16(
             val eMid = sqrt(sumMid / n)
             val eHigh = sqrt(sumHigh / n)
             if (hop < nHops) {
-                env[hop] = (
-                    (eLow - prevLow).coerceAtLeast(0.0) +
-                        (eMid - prevMid).coerceAtLeast(0.0) +
-                        (eHigh - prevHigh).coerceAtLeast(0.0)
-                ).toFloat()
+                env[hop] =
+                    (
+                        (eLow - prevLow).coerceAtLeast(0.0) +
+                            (eMid - prevMid).coerceAtLeast(0.0) +
+                            (eHigh - prevHigh).coerceAtLeast(0.0)
+                    ).toFloat()
             }
             prevLow = eLow
             prevMid = eMid
@@ -266,6 +267,40 @@ fun beatmatchSpeed(
 }
 
 /**
+ * DJ beatmatch (Phase 2c): how long to hold the incoming track back (ms, in `[0, periodMs)`) before
+ * it starts, so its beats land on the outgoing track's beats through the crossfade. Returns null
+ * when the inputs are unusable.
+ *
+ * Everything is in the outgoing track's wall clock, with t=0 the instant the fade begins. The
+ * outgoing beat grid is reconstructed from the window its phase was measured in
+ * ([outgoingWindowStartMs] + [outgoingBeatPhaseMs] + k*period) and read at the current
+ * [outgoingPositionMs]; its next beat falls at `(outgoingWindowStartMs + outgoingBeatPhaseMs -
+ * outgoingPositionMs) mod period`. The incoming is measured from its own position 0 and plays at
+ * [incomingSpeed] (the beatmatch factor), so its first beat lands at `incomingBeatPhaseMs/speed`
+ * after it starts. The delay shifts the incoming so those two grids coincide. Phases are measured
+ * at the transition itself (incoming start, outgoing end), so no long tempo extrapolation is needed.
+ */
+fun beatAlignDelayMs(
+    outgoingWindowStartMs: Float,
+    outgoingBeatPhaseMs: Float,
+    outgoingPositionMs: Float,
+    incomingBeatPhaseMs: Float,
+    incomingSpeed: Float,
+    periodMs: Float,
+): Float? {
+    if (!periodMs.isFinite() || periodMs <= 0f || incomingSpeed <= 0f) return null
+    if (!outgoingWindowStartMs.isFinite() || !outgoingBeatPhaseMs.isFinite() ||
+        !outgoingPositionMs.isFinite() || !incomingBeatPhaseMs.isFinite()
+    ) {
+        return null
+    }
+    val raw = (outgoingWindowStartMs + outgoingBeatPhaseMs - outgoingPositionMs) - incomingBeatPhaseMs / incomingSpeed
+    var d = raw % periodMs
+    if (d < 0f) d += periodMs
+    return d
+}
+
+/**
  * DJ mode (Phase 2, online second opinion): raises the confidence of a [detected] tempo when an
  * independent [externalBpm] (e.g. from an AI/web lookup) agrees with it, after folding octaves so
  * half-time and double-time count as agreement. The DSP estimate remains the source of truth for
@@ -277,7 +312,7 @@ fun corroboratedConfidence(
     detected: TempoEstimate,
     externalBpm: Float?,
     tolerance: Float = 0.06f,
-    corroboratedFloor: Float = 0.85f,
+    corroboratedFloor: Float = 0.9f,
 ): Float {
     if (externalBpm == null || !externalBpm.isFinite() || externalBpm <= 0f || detected.bpm <= 0f) {
         return detected.confidence

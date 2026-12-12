@@ -28,6 +28,7 @@ fun rememberMetrolistSettingsRegistry(
     val builder = SettingsUiRegistryBuilder()
     builder.registerAppearanceSettings(host)
     builder.registerPlaybackSettings(host)
+    builder.registerDjSettings(host)
     builder.registerContentSettings(host)
     builder.registerLyricsSettings(host)
     builder.registerPrivacySettings(host)
@@ -258,6 +259,7 @@ fun rememberMetrolistSettingsRegistry(
     builder.rootGroup(
         stringResource(Res.string.settings_playback),
         SettingsPageId.PLAYER,
+        SettingsPageId.DJ,
         SettingsPageId.LYRICS,
     )
     builder.rootGroup(stringResource(Res.string.settings_privacy_security), SettingsPageId.PRIVACY)

@@ -3164,6 +3164,68 @@
     <string name="dj_ai_model">AI model</string>
     <!-- Translators: Supporting text beneath the DJ AI model picker in the settings. -->
     <string name="dj_ai_model_desc">Which model looks up the tempo. On OpenRouter and Gemini the answer is web-searched, so a capable model is more accurate. Automatic picks a tested default.</string>
+    <!-- Translators: Title of the DJ AI connection test row in the settings. -->
+    <string name="dj_ai_test">Test connection</string>
+    <!-- Translators: Supporting text beneath the DJ AI connection test row in the settings. -->
+    <string name="dj_ai_test_desc">Send one request to the chosen provider and model to confirm it answers.</string>
+    <!-- Translators: Button that starts the DJ AI connection test. -->
+    <string name="dj_ai_test_run">Test</string>
+    <!-- Translators: DJ AI connection test status while the request is in flight. -->
+    <string name="dj_ai_test_running">Testing…</string>
+    <!-- Translators: DJ AI connection test status when the model answered. -->
+    <string name="dj_ai_test_ok">The model answered. Connection works.</string>
+    <!-- Translators: DJ AI connection test status when no provider or key is configured yet. -->
+    <string name="dj_ai_test_missing">Pick a provider and paste its key first.</string>
+    <!-- Translators: DJ AI connection test status when the key was rejected. -->
+    <string name="dj_ai_test_auth">Key rejected. Check the API key.</string>
+    <!-- Translators: DJ AI connection test status when the account is out of credit. -->
+    <string name="dj_ai_test_credits">Out of credit for this provider.</string>
+    <!-- Translators: DJ AI connection test status when the provider is rate limiting. -->
+    <string name="dj_ai_test_rate">Rate limited. Try again shortly.</string>
+    <!-- Translators: DJ AI connection test status when the chosen model is unavailable. -->
+    <string name="dj_ai_test_unavailable">The chosen model is unavailable.</string>
+    <!-- Translators: DJ AI connection test status when the network request failed. -->
+    <string name="dj_ai_test_network">Network error. Check the connection.</string>
+    <!-- Translators: DJ AI connection test status for any other failure. -->
+    <string name="dj_ai_test_failed">The model did not answer.</string>
+
+    <!-- Translators: Title of the dedicated AI DJ settings page/tab. -->
+    <string name="dj_settings_title">AI DJ</string>
+    <!-- Translators: One-line overview of the AI DJ settings page. -->
+    <string name="dj_settings_overview">Auto-mix your queue like a DJ: beatmatching, harmonic blends, and an optional spoken host.</string>
+    <!-- Translators: Section header for the DJ mixing controls. -->
+    <string name="dj_section_mixing">Mixing</string>
+    <!-- Translators: Section header for the DJ AI brain controls. -->
+    <string name="dj_section_brain">AI brain</string>
+    <!-- Translators: Section header for the DJ voice announcer controls. -->
+    <string name="dj_section_voice">Voice announcer</string>
+
+    <!-- Translators: Toggle that lets the AI DJ speak between tracks using a synthesized voice. -->
+    <string name="dj_voice">DJ voice</string>
+    <!-- Translators: Description of the DJ voice toggle. -->
+    <string name="dj_voice_desc">Let the DJ speak a short line over the next track\'s intro, like a radio host. Needs an ElevenLabs key below.</string>
+    <!-- Translators: Label for the ElevenLabs API key field. -->
+    <string name="dj_voice_api_key">ElevenLabs API key</string>
+    <!-- Translators: Description of the ElevenLabs API key field. -->
+    <string name="dj_voice_api_key_desc">Key from your ElevenLabs account, used to synthesize the DJ\'s voice. Stored on this device.</string>
+    <!-- Translators: DJ voice test row title. -->
+    <string name="dj_voice_test">Test voice</string>
+    <!-- Translators: DJ voice test row description. -->
+    <string name="dj_voice_test_desc">Speak a sample line so you can hear the voice and confirm the key works.</string>
+    <!-- Translators: Sample line the DJ speaks when testing the voice. -->
+    <string name="dj_voice_test_sample">Testing, testing. Your AI DJ is ready to roll.</string>
+    <!-- Translators: DJ voice test status while running. -->
+    <string name="dj_voice_test_running">Speaking…</string>
+    <!-- Translators: DJ voice test status on success. -->
+    <string name="dj_voice_test_ok">The voice played. ElevenLabs is connected.</string>
+    <!-- Translators: DJ voice test status when no key is set. -->
+    <string name="dj_voice_test_missing">Paste your ElevenLabs key first.</string>
+    <!-- Translators: DJ voice test status when no voices load (bad key or network). -->
+    <string name="dj_voice_test_no_voices">Could not load voices. Check the key and the connection.</string>
+    <!-- Translators: DJ voice test status when speech synthesis fails. -->
+    <string name="dj_voice_test_synth">Could not synthesize speech. Check the key or quota.</string>
+    <!-- Translators: DJ voice test status when the synthesized clip could not be played. -->
+    <string name="dj_voice_test_playback">Synthesized, but the clip could not play.</string>
 
     <!-- Romanization Settings -->
     <!-- Translators: Option to show translations included with lyrics. -->
