@@ -1,5 +1,6 @@
 package com.metrolist.android.playback
 
+import android.content.Context
 import android.os.SystemClock
 import androidx.compose.runtime.snapshotFlow
 import androidx.media3.common.Player
@@ -10,8 +11,12 @@ import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.model.canSwitchToAudioTrack
 import com.metrolist.shared.model.isPodcast
 import com.metrolist.shared.model.isVideoSong
+import com.metrolist.shared.playback.CrossfadeCurve
 import com.metrolist.shared.playback.PlaybackCrossfadeController
 import com.metrolist.shared.playback.SleepTimerController
+import com.metrolist.shared.playback.TempoEstimate
+import com.metrolist.shared.playback.beatmatchSpeed
+import com.metrolist.shared.playback.estimateTempo
 import com.metrolist.shared.playback.ffmpeg.DirectPlaybackCache
 import com.metrolist.shared.playback.playbackCrossfadeDurationMs
 import com.metrolist.shared.playback.playbackCrossfadeGains
@@ -19,6 +24,7 @@ import com.metrolist.shared.playback.playbackCrossfadeProgress
 import com.metrolist.shared.playback.songsShareAlbum
 import com.metrolist.shared.settings.BlockedContent
 import com.metrolist.shared.settings.Settings
+import com.metrolist.shared.state.GlobalYouTube
 import com.metrolist.shared.state.SongMetadataState
 import com.metrolist.shared.youtube.playback.PlaybackNetworkStateStore
 import com.metrolist.shared.youtube.playback.PlaybackResource
@@ -26,6 +32,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -42,6 +49,7 @@ import timber.log.Timber
 import kotlin.time.Duration.Companion.milliseconds
 
 internal class AndroidQueueTransitions(
+    private val context: Context,
     private val player: AndroidPlaybackPlayer,
     private val scope: CoroutineScope,
     private val audioCacheManager: AudioCacheManager,
@@ -55,6 +63,13 @@ internal class AndroidQueueTransitions(
     companion object {
         private const val TAG = "MusicService"
         private const val NEXT_RENDER_WAIT_TIMEOUT_MS = 5_000L
+
+        // DJ beatmatch: a steady beat must be found in both tracks before the incoming is sped up or
+        // slowed to match; the window is read near the outgoing end and the incoming start.
+        private const val DJ_BEAT_CONFIDENCE = 0.4f
+        private const val DJ_TEMPO_WINDOW_MS = 30_000L
+        private const val DJ_GLIDE_TOTAL_MS = 3_000L
+        private const val DJ_GLIDE_STEPS = 30
     }
 
     private var nextTrackPreloadJob: Job? = null
@@ -71,6 +86,8 @@ internal class AndroidQueueTransitions(
     private var nextTrackPreloadAttempt: NextTrackPreloadAttempt? = null
     private val nextTrackPreloadInvalidation = MutableStateFlow(0L)
     private var crossfadeJob: Job? = null
+    private var djBeatmatchJob: Job? = null
+    private var djAppliedBeatmatchSpeed: Float? = null
     var isCrossfading = false
         private set
     private val crossfadeCompletionGuard = CrossfadeCompletionGuard()
@@ -136,12 +153,17 @@ internal class AndroidQueueTransitions(
                 val current = player.currentSong.value
                 val isGapless =
                     Settings.shared.crossfadeGapless && songsShareAlbum(current, next)
+                // DJ mode drives its own equal-power blend even when the plain crossfade is off,
+                // and uses its own, typically longer, blend length.
+                val djMode = Settings.shared.djModeEnabled
+                val blendActive = Settings.shared.crossfadeEnabled || djMode
+                val blendDurationSeconds = if (djMode) Settings.shared.djBlendDuration else Settings.shared.crossfadeDuration
                 val crossfadeDurationMs =
                     playbackCrossfadeDurationMs(
-                        enabled = Settings.shared.crossfadeEnabled,
+                        enabled = blendActive,
                         preserveSameAlbumGapless = Settings.shared.crossfadeGapless,
                         sameAlbum = isGapless,
-                        configuredDurationMs = (Settings.shared.crossfadeDuration * 1_000f).toLong().coerceAtLeast(1_000L),
+                        configuredDurationMs = (blendDurationSeconds * 1_000f).toLong().coerceAtLeast(1_000L),
                         outgoingDurationMs = duration,
                         incomingDurationMs = next.duration?.times(1_000L) ?: duration,
                     )
@@ -151,7 +173,7 @@ internal class AndroidQueueTransitions(
                         durationMs = duration,
                         crossfadeDurationMs = crossfadeDurationMs,
                         isPlaying = isPlaying,
-                        crossfadeEnabled = Settings.shared.crossfadeEnabled,
+                        crossfadeEnabled = blendActive,
                         isCrossfading = isCrossfading,
                         repeatMode = queue.repeatMode.value,
                         isGapless = isGapless,
@@ -400,6 +422,9 @@ internal class AndroidQueueTransitions(
             return
         }
         isCrossfading = true
+        if (Settings.shared.djModeEnabled) {
+            startDjBeatmatch(player.currentPlaybackResource.value, resource, player.duration.value)
+        }
         crossfadeCompletionGuard.arm(expectedInstanceId)
         crossfadeJob?.cancel()
         crossfadeJob =
@@ -469,7 +494,9 @@ internal class AndroidQueueTransitions(
                                 outgoingHasEnded = crossfadeCompletionGuard.hasConsumedCompletion,
                             ),
                         )
-                    val (outgoingGain, incomingGain) = playbackCrossfadeGains(progress)
+                    val curve =
+                        if (Settings.shared.djModeEnabled) CrossfadeCurve.EQUAL_POWER else CrossfadeCurve.SMOOTH
+                    val (outgoingGain, incomingGain) = playbackCrossfadeGains(progress, curve)
                     player.setCrossfadeVolumes(outgoingGain * 100f, incomingGain * 100f)
                     crossfadeController.update(
                         progress = progress,
@@ -479,6 +506,7 @@ internal class AndroidQueueTransitions(
                     progress < 1f
                 }
                 crossfadeController.complete()
+                djBeatmatchJob?.cancel()
                 var advanceAfterAbort = false
                 if (
                     expectedInstanceId == player.currentPlaybackInstanceId && isPreloadedPlaybackModeCurrent() &&
@@ -492,11 +520,14 @@ internal class AndroidQueueTransitions(
                     nextTrackPreloadSourceSong = null
                     nextTrackPreloadExpectedInstanceId = 0L
                     nextTrackPreloadAttempt = null
+                    // The promoted track inherited the incoming's beatmatched rate; ease it back to normal.
+                    djAppliedBeatmatchSpeed?.let { glideBeatmatchBack(it) }
                 } else {
                     crossfadeController.cancel()
                     advanceAfterAbort = crossfadeCompletionGuard.takeConsumedCompletion()
                     player.setCrossfadeVolumes(100f, 0f)
                     cancelNextTrackPreload(resetAttempt = false)
+                    djAppliedBeatmatchSpeed = null
                     if (!advanceAfterAbort && expectedInstanceId == player.currentPlaybackInstanceId) player.skipToNext()
                 }
                 isCrossfading = false
@@ -505,9 +536,66 @@ internal class AndroidQueueTransitions(
             }
     }
 
+    // DJ beatmatch (Phase A2): measure the outgoing end and incoming start tempos off the critical path and,
+    // when both beats are steady and close, speed the incoming to match. Vinyl-style on Android: the rate
+    // change moves pitch with tempo. Falls back to the plain equal-power blend when detection is unsure.
+    private fun startDjBeatmatch(
+        outgoingResource: PlaybackResource?,
+        incomingResource: PlaybackResource,
+        outgoingDurationMs: Long,
+    ) {
+        djBeatmatchJob?.cancel()
+        djAppliedBeatmatchSpeed = null
+        if (outgoingResource == null) return
+        djBeatmatchJob =
+            scope.launch {
+                val outStart = (outgoingDurationMs - DJ_TEMPO_WINDOW_MS).coerceAtLeast(0L)
+                val outDeferred = async(Dispatchers.IO) { measureTempo(outgoingResource, outStart, DJ_TEMPO_WINDOW_MS) }
+                val incDeferred = async(Dispatchers.IO) { measureTempo(incomingResource, 0L, DJ_TEMPO_WINDOW_MS) }
+                val out = outDeferred.await() ?: return@launch
+                val inc = incDeferred.await() ?: return@launch
+                if (out.confidence < DJ_BEAT_CONFIDENCE || inc.confidence < DJ_BEAT_CONFIDENCE) return@launch
+                val speed = beatmatchSpeed(out.bpm, inc.bpm) ?: return@launch
+                if (!isCrossfading) return@launch
+                player.setNextPlaybackBeatmatch(speed)
+                djAppliedBeatmatchSpeed = speed
+            }
+    }
+
+    private fun measureTempo(
+        resource: PlaybackResource,
+        startMs: Long,
+        windowMs: Long,
+    ): TempoEstimate? {
+        val probe = MediaCodecPcmProbe.open(context, resource, GlobalYouTube.client) ?: return null
+        return try {
+            estimateTempo(probe, startMs, windowMs)
+        } catch (_: Throwable) {
+            null
+        } finally {
+            probe.close()
+        }
+    }
+
+    private suspend fun glideBeatmatchBack(fromSpeed: Float) {
+        val target = player.playbackSpeed()
+        if (fromSpeed != target) {
+            for (i in 1..DJ_GLIDE_STEPS) {
+                val t = i / DJ_GLIDE_STEPS.toFloat()
+                val eased = t * t * (3f - 2f * t)
+                player.setCurrentPlaybackBeatmatchTransient(fromSpeed + (target - fromSpeed) * eased)
+                delay(DJ_GLIDE_TOTAL_MS / DJ_GLIDE_STEPS)
+            }
+            player.setCurrentPlaybackBeatmatchTransient(target)
+        }
+        djAppliedBeatmatchSpeed = null
+    }
+
     fun cancelAndroidCrossfade() {
         crossfadeJob?.cancel()
         crossfadeJob = null
+        djBeatmatchJob?.cancel()
+        djAppliedBeatmatchSpeed = null
         crossfadeController.cancel()
         crossfadeCompletionGuard.clear()
         if (isCrossfading) {

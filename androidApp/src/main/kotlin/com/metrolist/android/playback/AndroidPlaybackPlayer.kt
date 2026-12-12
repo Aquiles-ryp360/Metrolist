@@ -127,6 +127,18 @@ interface AndroidPlaybackPlayer {
         setPlaybackPitch(pitch)
     }
 
+    /**
+     * DJ beatmatch: vinyl-style playback rate (tempo and pitch move together) for ONLY the incoming
+     * (next) player, leaving the user's speed/pitch untouched. No-op when there is no preloaded next.
+     */
+    fun setNextPlaybackBeatmatch(speed: Float) {}
+
+    /**
+     * DJ beatmatch glide: vinyl-style transient rate for the current player while easing back to the
+     * user's speed after a beatmatched transition is promoted. Does not change the user setting.
+     */
+    fun setCurrentPlaybackBeatmatchTransient(speed: Float) {}
+
     fun setQueue(
         songs: List<SongItem>,
         startIndex: Int = 0,

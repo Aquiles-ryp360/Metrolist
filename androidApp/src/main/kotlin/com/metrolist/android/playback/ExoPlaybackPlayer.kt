@@ -1285,6 +1285,21 @@ class ExoPlaybackPlayer(
         pitch: Float,
     ) = applyTempoPitch(speed, pitch)
 
+    override fun setNextPlaybackBeatmatch(speed: Float) {
+        if (!speed.isFinite() || speed !in 0.5f..2f) return
+        synchronized(tempoPitchLock) {
+            val next = nextPlayer ?: return
+            setPlaybackParameters(next, PlaybackParameters(speed, speed))
+        }
+    }
+
+    override fun setCurrentPlaybackBeatmatchTransient(speed: Float) {
+        if (!speed.isFinite() || speed !in 0.5f..2f) return
+        synchronized(tempoPitchLock) {
+            setPlaybackParameters(exo, PlaybackParameters(speed, speed))
+        }
+    }
+
     override fun setQueue(
         songs: List<SongItem>,
         startIndex: Int,
