@@ -2055,19 +2055,7 @@ class MusicPlayer(
             val opened = openProbeDecoder(resource) ?: return@withContext null
             val (decoder, input) = opened
             try {
-                val durationMs = decoder.duration.takeIf { it > 0L } ?: return@withContext null
-                val start = startMs.coerceIn(0L, (durationMs - 2_000L).coerceAtLeast(0L))
-                decoder.seekTo(start)
-                val endAt = (start + windowMs).coerceAtMost(durationMs)
-                val blocks = ArrayList<ByteArray>()
-                var frames = 0
-                while (frames < 8_000 && (decoder.lastDecodedPtsMs ?: start) < endAt) {
-                    val pcm = decoder.readPCMFrame() ?: break
-                    blocks.add(pcm)
-                    frames++
-                }
-                val onset = onsetEnvelopePcm16(blocks, decoder.audioChannels, decoder.sampleRate) ?: return@withContext null
-                detectTempo(onset, hopMs = 10)
+                estimateTempo(AudioDecoderPcmProbe(decoder), startMs, windowMs)
             } catch (_: Throwable) {
                 null
             } finally {
@@ -2090,19 +2078,7 @@ class MusicPlayer(
             val opened = openProbeDecoder(resource) ?: return@withContext null
             val (decoder, input) = opened
             try {
-                val durationMs = decoder.duration.takeIf { it > 0L } ?: return@withContext null
-                val start = startMs.coerceIn(0L, (durationMs - 2_000L).coerceAtLeast(0L))
-                decoder.seekTo(start)
-                val endAt = (start + windowMs).coerceAtMost(durationMs)
-                val blocks = ArrayList<ByteArray>()
-                var frames = 0
-                while (frames < 12_000 && (decoder.lastDecodedPtsMs ?: start) < endAt) {
-                    val pcm = decoder.readPCMFrame() ?: break
-                    blocks.add(pcm)
-                    frames++
-                }
-                val chroma = chromagramPcm16(blocks, decoder.audioChannels, decoder.sampleRate) ?: return@withContext null
-                detectKey(chroma)
+                estimateKey(AudioDecoderPcmProbe(decoder), startMs, windowMs)
             } catch (_: Throwable) {
                 null
             } finally {
@@ -2117,37 +2093,14 @@ class MusicPlayer(
         maxBlendMs: Long,
     ): DjEndingSuggestion? =
         withContext(Dispatchers.IO) {
-            val blockMs = 100
-            val maxFrames = 6_000
-            val sabr = resource.sabrInputStream()
-            val direct = if (sabr == null) resource.httpRangeInputStream() else null
-            val input = sabr ?: direct
-            var decoder: AudioDecoder? = null
+            val opened = openProbeDecoder(resource) ?: return@withContext null
+            val (decoder, input) = opened
             try {
-                decoder =
-                    when {
-                        sabr != null -> AudioDecoder(sabr, resource.maximumSabrInputSize())
-                        direct != null -> AudioDecoder(direct, resource.maximumDirectInputSize())
-                        else -> AudioDecoder(resource.url, resource.headers)
-                    }
-                val durationMs = decoder.duration.takeIf { it > 0L } ?: return@withContext null
-                if (durationMs < windowMs + 5_000L) return@withContext null
-                decoder.seekTo((durationMs - windowMs).coerceAtLeast(0L))
-                val blocks = ArrayList<ByteArray>()
-                var frames = 0
-                while (frames < maxFrames) {
-                    val pcm = decoder.readPCMFrame() ?: break
-                    blocks.add(pcm)
-                    frames++
-                }
-                val levels =
-                    pcm16RmsEnvelope(blocks, decoder.audioChannels, decoder.sampleRate, blockMs)
-                        ?: return@withContext null
-                suggestDjBlend(levels, blockMs, maxBlendMs = maxBlendMs)
+                estimateEnding(AudioDecoderPcmProbe(decoder), windowMs, maxBlendMs)
             } catch (_: Throwable) {
                 null
             } finally {
-                runCatching { decoder?.close() }
+                runCatching { decoder.close() }
                 runCatching { input?.close() }
             }
         }
@@ -2162,36 +2115,14 @@ class MusicPlayer(
         windowMs: Long,
     ): Long? =
         withContext(Dispatchers.IO) {
-            val blockMs = 100
-            val sabr = resource.sabrInputStream()
-            val direct = if (sabr == null) resource.httpRangeInputStream() else null
-            val input = sabr ?: direct
-            var decoder: AudioDecoder? = null
+            val opened = openProbeDecoder(resource) ?: return@withContext null
+            val (decoder, input) = opened
             try {
-                decoder =
-                    when {
-                        sabr != null -> AudioDecoder(sabr, resource.maximumSabrInputSize())
-                        direct != null -> AudioDecoder(direct, resource.maximumDirectInputSize())
-                        else -> AudioDecoder(resource.url, resource.headers)
-                    }
-                val durationMs = decoder.duration.takeIf { it > 0L } ?: return@withContext null
-                if (durationMs < 20_000L) return@withContext null
-                decoder.seekTo(0L)
-                val blocks = ArrayList<ByteArray>()
-                var frames = 0
-                while (frames < 6_000 && (decoder.lastDecodedPtsMs ?: 0L) < windowMs) {
-                    val pcm = decoder.readPCMFrame() ?: break
-                    blocks.add(pcm)
-                    frames++
-                }
-                val levels =
-                    pcm16RmsEnvelope(blocks, decoder.audioChannels, decoder.sampleRate, blockMs)
-                        ?: return@withContext null
-                detectIntroEndMs(levels, blockMs)
+                estimateIntroEnd(AudioDecoderPcmProbe(decoder), windowMs)
             } catch (_: Throwable) {
                 null
             } finally {
-                runCatching { decoder?.close() }
+                runCatching { decoder.close() }
                 runCatching { input?.close() }
             }
         }
