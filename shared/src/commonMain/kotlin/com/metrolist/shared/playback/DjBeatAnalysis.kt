@@ -222,13 +222,6 @@ fun detectTempo(
     while (bpm < minBpm) bpm *= 2f
     while (bpm > maxBpm) bpm /= 2f
 
-    println(
-        "[DJ-DSP] bpm=${bpm.roundToInt()} conf=${(confidence * 100).toInt()}% " +
-            "strength=${(strength * 100).toInt()} contrast=${(contrast * 100).toInt()} " +
-            "crest=${(crest * 10).roundToInt() / 10.0} peakiness=${(peakiness * 100).toInt()} " +
-            "confRaw=${(confRaw * 100).toInt()}",
-    )
-
     // First-beat phase: the pulse-train offset (period bestLag) with the most onset energy.
     var bestPhase = 0
     var bestPhaseScore = -1.0

@@ -22,18 +22,10 @@ class DesktopDjVoiceAnnouncer(
         voiceId: String,
     ): Boolean {
         val key = Settings.shared.djVoiceApiKey
-        if (key.isBlank()) {
-            println("[DJ-VOICE] skipped: no ElevenLabs key")
-            return false
-        }
+        if (key.isBlank()) return false
         val bytes = voiceClient.synthesize(key, voiceId, text)
-        if (bytes == null || bytes.isEmpty()) {
-            println("[DJ-VOICE] synth failed (null/empty) for voice $voiceId")
-            return false
-        }
-        val played = playBytes(bytes)
-        println("[DJ-VOICE] synth ${bytes.size} bytes, voice $voiceId -> played=$played")
-        return played
+        if (bytes == null || bytes.isEmpty()) return false
+        return playBytes(bytes)
     }
 
     override suspend fun test(sampleText: String): DjVoiceTestResult {

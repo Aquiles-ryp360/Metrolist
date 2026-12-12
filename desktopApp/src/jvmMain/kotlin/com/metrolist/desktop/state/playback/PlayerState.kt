@@ -2330,8 +2330,6 @@ object PlayerState {
                     val beatSummary =
                         tempo?.let { "${it.bpm.roundToInt()} BPM, confidence ${(it.confidence * 100).roundToInt()}%" }
                             ?: "no steady beat"
-                    // Temporary 2a diagnostic: echo to stdout so detection can be validated from the run log.
-                    println("[DJ-BPM] ${currentTrack?.title ?: resource.videoId}: $beatSummary")
                     PlaybackEventLog.info(
                         PlaybackEventKind.PLAYER,
                         "DJ beat analysis: $beatSummary",
@@ -2342,7 +2340,6 @@ object PlayerState {
                     val keySummary =
                         key?.let { "${it.camelot} (${it.keyName}), confidence ${(it.confidence * 100).roundToInt()}%" }
                             ?: "no clear key"
-                    println("[DJ-KEY] ${currentTrack?.title ?: resource.videoId}: $keySummary")
                     PlaybackEventLog.info(
                         PlaybackEventKind.PLAYER,
                         "DJ key analysis: $keySummary",
@@ -2363,8 +2360,6 @@ object PlayerState {
                         if (upcoming.size >= 2 && currentBpm != null) {
                             var probed = 0
                             var bestSongId: String? = null
-                            var bestTitle: String? = null
-                            var bestBpm: Float? = null
                             var bestDistance = Float.MAX_VALUE
                             for (entry in upcoming) {
                                 var bpm = djMeasuredBpm[entry.song.id]
@@ -2382,8 +2377,6 @@ object PlayerState {
                                 if (distance < bestDistance) {
                                     bestDistance = distance
                                     bestSongId = entry.song.id
-                                    bestTitle = entry.song.title
-                                    bestBpm = bpm
                                 }
                             }
                             if (bestSongId != null && bestDistance <= DJ_TEMPO_MIX_TOLERANCE) {
@@ -2392,10 +2385,6 @@ object PlayerState {
                                 val fromIndex = latest.entries.indexOfFirst { it.song.id == bestSongId }
                                 if (fromIndex > nextSlot) {
                                     queue.move(fromIndex, nextSlot)
-                                    println(
-                                        "[DJ-NEXT] after ${currentTrack?.title ?: resource.videoId}: $bestTitle " +
-                                            "(${bestBpm?.roundToInt()} vs ${currentBpm.roundToInt()} BPM, moved $fromIndex -> $nextSlot)",
-                                    )
                                 }
                             } else {
                                 // Nothing upcoming is tempo-compatible: let the brain pick by energy/genre so the
@@ -2428,10 +2417,6 @@ object PlayerState {
                                         val fromIndex = latest.entries.indexOfFirst { it.song.id == chosenId }
                                         if (fromIndex > nextSlot) {
                                             queue.move(fromIndex, nextSlot)
-                                            println(
-                                                "[DJ-NEXT] after ${current.title}: play $chosenId next " +
-                                                    "(no tempo match; metadata pick, moved $fromIndex -> $nextSlot)",
-                                            )
                                         }
                                     }
                                 }
@@ -2441,7 +2426,6 @@ object PlayerState {
                     // Phase Cola groundwork: rate how the previous track mixes into this one.
                     if (djPrevTempo != null || djPrevKey != null) {
                         val mix = mixCompatibility(djPrevTempo, djPrevKey, tempo, key)
-                        println("[DJ-MIX] -> ${currentTrack?.title ?: resource.videoId}: ${mix.summary}")
                         PlaybackEventLog.info(
                             PlaybackEventKind.PLAYER,
                             "DJ mix compatibility: ${mix.summary}",

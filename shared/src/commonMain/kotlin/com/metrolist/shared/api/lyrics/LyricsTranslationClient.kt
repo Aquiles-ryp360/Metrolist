@@ -208,12 +208,7 @@ class LyricsTranslationClient(
                 maxTokens = 256,
                 temperature = 0.0,
             )
-        val failure = result.exceptionOrNull()
-        if (failure != null) {
-            val http = failure as? LyricsTranslationHttpException
-            println("[DJ-TEST] $provider/$model failed: ${failure.message}${http?.responseBody?.take(400)?.let { " body=$it" }.orEmpty()}")
-        }
-        return failure?.lyricsTranslationFailure()
+        return result.exceptionOrNull()?.lyricsTranslationFailure()
     }
 
     private suspend fun validateAiCredentials(

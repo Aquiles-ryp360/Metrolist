@@ -113,11 +113,8 @@ class DjAiBpmOracle(
                     // Retrying an exhausted quota only burns more of it: park this model and try the next.
                     val until = rateLimitedUntil(error, Clock.System.now().toEpochMilliseconds())
                     mutex.withLock { cooldownUntil[model] = until }
-                    println("[DJ-AI] $model HTTP 429, cooling down ${(until - now) / 1_000}s: ${error.responseBody.take(300)}")
                     break
                 }
-                val httpBody = (error as? LyricsTranslationHttpException)?.responseBody?.take(400)
-                println("[DJ-AI] $model failed (attempt ${attempt + 1}): ${error?.message}${httpBody?.let { " body=$it" }.orEmpty()}")
                 attempt++
                 if (attempt < MAX_ATTEMPTS) delay(BACKOFF_MS * attempt)
             }

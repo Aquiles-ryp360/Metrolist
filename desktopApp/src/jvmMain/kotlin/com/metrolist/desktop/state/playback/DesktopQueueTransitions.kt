@@ -328,11 +328,6 @@ internal class DesktopQueueTransitions(
                                     )
                                 if (plan != null) {
                                     djTransitionPlan = plan
-                                    println(
-                                        "[DJ-BRAIN] ${next.title}: blend ${plan.blendSeconds}s, beatmatch " +
-                                            "${plan.beatmatch}, key ${plan.matchKey}, fx ${plan.effects}, cutEarly " +
-                                            "${plan.cutEarly}@${plan.cutAtSeconds}s — ${plan.reason}",
-                                    )
                                 }
                             }
                         }
@@ -364,7 +359,6 @@ internal class DesktopQueueTransitions(
                                         djLastVoiceId = narration.voiceId
                                         djRecentLines.addLast(narration.text)
                                         while (djRecentLines.size > DJ_RECENT_LINES_MAX) djRecentLines.removeFirst()
-                                        println("[DJ-SAY] ${next.title}: \"${narration.text}\" (voice ${narration.voiceId})")
                                     }
                                 }
                             }
@@ -382,10 +376,6 @@ internal class DesktopQueueTransitions(
         val artist = song.artists.joinToString(", ") { it.name }.ifBlank { null }
         val aiBpm = runCatching { djAiBpmOracle.bpmFor(videoId, song.title, artist, credentials) }.getOrNull()
         val boosted = corroboratedConfidence(this, aiBpm)
-        println(
-            "[DJ-AI] ${song.title}: DSP=${bpm.toInt()}bpm conf ${(confidence * 100).toInt()}% | " +
-                "AI=${aiBpm?.toInt() ?: "?"} -> conf ${(boosted * 100).toInt()}%",
-        )
         return copy(confidence = boosted)
     }
 
@@ -516,14 +506,6 @@ internal class DesktopQueueTransitions(
                 naturalReached || earlyCutReached || phraseReached
             }
         }.first { it }
-        djEarlyCutAtMs(player.duration.value)?.let { cutAtMs ->
-            if (player.currentPosition.value < cutAtMs) {
-                println("[DJ-CUT] early cut: outgoing trimmed to ${cutAtMs / 1000L}s (was ${player.duration.value / 1000L}s)")
-            }
-        }
-        phraseSnapStartMs(player.duration.value, effectiveBlendMs(fadeDurationMs))?.let { snapped ->
-            println("[DJ-PHRASE] blend starts on a bar line at ${snapped / 1000L}s (grid ${outgoingEndPhase?.bpm?.toInt()} BPM)")
-        }
         if (!allowed() || !hasCurrentTarget() || preloadToken != token || !player.isPreloadedNextActive(token)) {
             player.setCrossfadeSampling(null)
             return
@@ -564,7 +546,6 @@ internal class DesktopQueueTransitions(
                 if (speed != null) {
                     player.setNextPlaybackSpeed(speed)
                     appliedBeatmatchSpeed = speed
-                    println("[DJ-MATCH] outgoing=${out.bpm.toInt()} incoming=${inc.bpm.toInt()} -> incoming speed ${"%.3f".format(speed)}")
                 }
             }
         }
@@ -588,10 +569,6 @@ internal class DesktopQueueTransitions(
                         periodMs = periodMs,
                     )
                 if (alignMs != null && alignMs.isFinite() && alignMs >= 1f) {
-                    println(
-                        "[DJ-ALIGN] period=${periodMs.toInt()}ms delay=${alignMs.toInt()}ms " +
-                            "outPhase=${outPhase.beatPhaseMs.toInt()} inPhase=${inPhase.beatPhaseMs.toInt()}",
-                    )
                     delay(alignMs.toLong())
                 }
             }
