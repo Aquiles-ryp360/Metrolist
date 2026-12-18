@@ -125,6 +125,10 @@ internal class AndroidQueueTransitions(
         private const val DJ_RECENT_TITLES_MAX = 8
         private const val DJ_RECENT_VOICES_MAX = 4
 
+        // Phase Voz: after this many transitions in a row without a line, the next one is forced to speak,
+        // so the voice comes back at least every (DJ_MAX_SILENT_TRANSITIONS + 1) tracks.
+        private const val DJ_MAX_SILENT_TRANSITIONS = 2
+
         // DJ mode (Phase Voz): how much of the incoming song's lyrics to hand the announcer as theme context,
         // and the pattern that strips LRC timing/metadata tags like [00:12.34] or [ar:...] to plain words.
         private const val DJ_LYRICS_EXCERPT_LINES = 6
@@ -189,6 +193,9 @@ internal class AndroidQueueTransitions(
     // speaks at a time — never a second voice over the first.
     private var djNarrationSongId: String? = null
     private var djVoiceSpeaking = false
+
+    // Phase Voz: transitions in a row that went by without the announcer speaking.
+    private var djSilentTransitions = 0
     private var djNarrationJob: Job? = null
     private var djLastVoiceId: String? = null
     private val djRecentLines = ArrayDeque<String>()
@@ -719,7 +726,11 @@ internal class AndroidQueueTransitions(
             // talks over itself. Fire-and-forget so it never blocks or delays the blend.
             val narration = djNarration
             djNarration = null
-            if (narration != null && djNarrationSongId == nextSong.id && !djVoiceSpeaking) {
+            val willSpeak = narration != null && djNarrationSongId == nextSong.id && !djVoiceSpeaking
+            if (Settings.shared.djVoiceEnabled) {
+                djSilentTransitions = if (willSpeak) 0 else djSilentTransitions + 1
+            }
+            if (willSpeak && narration != null) {
                 djVoiceSpeaking = true
                 scope.launch {
                     try {
@@ -1146,6 +1157,7 @@ internal class AndroidQueueTransitions(
                 lastVoiceId = djLastVoiceId,
                 recentLines = djRecentLines.toList(),
                 lyricsExcerpt = lyricsExcerpt,
+                mustSpeak = djSilentTransitions >= DJ_MAX_SILENT_TRANSITIONS,
             ) ?: return
         // Enforce variety: rotate through all available voices instead of letting the brain settle on a few.
         // If the picked voice was used recently, swap it for one that was not, so the voice clearly changes.

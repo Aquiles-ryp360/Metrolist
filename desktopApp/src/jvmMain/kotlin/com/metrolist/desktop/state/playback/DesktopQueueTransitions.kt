@@ -98,6 +98,9 @@ internal class DesktopQueueTransitions(
     private val djVoiceAnnouncer by lazy { GlobalContext.get().getOrNull<DjVoiceAnnouncer>() }
     private var djVoices: List<DjVoice> = emptyList()
     private var djNarration: DjNarration? = null
+
+    // Phase Voz: transitions in a row that went by without the announcer speaking.
+    private var djSilentTransitions = 0
     private var djLastVoiceId: String? = null
     private val djRecentLines = ArrayDeque<String>()
 
@@ -353,6 +356,7 @@ internal class DesktopQueueTransitions(
                                             credentials = credentials,
                                             lastVoiceId = djLastVoiceId,
                                             recentLines = djRecentLines.toList(),
+                                            mustSpeak = djSilentTransitions >= DJ_MAX_SILENT_TRANSITIONS,
                                         )
                                     if (narration != null) {
                                         djNarration = narration
@@ -526,9 +530,13 @@ internal class DesktopQueueTransitions(
         val djFilterOut = djPlan == null || DjEffect.FILTER_OUT in djPlan.effects
         // Phase Voz: speak the planned line over the incoming intro. Fire-and-forget so it never blocks or
         // delays the blend; the announcer boosts the voice and plays it on its own player.
-        djNarration?.let { narration ->
-            djNarration = null
-            scope.launch { djVoiceAnnouncer?.announce(narration.text, narration.voiceId) }
+        val narration = djNarration
+        djNarration = null
+        if (Settings.shared.djVoiceEnabled) {
+            djSilentTransitions = if (narration != null) 0 else djSilentTransitions + 1
+        }
+        narration?.let { line ->
+            scope.launch { djVoiceAnnouncer?.announce(line.text, line.voiceId) }
         }
         if (Settings.shared.djModeEnabled) {
             if (djBassSwap) {
@@ -727,6 +735,9 @@ private const val DJ_PHRASE_SNAP_BEATS = 4
 // DJ mode (Phase Voz): how many of the DJ's most recent spoken lines to keep, so the brain can avoid
 // repeating their wording or opening across the set.
 private const val DJ_RECENT_LINES_MAX = 5
+
+// Phase Voz: after this many transitions in a row without a line, the next one is forced to speak.
+private const val DJ_MAX_SILENT_TRANSITIONS = 2
 
 internal fun desktopRemainingOutputMs(
     positionMs: Long,

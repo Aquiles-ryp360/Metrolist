@@ -223,8 +223,8 @@ class DjAiSetOracle(
      * DJ mode (Phase Voz): optionally write a short spoken line for the announcer to say over the incoming
      * track's intro, and pick a voice for it. [timeContext] is the human moment the caller derived from the
      * clock (e.g. "Saturday afternoon in summer"); [recentTitles] give the playlist's vibe; [voices] are the
-     * account's voices to choose from. Returns null when the DJ should stay silent this time — which should
-     * be most transitions, so the voice stays a highlight rather than a constant interruption.
+     * account's voices to choose from. Returns null when the DJ should stay silent this time — about half the
+     * transitions; [mustSpeak] forces a line after the caller's run of silent transitions.
      */
     suspend fun narrateTransition(
         incoming: DjTrackHands,
@@ -237,6 +237,7 @@ class DjAiSetOracle(
         lastVoiceId: String? = null,
         recentLines: List<String> = emptyList(),
         lyricsExcerpt: String? = null,
+        mustSpeak: Boolean = false,
     ): DjNarration? {
         if (voices.isEmpty()) return null
         val voiceList =
@@ -274,12 +275,15 @@ class DjAiSetOracle(
                 (lastVoiceId?.let { ", and avoid repeating the last voice ($it)" } ?: "") +
                 ".\n" +
                 (
-                    if (bold) {
-                        "- Speak on most transitions (speak=true) so the set feels hosted; stay silent only when a " +
-                            "line would clearly intrude.\n"
-                    } else {
-                        "- Restraint matters: usually stay silent (speak=false). Say something only when it genuinely " +
-                            "adds to the set.\n"
+                    when {
+                        mustSpeak ->
+                            "- The set has been quiet for a while: you must speak this time (speak=true).\n"
+                        bold ->
+                            "- Speak on most transitions (speak=true) so the set feels hosted; stay silent only when a " +
+                                "line would clearly intrude.\n"
+                        else ->
+                            "- Speak on roughly every other transition (speak=true about half the time) so the set " +
+                                "feels hosted; stay silent when a line would intrude or you just spoke.\n"
                     }
                 ) +
                 "Answer only with the structured fields."
@@ -326,7 +330,8 @@ class DjAiSetOracle(
                     maxTokens = NARRATION_MAX_TOKENS,
                 ).getOrNull() ?: return null
         val parsed = runCatching { Json.parseToJsonElement(content).jsonObject }.getOrNull() ?: return null
-        if (parsed["speak"]?.jsonPrimitive?.booleanOrNull != true) return null
+        // When a line is forced, take any text the model wrote even if it still answered speak=false.
+        if (!mustSpeak && parsed["speak"]?.jsonPrimitive?.booleanOrNull != true) return null
         val text =
             parsed["text"]
                 ?.jsonPrimitive
