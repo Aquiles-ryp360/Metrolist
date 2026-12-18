@@ -6,14 +6,14 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.media3.common.Player
 import com.metrolist.android.deviceconnect.AndroidDeviceConnect
 import com.metrolist.android.listentogether.AndroidListenTogetherManager
+import com.metrolist.shared.api.lyrics.LyricsTranslationClient
 import com.metrolist.shared.api.musicvideo.MusicVideoResolver
+import com.metrolist.shared.api.voice.DjVoice
+import com.metrolist.shared.api.voice.DjVoiceAnnouncer
 import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.model.canSwitchToAudioTrack
 import com.metrolist.shared.model.isPodcast
 import com.metrolist.shared.model.isVideoSong
-import com.metrolist.shared.api.lyrics.LyricsTranslationClient
-import com.metrolist.shared.api.voice.DjVoice
-import com.metrolist.shared.api.voice.DjVoiceAnnouncer
 import com.metrolist.shared.playback.CrossfadeCurve
 import com.metrolist.shared.playback.DjAiCredentials
 import com.metrolist.shared.playback.DjAiSetOracle
@@ -23,22 +23,22 @@ import com.metrolist.shared.playback.DjMixPlan
 import com.metrolist.shared.playback.DjNarration
 import com.metrolist.shared.playback.DjTrackHands
 import com.metrolist.shared.playback.KeyEstimate
-import com.metrolist.shared.playback.estimateKey
-import com.metrolist.shared.playback.mixCompatibility
 import com.metrolist.shared.playback.PlaybackCrossfadeController
-import com.metrolist.shared.repository.LyricsRepository
-import com.metrolist.shared.playback.djBassSwapGainsDb
-import com.metrolist.shared.playback.djOutgoingHighPassHz
 import com.metrolist.shared.playback.SleepTimerController
 import com.metrolist.shared.playback.TempoEstimate
 import com.metrolist.shared.playback.beatAlignDelayMs
 import com.metrolist.shared.playback.beatmatchSpeed
+import com.metrolist.shared.playback.djBassSwapGainsDb
+import com.metrolist.shared.playback.djOutgoingHighPassHz
+import com.metrolist.shared.playback.estimateKey
 import com.metrolist.shared.playback.estimateTempo
 import com.metrolist.shared.playback.ffmpeg.DirectPlaybackCache
+import com.metrolist.shared.playback.mixCompatibility
 import com.metrolist.shared.playback.playbackCrossfadeDurationMs
 import com.metrolist.shared.playback.playbackCrossfadeGains
 import com.metrolist.shared.playback.playbackCrossfadeProgress
 import com.metrolist.shared.playback.songsShareAlbum
+import com.metrolist.shared.repository.LyricsRepository
 import com.metrolist.shared.settings.BlockedContent
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.state.GlobalYouTube
@@ -238,14 +238,6 @@ internal class AndroidQueueTransitions(
                         player.isPreloadedPlaybackActive(token)
                 },
             ).collectLatest { trigger ->
-                if (Settings.shared.djModeEnabled) {
-                    Timber.tag(TAG).d(
-                        "[DJ-PRE] trigger shouldPreload=%b nextVideoId=%s hasValidPreload=%b",
-                        trigger.shouldPreload,
-                        trigger.nextVideoId,
-                        trigger.hasValidPreload,
-                    )
-                }
                 if (trigger.shouldPreload && trigger.nextVideoId != null) {
                     if (!trigger.hasValidPreload) {
                         while (isCrossfading) delay(CROSSFADE_UPDATE_INTERVAL_MS.milliseconds)
@@ -293,20 +285,6 @@ internal class AndroidQueueTransitions(
                         outgoingDurationMs = duration,
                         incomingDurationMs = next.duration?.times(1_000L) ?: duration,
                     )
-                if (djMode && duration > 0L) {
-                    val remaining = duration - position
-                    if (remaining in 1L..(crossfadeDurationMs * 2)) {
-                        Timber.tag(TAG).d(
-                            "[DJ-CF] approach remaining=%d xfadeMs=%d token=%b playing=%b gapless=%b xfading=%b",
-                            remaining,
-                            crossfadeDurationMs,
-                            nextTrackPreloadToken != null,
-                            isPlaying,
-                            isGapless,
-                            isCrossfading,
-                        )
-                    }
-                }
                 if (
                     shouldStartAndroidCrossfade(
                         playbackPositionMs = position,
@@ -413,14 +391,10 @@ internal class AndroidQueueTransitions(
     }
 
     fun scheduleNextTrackPreload(trigger: NextTrackPreloadTrigger) {
-        val djLog = Settings.shared.djModeEnabled
-        if (djLog) Timber.tag(TAG).d("[DJ-PRE] schedule called nextVideoId=%s", trigger.nextVideoId)
         if (trigger.invalidationGeneration != nextTrackPreloadInvalidation.value) {
-            if (djLog) Timber.tag(TAG).d("[DJ-PRE] abort: stale invalidation")
             return
         }
         if (AndroidDeviceConnect.manager.remote.isActive || AndroidListenTogetherManager.isGuestPlaybackLocked) {
-            if (djLog) Timber.tag(TAG).d("[DJ-PRE] abort: remote/guest active")
             return
         }
         val nextVideoId = trigger.nextVideoId ?: return
@@ -433,15 +407,14 @@ internal class AndroidQueueTransitions(
             return
         }
         val sessionId = queue.queueSessionId
-        val currentVideoId = player.currentPlaybackResource.value?.videoId ?: run {
-            if (djLog) Timber.tag(TAG).d("[DJ-PRE] abort: no current videoId")
-            return
-        }
+        val currentVideoId =
+            player.currentPlaybackResource.value?.videoId ?: run {
+                return
+            }
         val nextSong =
             player.songQueue.value
                 .getOrNull(player.currentMediaItemIndex.value + 1)
                 ?.takeIf { it.id == trigger.nextVideoId } ?: run {
-                if (djLog) Timber.tag(TAG).d("[DJ-PRE] abort: next song not in queue at index+1")
                 return
             }
         val sourceSong = SongMetadataState.apply(nextSong)
@@ -455,7 +428,6 @@ internal class AndroidQueueTransitions(
             )
         val attempt = NextTrackPreloadAttempt(trigger.currentPlaybackInstanceId, nextSong.id, wantNextVideo)
         if (nextTrackPreloadAttempt == attempt) {
-            if (djLog) Timber.tag(TAG).d("[DJ-PRE] skip: duplicate attempt (prior attempt not retried)")
             return
         }
         cancelNextTrackPreload(resetAttempt = false)
@@ -495,7 +467,6 @@ internal class AndroidQueueTransitions(
                     resource = cachedAudio ?: fetchPlaybackResource(playbackSong, wantNextVideo)
                 }
                 if (resource == null || !isCurrentPreloadTarget(sessionId, trigger, currentVideoId, nextSong, wantNextVideo)) {
-                    if (djLog) Timber.tag(TAG).d("[DJ-PRE] launch abort: resourceReady=%b", resource != null)
                     return@launch
                 }
                 if (playbackSong.isPodcast && episodeResumePosition(playbackSong, resource.durationSeconds?.times(1000L) ?: 0L) > 0L) {
@@ -534,17 +505,15 @@ internal class AndroidQueueTransitions(
                             )
                         }
                 }
-                val preparedToken = token ?: run {
-                    if (djLog) Timber.tag(TAG).d("[DJ-PRE] prepareNextTrack returned NULL token")
-                    return@launch
-                }
-                if (djLog) Timber.tag(TAG).d("[DJ-PRE] prepareNextTrack token OK")
+                val preparedToken =
+                    token ?: run {
+                        return@launch
+                    }
                 if (!isCurrentPreloadTarget(sessionId, trigger, currentVideoId, nextSong, wantNextVideo)) {
                     if (player.isPreloadedPlaybackActive(preparedToken)) player.cancelNext()
                     return@launch
                 }
                 nextTrackPreloadToken = preparedToken
-                if (djLog) Timber.tag(TAG).d("[DJ-PRE] preload READY, token set")
                 nextTrackPreloadResource = resource
                 nextTrackPreloadSong = playbackSong
                 nextTrackPreloadSourceSong = sourceSong
@@ -647,17 +616,6 @@ internal class AndroidQueueTransitions(
                 djIncomingStartPhase = incDeferred.await()
                 djOutgoingKey = outKeyDeferred.await()
                 djIncomingKey = incKeyDeferred.await()
-                Timber.tag(TAG).d(
-                    "[DJ-ALIGN] phases measured out=%.1f/%.2f@%.0fms/%s in=%.1f/%.2f@%.0fms/%s",
-                    djOutgoingEndPhase?.bpm ?: 0f,
-                    djOutgoingEndPhase?.confidence ?: 0f,
-                    djOutgoingEndPhase?.beatPhaseMs ?: 0f,
-                    djOutgoingKey?.camelot ?: "?",
-                    djIncomingStartPhase?.bpm ?: 0f,
-                    djIncomingStartPhase?.confidence ?: 0f,
-                    djIncomingStartPhase?.beatPhaseMs ?: 0f,
-                    djIncomingKey?.camelot ?: "?",
-                )
                 computeDjTransitionPlan()
             }
     }
@@ -727,37 +685,32 @@ internal class AndroidQueueTransitions(
         if (cutAtMs < floor || cutAtMs >= duration) return
         val triggerAt = (cutAtMs - crossfadeDurationMs).coerceAtLeast(floor)
         if (position >= triggerAt && duration - position > crossfadeDurationMs) {
-            Timber.tag(TAG).d("[DJ-CUT] smart cut at %d ms (brain cutAt=%ds, test=%b)", position, plan.cutAtSeconds, testMode)
             startAndroidCrossfade()
         }
     }
 
     fun startAndroidCrossfade() {
         if (AndroidDeviceConnect.manager.remote.isActive || AndroidListenTogetherManager.isGuestPlaybackLocked) {
-            Timber.tag(TAG).d("[DJ-CF] start aborted: remote/guest active")
             return
         }
-        val token = nextTrackPreloadToken ?: run {
-            Timber.tag(TAG).d("[DJ-CF] start aborted: no preload token")
-            return
-        }
-        val resource = nextTrackPreloadResource ?: run {
-            Timber.tag(TAG).d("[DJ-CF] start aborted: no preload resource")
-            return
-        }
+        val token =
+            nextTrackPreloadToken ?: run {
+                return
+            }
+        val resource =
+            nextTrackPreloadResource ?: run {
+                return
+            }
         val expectedInstanceId = nextTrackPreloadExpectedInstanceId
         if (player.currentSong.value == null) return
         val nextSong = nextTrackPreloadSong ?: player.songQueue.value.firstOrNull { it.id == token.queueSongId } ?: return
         if (expectedInstanceId != player.currentPlaybackInstanceId) {
-            Timber.tag(TAG).d("[DJ-CF] start aborted: instance mismatch")
             return
         }
         if (!isPreloadedPlaybackModeCurrent()) {
-            Timber.tag(TAG).d("[DJ-CF] start aborted: preloaded mode not current")
             cancelNextTrackPreload()
             return
         }
-        Timber.tag(TAG).d("[DJ-CF] crossfade STARTED dj=%b", Settings.shared.djModeEnabled)
         isCrossfading = true
         if (Settings.shared.djModeEnabled) {
             startDjBeatmatch()
@@ -769,20 +722,12 @@ internal class AndroidQueueTransitions(
             if (narration != null && djNarrationSongId == nextSong.id && !djVoiceSpeaking) {
                 djVoiceSpeaking = true
                 scope.launch {
-                    Timber.tag(TAG).d("[DJ-VOICE] speaking: %s", narration.text)
                     try {
                         djVoiceAnnouncer?.announce(narration.text, narration.voiceId)
                     } finally {
                         djVoiceSpeaking = false
                     }
                 }
-            } else if (narration != null) {
-                Timber.tag(TAG).d(
-                    "[DJ-VOICE] skipped: forId=%s nextId=%s speaking=%b",
-                    djNarrationSongId,
-                    nextSong.id,
-                    djVoiceSpeaking,
-                )
             }
         }
         crossfadeCompletionGuard.arm(expectedInstanceId)
@@ -795,7 +740,6 @@ internal class AndroidQueueTransitions(
                 }
                 val started = modeCurrent && player.startNextPlayback()
                 if (!started) {
-                    Timber.tag(TAG).d("[DJ-CF] abort A: modeCurrent=%b startNextPlayback=%b", modeCurrent, started)
                     val advanceAfterAbort = crossfadeCompletionGuard.takeConsumedCompletion()
                     crossfadeCompletionGuard.clear()
                     cancelNextTrackPreload(resetAttempt = false)
@@ -812,18 +756,7 @@ internal class AndroidQueueTransitions(
                 ) {
                     delay(CROSSFADE_UPDATE_INTERVAL_MS.milliseconds)
                 }
-                Timber.tag(TAG).d(
-                    "[DJ-CF] render wait done: rendering=%b elapsed=%d",
-                    player.isNextPlaybackRendering,
-                    SystemClock.elapsedRealtime() - renderWaitStartedAt,
-                )
                 if (!isPreloadedPlaybackModeCurrent() || !player.isPreloadedPlaybackActive(token) || !player.isNextPlaybackRendering) {
-                    Timber.tag(TAG).d(
-                        "[DJ-CF] abort B: next not usable (modeCurrent=%b active=%b rendering=%b)",
-                        isPreloadedPlaybackModeCurrent(),
-                        player.isPreloadedPlaybackActive(token),
-                        player.isNextPlaybackRendering,
-                    )
                     val advanceAfterAbort = crossfadeCompletionGuard.takeConsumedCompletion()
                     crossfadeCompletionGuard.clear()
                     cancelNextTrackPreload()
@@ -856,8 +789,6 @@ internal class AndroidQueueTransitions(
                     combine(player.wantsPlaybackState, player.isPlaying, player.playbackStateFlow) { requested, playing, state ->
                         requested && (playing || state == Player.STATE_ENDED)
                     }
-                Timber.tag(TAG).d("[DJ-CF] blend loop START startPos=%d endPos=%d", startPositionMs, endPositionMs)
-                var djFrameCount = 0
                 runCrossfadeFrames(playbackActive) {
                     if (AndroidDeviceConnect.manager.remote.isActive || AndroidListenTogetherManager.isGuestPlaybackLocked) {
                         cancelAndroidCrossfade()
@@ -891,14 +822,6 @@ internal class AndroidQueueTransitions(
                         if (djActive) CrossfadeCurve.EQUAL_POWER else CrossfadeCurve.SMOOTH
                     val (outgoingGain, incomingGain) = playbackCrossfadeGains(progress, curve)
                     player.setCrossfadeVolumes(outgoingGain * 100f, incomingGain * 100f)
-                    if (djFrameCount++ % 8 == 0) {
-                        Timber.tag(TAG).d(
-                            "[DJ-CF] frame progress=%.2f outGain=%.2f inGain=%.2f",
-                            progress,
-                            outgoingGain,
-                            incomingGain,
-                        )
-                    }
                     if (djActive) {
                         // Bass swap keeps only one bassline at a time; the outgoing track is also high-passed
                         // so it thins and lifts away as it leaves. The brain may enable only some of these.
@@ -923,14 +846,12 @@ internal class AndroidQueueTransitions(
                     progress < 1f
                 }
                 crossfadeController.complete()
-                Timber.tag(TAG).d("[DJ-CF] blend loop ENDED frames=%d progress=%.2f; swapping", djFrameCount, progress)
                 djBeatmatchJob?.cancel()
                 var advanceAfterAbort = false
                 if (
                     expectedInstanceId == player.currentPlaybackInstanceId && isPreloadedPlaybackModeCurrent() &&
                     player.swapToPreloadedQueueNext(token, resource, preloadedQueueSongForPromotion())
                 ) {
-                    Timber.tag(TAG).d("[DJ-CF] swap OK (transition complete)")
                     crossfadeCompletionGuard.discardConsumedCompletion()
                     nextTrackPreloadJob = null
                     nextTrackPreloadToken = null
@@ -942,7 +863,6 @@ internal class AndroidQueueTransitions(
                     // The promoted track inherited the incoming's beatmatched rate; ease it back to normal.
                     djAppliedBeatmatchSpeed?.let { glideBeatmatchBack(it) }
                 } else {
-                    Timber.tag(TAG).d("[DJ-CF] swap FAILED, hard skip to next")
                     crossfadeController.cancel()
                     advanceAfterAbort = crossfadeCompletionGuard.takeConsumedCompletion()
                     player.setCrossfadeVolumes(100f, 0f)
@@ -964,39 +884,29 @@ internal class AndroidQueueTransitions(
         djBeatmatchJob?.cancel()
         djAppliedBeatmatchSpeed = null
         if (djTransitionPlan?.beatmatch == false) {
-            Timber.tag(TAG).d("[DJ-MATCH] skipped: brain vetoed beatmatch")
             return
         }
         djBeatmatchJob =
             scope.launch {
                 djPhaseJob?.let { if (it.isActive) withTimeoutOrNull(DJ_ALIGN_WAIT_TIMEOUT_MS) { it.join() } }
-                val out = djOutgoingEndPhase ?: run {
-                    Timber.tag(TAG).d("[DJ-BPM] outgoing tempo probe failed")
-                    return@launch
-                }
-                val inc = djIncomingStartPhase ?: run {
-                    Timber.tag(TAG).d("[DJ-BPM] incoming tempo probe failed")
-                    return@launch
-                }
-                Timber.tag(TAG).d(
-                    "[DJ-BPM] out=%.1f/%.2f in=%.1f/%.2f",
-                    out.bpm,
-                    out.confidence,
-                    inc.bpm,
-                    inc.confidence,
-                )
+                val out =
+                    djOutgoingEndPhase ?: run {
+                        return@launch
+                    }
+                val inc =
+                    djIncomingStartPhase ?: run {
+                        return@launch
+                    }
                 if (out.confidence < DJ_BEAT_CONFIDENCE || inc.confidence < DJ_BEAT_CONFIDENCE) {
-                    Timber.tag(TAG).d("[DJ-MATCH] skipped: low confidence")
                     return@launch
                 }
-                val speed = beatmatchSpeed(out.bpm, inc.bpm) ?: run {
-                    Timber.tag(TAG).d("[DJ-MATCH] skipped: tempos out of range")
-                    return@launch
-                }
+                val speed =
+                    beatmatchSpeed(out.bpm, inc.bpm) ?: run {
+                        return@launch
+                    }
                 if (!isCrossfading) return@launch
                 player.setNextPlaybackBeatmatch(speed)
                 djAppliedBeatmatchSpeed = speed
-                Timber.tag(TAG).d("[DJ-MATCH] applied speed=%.3f", speed)
             }
     }
 
@@ -1008,11 +918,6 @@ internal class AndroidQueueTransitions(
         val outPhase = djOutgoingEndPhase ?: return
         val inPhase = djIncomingStartPhase ?: return
         if (outPhase.confidence < DJ_BEAT_CONFIDENCE || inPhase.confidence < DJ_BEAT_CONFIDENCE) {
-            Timber.tag(TAG).d(
-                "[DJ-ALIGN] skipped: low confidence out=%.2f in=%.2f",
-                outPhase.confidence,
-                inPhase.confidence,
-            )
             return
         }
         if (outPhase.bpm <= 0f) return
@@ -1027,7 +932,6 @@ internal class AndroidQueueTransitions(
                 periodMs = periodMs,
             )
         if (alignMs != null && alignMs.isFinite() && alignMs >= 1f && alignMs < periodMs) {
-            Timber.tag(TAG).d("[DJ-ALIGN] holding incoming %.0f ms (period %.0f ms) to align downbeat", alignMs, periodMs)
             delay(alignMs.toLong())
         }
     }
@@ -1107,7 +1011,6 @@ internal class AndroidQueueTransitions(
         }
         if (bestSongId != null && bestDistance <= DJ_TEMPO_MIX_TOLERANCE) {
             moveToNextSlot(bestSongId)
-            Timber.tag(TAG).d("[DJ-NEXT] tempo pick (%.0f BPM, dist %.3f)", currentBpm, bestDistance)
         } else {
             Settings.shared.djAiCredentials()?.let { credentials ->
                 val current =
@@ -1125,13 +1028,14 @@ internal class AndroidQueueTransitions(
                         DjCandidate(
                             entry.song.id,
                             entry.song.title,
-                            entry.song.artists.firstOrNull()?.name,
+                            entry.song.artists
+                                .firstOrNull()
+                                ?.name,
                         )
                     }
                 val chosenId = withContext(Dispatchers.IO) { djAiSetOracle.chooseNextTrack(current, candidates, credentials) }
                 if (chosenId != null) {
                     moveToNextSlot(chosenId)
-                    Timber.tag(TAG).d("[DJ-NEXT] brain pick %s", chosenId)
                 }
             }
         }
@@ -1215,18 +1119,6 @@ internal class AndroidQueueTransitions(
                 djAiSetOracle.planTransition(outHands, inHands, compat, maxBlend, credentials, bold = bold)
             }
         djTransitionPlan = plan
-        if (plan != null) {
-            Timber.tag(TAG).d(
-                "[DJ-BRAIN] blend=%ds beatmatch=%b matchKey=%b effects=%s cutEarly=%b cutAt=%ds reason=%s",
-                plan.blendSeconds,
-                plan.beatmatch,
-                plan.matchKey,
-                plan.effects,
-                plan.cutEarly,
-                plan.cutAtSeconds,
-                plan.reason,
-            )
-        }
     }
 
     // DJ mode (Phase Voz): write the short spoken line for the upcoming track, off the critical path during
@@ -1272,7 +1164,6 @@ internal class AndroidQueueTransitions(
         while (djRecentVoiceIds.size > recentVoiceCap) djRecentVoiceIds.removeFirst()
         djRecentLines.addLast(narration.text)
         while (djRecentLines.size > DJ_RECENT_LINES_MAX) djRecentLines.removeFirst()
-        Timber.tag(TAG).d("[DJ-VOICE] line ready voice=%s text=%s", voiceId, narration.text)
     }
 
     // DJ mode (Phase Voz): the DJ speaks in the app's language, derived from the default locale (set from the

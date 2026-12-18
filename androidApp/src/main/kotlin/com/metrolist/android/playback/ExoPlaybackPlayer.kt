@@ -100,8 +100,8 @@ import com.metrolist.shared.youtube.playback.toPlaybackLogDetails
 import com.metrolist.shared.youtube.playback.withClientPlaybackNonce
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -126,12 +126,12 @@ import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.coroutines.resume
 import timber.log.Timber
 import java.io.IOException
 import java.util.WeakHashMap
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.coroutines.resume
 import kotlin.math.abs
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -2272,25 +2272,17 @@ class ExoPlaybackPlayer(
 
     override fun startNextPlayback(): Boolean {
         if (playbackTransitions.recovering) {
-            Timber.tag("MusicService").d("[DJ-CF] startNext=false: recovering")
             return false
         }
         if (nextPlaylistIndex != C.INDEX_UNSET) {
             val ok = exo.currentMediaItemIndex == nextPlaylistIndex
-            Timber.tag("MusicService").d("[DJ-CF] startNext playlist path ok=%b", ok)
             return ok
         }
-        val candidate = nextPlayer ?: run {
-            Timber.tag("MusicService").d("[DJ-CF] startNext=false: nextPlayer is null")
-            return false
-        }
+        val candidate =
+            nextPlayer ?: run {
+                return false
+            }
         if (nextFailed || candidate.playerError != null || candidate.playbackState == Player.STATE_ENDED) {
-            Timber.tag("MusicService").d(
-                "[DJ-CF] startNext=false: nextFailed=%b hasError=%b state=%d",
-                nextFailed,
-                candidate.playerError != null,
-                candidate.playbackState,
-            )
             return false
         }
         nextStarted = true
