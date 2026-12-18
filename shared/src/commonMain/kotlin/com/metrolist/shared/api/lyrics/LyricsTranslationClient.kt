@@ -24,6 +24,8 @@ import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
+import io.ktor.http.Headers
+import io.ktor.http.HttpStatusCode
 import io.ktor.http.Parameters
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
@@ -759,30 +761,40 @@ class LyricsTranslationClient(
         maxTokens: Int,
     ): Result<String> {
         val toolName = "return_$schemaName"
-        val body =
-            buildAnthropicRequestBody(
-                model = model,
-                systemPrompt = systemPrompt,
-                userPrompt = userPrompt,
-                toolName = toolName,
-                schema = schema,
-                maxTokens = maxTokens,
-            )
         val url = baseUrl.ifBlank { "https://api.anthropic.com/v1/messages" }
-        val response =
-            httpClient.post(url) {
-                contentType(ContentType.Application.Json)
-                aiTimeout()
-                header("x-api-key", apiKey.trim())
-                header("anthropic-version", "2023-06-01")
-                applyOpenCodeGoHeaders(provider, url)
-                setBody(body.toString())
-            }
-        val text = response.bodyAsText()
-        if (!response.status.isSuccess()) {
-            return Result.failure(
-                LyricsTranslationHttpException(response.status.value, text, response.headers),
-            )
+
+        suspend fun attempt(forceTool: Boolean): Triple<Int, String, Headers> {
+            val body =
+                buildAnthropicRequestBody(
+                    model = model,
+                    systemPrompt = systemPrompt,
+                    userPrompt = userPrompt,
+                    toolName = toolName,
+                    schema = schema,
+                    maxTokens = maxTokens,
+                    forceTool = forceTool,
+                )
+            val response =
+                httpClient.post(url) {
+                    contentType(ContentType.Application.Json)
+                    aiTimeout()
+                    header("x-api-key", apiKey.trim())
+                    header("anthropic-version", "2023-06-01")
+                    applyOpenCodeGoHeaders(provider, url)
+                    setBody(body.toString())
+                }
+            return Triple(response.status.value, response.bodyAsText(), response.headers)
+        }
+        var (status, text, headers) = attempt(forceTool = true)
+        // Some Claude 5 models reject the forced tool_choice; retry once with "auto", which they accept.
+        if (status == 400 && "tool_choice" in text && "not supported" in text) {
+            val retry = attempt(forceTool = false)
+            status = retry.first
+            text = retry.second
+            headers = retry.third
+        }
+        if (!HttpStatusCode.fromValue(status).isSuccess()) {
+            return Result.failure(LyricsTranslationHttpException(status, text, headers))
         }
         return parseAiCompletion(text, ::extractAnthropicContent)
     }
@@ -794,6 +806,7 @@ class LyricsTranslationClient(
         toolName: String,
         schema: JsonObject,
         maxTokens: Int,
+        forceTool: Boolean = true,
     ): JsonObject =
         buildJsonObject {
             put("model", JsonPrimitive(model.ifBlank { "claude-3-5-haiku-latest" }))
@@ -824,11 +837,17 @@ class LyricsTranslationClient(
                     ),
                 ),
             )
+            // Some Claude 5 models reject a forced tool_choice (type "tool"/"any"); fall back to "auto", which
+            // they accept and still answer by calling the single tool provided.
             put(
                 "tool_choice",
-                buildJsonObject {
-                    put("type", JsonPrimitive("tool"))
-                    put("name", JsonPrimitive(toolName))
+                if (forceTool) {
+                    buildJsonObject {
+                        put("type", JsonPrimitive("tool"))
+                        put("name", JsonPrimitive(toolName))
+                    }
+                } else {
+                    buildJsonObject { put("type", JsonPrimitive("auto")) }
                 },
             )
         }

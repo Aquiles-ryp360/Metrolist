@@ -524,6 +524,7 @@ class Settings(
     var crossfadeGapless by preference(true)
     var djModeEnabled by preference(false)
     var djBlendDuration by preference(12f)
+    var djTestModeEnabled by preference(false)
     var djAiEnabled by preference(false)
     var djAiProvider by preference("")
     var djAiApiKey by preference("")

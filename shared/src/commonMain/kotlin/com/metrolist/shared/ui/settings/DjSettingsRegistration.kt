@@ -64,6 +64,16 @@ internal fun SettingsUiRegistryBuilder.registerDjSettings(host: SharedSettingsHo
                 settings.djBlendDuration = it.roundToInt().toFloat()
                 host.onSettingChanged(SettingsChangeEffect.AUDIO, null)
             }
+            switch(
+                id = "djTestMode",
+                title = stringResource(Res.string.dj_test_mode),
+                description = stringResource(Res.string.dj_test_mode_desc),
+                checked = settings.djTestModeEnabled,
+                enabled = settings.djModeEnabled,
+            ) {
+                settings.djTestModeEnabled = it
+                host.onSettingChanged(SettingsChangeEffect.AUDIO, null)
+            }
         }
         group("djBrain", stringResource(Res.string.dj_section_brain)) {
             switch(

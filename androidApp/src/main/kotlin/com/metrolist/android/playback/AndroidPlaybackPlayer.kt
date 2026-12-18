@@ -87,6 +87,10 @@ interface AndroidPlaybackPlayer {
 
     fun setSleepTimerGain(gain: Float)
 
+    // DJ mode (Phase Voz): play the announcer's speech file over the music, ducking the music under it, and
+    // return true once it has finished playing. Suspends for the length of the line.
+    suspend fun speakVoiceover(path: String): Boolean = false
+
     fun applyAudioPreferences()
 
     fun setTransitionVolume(level: Float)
@@ -138,6 +142,21 @@ interface AndroidPlaybackPlayer {
      * user's speed after a beatmatched transition is promoted. Does not change the user setting.
      */
     fun setCurrentPlaybackBeatmatchTransient(speed: Float) {}
+
+    /**
+     * DJ bass swap and "filter out" for the outgoing (current) player during a transition: a low-shelf
+     * gain in dB (0 keeps full bass) and a high-pass cutoff in Hz (0 bypasses). No-op off Android.
+     */
+    fun setDjTransitionOutgoing(
+        lowShelfGainDb: Float,
+        highPassCutoffHz: Float,
+    ) {}
+
+    /** DJ bass swap for the incoming (next) player during a transition: low-shelf gain in dB. */
+    fun setDjTransitionIncoming(lowShelfGainDb: Float) {}
+
+    /** Clears the DJ transition filters on both players back to bypass once a transition settles. */
+    fun clearDjTransition() {}
 
     fun setQueue(
         songs: List<SongItem>,

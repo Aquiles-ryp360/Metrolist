@@ -3144,6 +3144,10 @@
     <string name="dj_mode_desc">Blend tracks continuously with a longer, equal-power transition</string>
     <!-- Translators: Option or section label for the DJ mode blend length in the settings. -->
     <string name="dj_blend_duration">Blend length</string>
+    <!-- Translators: Toggle label for the DJ test mode in the settings; forces fast, frequent transitions for testing. -->
+    <string name="dj_test_mode">Test mode</string>
+    <!-- Translators: Supporting text beneath the DJ test mode option in the settings. -->
+    <string name="dj_test_mode_desc">Transition quickly and always beatmatch, to hear the DJ without waiting for a track to end</string>
     <!-- Translators: Toggle label for the DJ mode AI second opinion in the settings. -->
     <string name="dj_ai">AI assist</string>
     <!-- Translators: Supporting text beneath the DJ mode AI assist option in the settings. -->

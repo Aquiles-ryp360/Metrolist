@@ -616,6 +616,8 @@ class MusicService :
                 isCasting = { castManager.state.value.isConnected },
                 sabrPlaybackCache = audioCacheManager.sabrPlaybackCache,
             )
+        // DJ mode (Phase Voz): publish the live player so the DI-built voice announcer can duck and speak.
+        DjVoiceover.player = player
         restorePlaybackParameters()
         queueCoordinator =
             AndroidQueueCoordinator(
@@ -3410,6 +3412,7 @@ class MusicService :
             updateCastWakeLocks(false)
             mediaSession?.release()
             MediaArtworkProvider.currentArtwork = null
+            DjVoiceover.player = null
             player.release()
             super.onDestroy()
         }

@@ -96,61 +96,41 @@ class DjAiSetOracle(
         bold: Boolean = false,
     ): DjMixPlan? {
         val systemPrompt =
-            "You are the brain of an AI DJ inside a music player, mixing one continuous set like a real " +
-                "club DJ. You never touch the audio yourself; you direct a DSP engine — your hands — and it " +
-                "executes your plan.\n\n" +
-                "For every track the engine has already measured, and you can trust:\n" +
-                "- Tempo: BPM with a confidence 0-1 from beat detection.\n" +
-                "- Musical key: Camelot notation (e.g. 8A) with a confidence.\n" +
-                "- How well the outgoing track mixes into the incoming one (a compatibility summary).\n\n" +
-                "Commands you may give for this transition:\n" +
-                "- beatmatch: THIS IS THE HEART OF DJING. Set it true whenever the two tempos are within " +
-                "about 6% of each other (fold octaves first, so 85 and 88, or 125 and 128, count as close) " +
-                "and both beats are at least moderately steady. Moderate beat confidence is enough — do NOT " +
-                "demand high confidence, and do NOT refuse a beatmatch just because the keys clash.\n" +
-                "- blendSeconds: equal-power crossfade length, 0 to $maxBlendSeconds. When you beatmatch, use " +
-                "a LONG blend (most of the window) so the mix is clearly audible. Use a short blend or 0 (a " +
-                "hard cut) ONLY when the tempos are genuinely far apart (outside the 6% window even after " +
-                "folding octaves) or a beat is too weak to match.\n" +
-                "- matchKey: true only when the keys are harmonically compatible on the Camelot wheel. A key " +
-                "clash does NOT call for a cut: if the tempos match, still do a beat-matched blend and let " +
-                "bass_swap handle the low end.\n" +
-                "- effects: any of ${DjEffect.all.joinToString(", ")}. Golden rule: never let two basslines " +
-                "play at once, so include bass_swap on any real blend; filter_out high-passes the outgoing " +
-                "late in the blend; echo adds a tail.\n" +
+            "You are the brain of an AI DJ inside a music player, mixing one continuous set like a real club " +
+                "DJ. You never touch the audio; you direct the DSP engine — your hands — and it executes your " +
+                "plan.\n\n" +
+                "For each track you are given measured values you can trust: tempo (BPM with a 0-1 confidence), " +
+                "musical key (Camelot, e.g. 8A, with a confidence), track length, and a summary of how the " +
+                "outgoing track mixes into the incoming one.\n\n" +
+                "Decide these fields for this one transition:\n" +
+                "- beatmatch: your default move and the heart of DJing. Set it true when the two tempos are " +
+                "within about 6% (fold octaves first, so 85≈88 and 125≈128) and both beats are at least " +
+                "moderately steady — moderate confidence is enough, and a key clash never blocks a beatmatch.\n" +
+                "- blendSeconds: equal-power crossfade length, 0 to $maxBlendSeconds. On a beatmatch use a long " +
+                "blend spread across a phrase (dance tracks run in 16/32/64-beat phrases) so the mix is clearly " +
+                "audible; when the incoming reports an intro length, set it close to that intro so the intro " +
+                "plays under the outgoing and the drop lands as the outgoing leaves. Use a short blend or 0 (a " +
+                "hard cut) only when the tempos are genuinely too far apart or a beat is too weak to match.\n" +
+                "- matchKey: true only for a harmonically compatible Camelot move — the same key, its relative " +
+                "(same number, swap A/B, 8A<->8B), or one step (+/-1, 8A->7A or 8A->9A). For any other pair set " +
+                "it false and lean on bass_swap, not a cut.\n" +
+                "- effects: any of ${DjEffect.all.joinToString(", ")}. Never let two basslines play at once, so " +
+                "include bass_swap on every real blend; filter_out high-passes the outgoing late in the blend; " +
+                "echo adds a tail.\n" +
                 (
                     if (bold) {
                         "- cutEarly + cutAtSeconds (TEST MODE, be aggressive): cut the outgoing track before it " +
-                            "finishes on MOST transitions, even when the tracks mix smoothly on tempo and key, so the " +
-                            "mid-song cut is clearly audible. Set cutEarly true and set cutAtSeconds to about 60-75% of " +
-                            "the outgoing track's duration (always later than now and before its end). Only skip the cut " +
-                            "if there is a strong musical reason.\n\n"
+                            "finishes on MOST transitions, even when it mixes smoothly, so the mid-song cut is clearly " +
+                            "audible. Set cutEarly true and cutAtSeconds to about 60-75% of the outgoing track's length " +
+                            "(later than now, before its end). Only skip the cut with a strong musical reason.\n\n"
                     } else {
-                        "- cutEarly + cutAtSeconds: a real DJ does not always let a song finish — optionally cut the " +
+                        "- cutEarly + cutAtSeconds: a real DJ need not play every track to its end — optionally cut the " +
                             "outgoing before its natural end when the energy calls for it, giving the second to cut at.\n\n"
                     }
                 ) +
-                "DJ playbook, distilled from professional mixing manuals (Beyond Beatmatching, Mixed In Key's " +
-                "Camelot method, Eris Drew & Octo Octa) — apply it:\n" +
-                "- Harmonic mixing on the Camelot wheel: the smoothest key moves are to the same key, its " +
-                "relative major/minor (same number, swap A and B, e.g. 8A<->8B), or one step around the wheel " +
-                "(the number +/-1, e.g. 8A->7A or 8A->9A). Set matchKey true only for those; any other pair " +
-                "clashes, so lean on tempo and bass_swap instead of a harmonic blend.\n" +
-                "- Energy is a landscape of peaks and valleys: keep it flowing, prefer mixing between tracks " +
-                "of similar energy, and treat a small tempo rise as a lift and a drop as an ease-off. Avoid a " +
-                "jarring jump in energy.\n" +
-                "- Dance tracks are built in phrases of 16/32/64 beats (intro, verse, chorus, breakdown, " +
-                "outro). A blend lands best spread across a phrase while the outgoing winds down and the " +
-                "incoming opens, so when both tempos are steady, favour a longer blend over a short one.\n" +
-                "- Intro blending (the classic move): when the incoming track reports an intro length, set " +
-                "blendSeconds close to that intro (within your max) on a beat-matched blend, so its quiet " +
-                "percussive intro plays under the outgoing track and its drop lands just as the outgoing " +
-                "leaves. If there is no intro, keep the blend shorter.\n" +
-                "- Keep it moving like a real DJ: you need not play every track to its end — a well-placed " +
-                "early cut or a quick mix keeps the set tight and shows control.\n\n" +
-                "Your default is a beat-matched blend, not a cut. Keep the energy flowing and only fall back " +
-                "to a short blend or cut when the tempos truly cannot be matched. Answer only with the " +
-                "structured fields plus a short reason."
+                "Keep the energy flowing: prefer mixing tracks of similar energy, read a small tempo rise as a " +
+                "lift and a drop as an ease-off, and avoid jarring jumps. Answer only with the structured fields " +
+                "plus a short reason."
         val userPrompt =
             "Outgoing track: ${describe(outgoing)}.\n" +
                 "Incoming track: ${describe(incoming)}.\n" +
@@ -256,6 +236,7 @@ class DjAiSetOracle(
         bold: Boolean = false,
         lastVoiceId: String? = null,
         recentLines: List<String> = emptyList(),
+        lyricsExcerpt: String? = null,
     ): DjNarration? {
         if (voices.isEmpty()) return null
         val voiceList =
@@ -275,10 +256,18 @@ class DjAiSetOracle(
                 "- Speak in $language. Write the line in that language only, whatever language the track names are in.\n" +
                 "- Keep it to one short, natural spoken sentence — no robotic reading of metadata, no track " +
                 "durations or BPM, no emojis or stage directions.\n" +
+                "- The line is read aloud by text-to-speech, so write exactly how it should sound. Spell out " +
+                "stylized titles and names the way they are pronounced: expand 'x' to 'por' (\"solo x ti\" → " +
+                "\"solo por ti\"), read '&' as 'and'/'y', turn leetspeak or odd casing into normal words, and " +
+                "drop symbols that would be read literally. Keep the name recognizable but speakable.\n" +
                 "- Fit the moment and the vibe, and vary what you draw on from line to line: the set so far (the " +
                 "run of tracks and artists already played and where the energy or genre is heading), the track or " +
                 "artist coming up, or now and then the time of day or season. Do not open every line the same way — " +
                 "leaning on the day or time each time gets stale.\n" +
+                "- When an excerpt of the upcoming song's lyrics is given, you may let its theme or mood inspire the " +
+                "line — but treat it as just one option alongside the set so far, the artist and the moment, and keep " +
+                "varying which you lean on so it never becomes lyric-commentary every time. Never quote the lyrics " +
+                "verbatim.\n" +
                 "- Do not reuse the wording, opening or angle of your recent lines; each one should feel fresh.\n" +
                 "- Choose a voice from the list whose labels (gender, age, accent, mood) fit the vibe, and vary it " +
                 "across the set: alternate between male and female voices rather than always using the same one" +
@@ -300,10 +289,12 @@ class DjAiSetOracle(
                 .takeIf { it.isNotEmpty() }
                 ?.joinToString("; ")
                 .orEmpty()
+        val lyrics = lyricsExcerpt?.trim().orEmpty()
         val userPrompt =
             "Track coming up: ${describe(incoming)}.\n" +
                 (if (recent.isBlank()) "" else "Set so far (most recent last): $recent.\n") +
                 (if (recentLineList.isBlank()) "" else "Your recent lines, do not echo them: $recentLineList.\n") +
+                (if (lyrics.isBlank()) "" else "A few lines of the upcoming song's lyrics, for theme only: $lyrics\n") +
                 "The moment: $timeContext.\n" +
                 "Available voices:\n$voiceList\n\n" +
                 "Decide whether to speak, and if so the line and the voice id."
