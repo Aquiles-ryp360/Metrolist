@@ -155,6 +155,7 @@ class AudioRenderer internal constructor(
     fun setTransitionHighPassHz(hz: Double) {
         synchronized(safeLock) { transitionHighPass.cutoffHz = hz }
     }
+
     private val positionClock = AudioPositionClock(audioFormat.sampleRate)
     private val silenceSkipper = PcmSilenceSkipper(sampleRate, channelCount)
 

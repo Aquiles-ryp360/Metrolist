@@ -2686,10 +2686,11 @@ class MusicPlayer(
         } ?: prepareFile(resource.url, resource.headers, startPaused, outputFormat)
     }
 
+    // The DJ probes call this without a song or owner: they read a window once and need no URL renewal.
     private fun PlaybackResource.httpRangeInputStream(
-        song: SongItem?,
-        owner: AudioPlayer,
-        recoveryState: RecoveryState,
+        song: SongItem? = null,
+        owner: AudioPlayer? = null,
+        recoveryState: RecoveryState? = null,
     ): HttpRangeInputStream? {
         if (!url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true)) return null
         val mediaSize = contentLengthBytes?.takeIf { it > 0L } ?: return null
@@ -2709,8 +2710,10 @@ class MusicPlayer(
             prefetchAhead = true,
             cacheCapture = playbackCacheCapture(this),
             renewUrl =
-                song?.let { song ->
+                if (song != null && owner != null && recoveryState != null) {
                     directStreamRenewal?.let { renew -> directUrlRenewal(this, song, owner, mediaSize, recoveryState, renew) }
+                } else {
+                    null
                 },
         )
     }

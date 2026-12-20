@@ -276,14 +276,19 @@ class DjAiSetOracle(
                 ".\n" +
                 (
                     when {
-                        mustSpeak ->
+                        mustSpeak -> {
                             "- The set has been quiet for a while: you must speak this time (speak=true).\n"
-                        bold ->
+                        }
+
+                        bold -> {
                             "- Speak on most transitions (speak=true) so the set feels hosted; stay silent only when a " +
                                 "line would clearly intrude.\n"
-                        else ->
+                        }
+
+                        else -> {
                             "- Speak on roughly every other transition (speak=true about half the time) so the set " +
                                 "feels hosted; stay silent when a line would intrude or you just spoke.\n"
+                        }
                     }
                 ) +
                 "Answer only with the structured fields."
