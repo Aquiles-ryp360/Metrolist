@@ -223,7 +223,7 @@ class DjAiSetOracle(
     }
 
     /**
-     * DJ mode (Phase Voz): optionally write a short spoken line for the announcer to say over the incoming
+     * DJ mode (Phase Voz): optionally write a spoken line for the announcer to say over the incoming
      * track's intro, and pick a voice for it. [timeContext] is the human moment the caller derived from the
      * clock (e.g. "Saturday afternoon in summer"); [recentTitles] give the playlist's vibe; [voices] are the
      * account's voices to choose from. Returns null when the DJ should stay silent this time — about half the
@@ -255,11 +255,16 @@ class DjAiSetOracle(
                 ?.joinToString("; ")
                 .orEmpty()
         val systemPrompt =
-            "You are the voice of an AI radio DJ. Occasionally you say a short spoken line over the intro of " +
-                "the track coming up, like a real radio or club DJ hyping the set. Rules:\n" +
+            "You are the voice of an AI radio DJ. Occasionally you say a spoken line over the intro of " +
+                "the track coming up, like a real radio or club DJ hosting the set. Rules:\n" +
                 "- Speak in $language. Write the line in that language only, whatever language the track names are in.\n" +
-                "- Keep it to one short, natural spoken sentence — no robotic reading of metadata, no track " +
-                "durations or BPM, no emojis or stage directions.\n" +
+                "- Vary the length from line to line, the way a radio host does: often a quick hand-off of a few " +
+                "words that just names the artist or the track; sometimes one natural sentence; and now and then a " +
+                "longer, atmospheric comment of two or three sentences (at most about 40 words) that sets the scene " +
+                "with the moment, the mood of the set or the song coming up. Pick the length that fits this song and " +
+                "moment, and do not repeat the length of your recent lines.\n" +
+                "- Sound natural: no robotic reading of metadata, no track durations or BPM, no emojis or stage " +
+                "directions.\n" +
                 "- The line is read aloud by text-to-speech, so write exactly how it should sound. Spell out " +
                 "stylized titles and names the way they are pronounced: expand 'x' to 'por' (\"solo x ti\" → " +
                 "\"solo por ti\"), read '&' as 'and'/'y', turn leetspeak or odd casing into normal words, and " +
@@ -459,7 +464,7 @@ class DjAiSetOracle(
         // A short structured plan plus headroom for thinking models (Claude, Gemini 2.5).
         private const val MAX_TOKENS = 700
 
-        // A one-sentence spoken line plus the voice choice, with headroom for thinking models.
+        // A spoken line of up to about 40 words plus the voice choice, with headroom for thinking models.
         private const val NARRATION_MAX_TOKENS = 400
     }
 }
