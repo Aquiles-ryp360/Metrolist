@@ -101,14 +101,25 @@ internal fun SettingsUiRegistryBuilder.registerAppearanceSettings(host: SharedSe
             val appIconChoices = host.hostChoices[SettingsHostChoice.APP_ICON].orEmpty()
             if (appIconChoices.isNotEmpty()) {
                 val selectedIconLabel = appIconChoices.firstOrNull { it.id == settings.appIcon }?.label
-                choice(
-                    id = "appIcon",
-                    title = stringResource(Res.string.appearance_app_icon),
-                    description = stringResource(Res.string.appearance_app_icon_credit),
-                    valueLabel = selectedIconLabel,
-                    choices = appIconChoices,
-                    selectedChoiceId = settings.appIcon,
-                ) { host.onHostChoiceSelected(SettingsHostChoice.APP_ICON, it) }
+                val onAppIconClick = host.onAppIconClick
+                if (onAppIconClick != null) {
+                    action(
+                        id = "appIcon",
+                        title = stringResource(Res.string.appearance_app_icon),
+                        valueLabel = selectedIconLabel,
+                        choices = appIconChoices,
+                        onClick = onAppIconClick,
+                    )
+                } else {
+                    choice(
+                        id = "appIcon",
+                        title = stringResource(Res.string.appearance_app_icon),
+                        description = stringResource(Res.string.appearance_app_icon_credit),
+                        valueLabel = selectedIconLabel,
+                        choices = appIconChoices,
+                        selectedChoiceId = settings.appIcon,
+                    ) { host.onHostChoiceSelected(SettingsHostChoice.APP_ICON, it) }
+                }
             }
             if (host.platform == SettingsPlatform.DESKTOP) {
                 switch(
@@ -690,7 +701,11 @@ internal fun SettingsUiRegistryBuilder.registerAppearanceSettings(host: SharedSe
                         playerTypeChoices.firstOrNull { it.id == selectedPlayerType.name }?.label ?: playerTypeChoices.first().label,
                     choices = playerTypeChoices,
                     selectedChoiceId = selectedPlayerType.name,
-                ) { settings.playerType = PlayerType.valueOf(it) }
+                ) {
+                    val type = PlayerType.valueOf(it)
+                    settings.playerType = type
+                    if (type == PlayerType.CLASSIC) settings.monochromePlayerControls = true
+                }
                 // The desktop player has its own layout.
                 if (host.platform != SettingsPlatform.DESKTOP) {
                     switch(
@@ -714,6 +729,12 @@ internal fun SettingsUiRegistryBuilder.registerAppearanceSettings(host: SharedSe
                     title = stringResource(Res.string.use_rounded_rect_play_button),
                     checked = settings.useRoundedRectPlayButton,
                 ) { settings.useRoundedRectPlayButton = it }
+                switch(
+                    id = "monochromePlayerControls",
+                    title = stringResource(Res.string.monochrome_player_controls),
+                    description = stringResource(Res.string.monochrome_player_controls_description),
+                    checked = settings.monochromePlayerControls,
+                ) { settings.monochromePlayerControls = it }
                 if (host.platform == SettingsPlatform.DESKTOP) {
                     switch(
                         id = "cropAlbumArt",

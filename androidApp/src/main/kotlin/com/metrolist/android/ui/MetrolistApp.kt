@@ -10,10 +10,14 @@ import android.nfc.NfcAdapter
 import android.os.Build
 import android.provider.MediaStore
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.background
@@ -356,6 +360,7 @@ import com.metrolist.shared.ui.navigation.Screen
 import com.metrolist.shared.ui.navigation.currentAdaptiveLayout
 import com.metrolist.shared.ui.navigation.isNavigationBar
 import com.metrolist.shared.ui.navigation.navigationPopupSource
+import com.metrolist.shared.ui.navigation.predictiveBackExit
 import com.metrolist.shared.ui.navigation.rememberNavigationMotion
 import com.metrolist.shared.ui.navigation.rememberNavigationState
 import com.metrolist.shared.ui.navigation.toEntries
@@ -439,7 +444,7 @@ fun MetrolistApp(
 
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
-            runCatching { UploadNotificationState.refreshOnAppOpen(GlobalYouTubeRepository.instance) }
+            val _ = runCatching { UploadNotificationState.refreshOnAppOpen(GlobalYouTubeRepository.instance) }
         }
     }
 
@@ -858,7 +863,7 @@ fun MetrolistApp(
         LaunchedEffect(usesDirectionalNavigation, useNavigationRail, shouldShowNavigationBar) {
             if (usesDirectionalNavigation && useNavigationRail && shouldShowNavigationBar) {
                 withFrameNanos { }
-                runCatching { selectedRailFocusRequester.requestFocus() }
+                val _ = runCatching { selectedRailFocusRequester.requestFocus() }
             }
         }
 
@@ -1508,15 +1513,29 @@ fun MetrolistApp(
                                         ),
                                 ) {
                                     PlaylistImportProgressCard()
+                                    var lastVisibleTopBarRoute by remember { mutableStateOf(navigationState.topLevelRoute) }
+                                    val displayedTopBarRoute =
+                                        if (shouldShowTopBar) navigationState.topLevelRoute else lastVisibleTopBarRoute
+                                    SideEffect {
+                                        if (shouldShowTopBar) {
+                                            lastVisibleTopBarRoute = navigationState.topLevelRoute
+                                        }
+                                    }
+                                    val topBarEffectsSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+                                    @Suppress("UnusedMaterial3ScaffoldPaddingParameter")
                                     Scaffold(
                                         containerColor = Color.Transparent,
                                         contentWindowInsets = WindowInsets(0),
                                         topBar = {
-                                            if (shouldShowTopBar) {
+                                            AnimatedVisibility(
+                                                visible = shouldShowTopBar,
+                                                enter = if (navigationMotion.enabled) fadeIn(topBarEffectsSpec) else EnterTransition.None,
+                                                exit = if (navigationMotion.enabled) fadeOut(topBarEffectsSpec) else ExitTransition.None,
+                                            ) {
                                                 val topBarTitle: @Composable () -> Unit = {
                                                     AppTitleWithUpdateWarning(
                                                         title =
-                                                            when (navigationState.topLevelRoute) {
+                                                            when (displayedTopBarRoute) {
                                                                 Screen.Home -> {
                                                                     stringResource(Res.string.home)
                                                                 }
@@ -1536,12 +1555,12 @@ fun MetrolistApp(
                                                         // Offline the update cannot be fetched anyway, and the account badge still shows it.
                                                         showWarning =
                                                             hasPendingUpdate &&
-                                                                navigationState.topLevelRoute == Screen.Home &&
+                                                                displayedTopBarRoute == Screen.Home &&
                                                                 playbackNetworkState.connected,
                                                     )
                                                 }
                                                 val topBarSubtitle: @Composable () -> Unit = {
-                                                    if (navigationState.topLevelRoute == Screen.Home &&
+                                                    if (displayedTopBarRoute == Screen.Home &&
                                                         !playbackNetworkState.connected
                                                     ) {
                                                         Text(
@@ -1561,7 +1580,7 @@ fun MetrolistApp(
                                                         emptyList()
                                                     }
                                                 val topBarActions: @Composable RowScope.() -> Unit = {
-                                                    if (navigationState.topLevelRoute in setOf(Screen.Home, Screen.Library) &&
+                                                    if (displayedTopBarRoute in setOf(Screen.Home, Screen.Library) &&
                                                         Screen.History !in railScreens
                                                     ) {
                                                         TopBarIconButton(
@@ -1581,7 +1600,7 @@ fun MetrolistApp(
                                                             )
                                                         }
                                                     }
-                                                    if (navigationState.topLevelRoute == Screen.Library &&
+                                                    if (displayedTopBarRoute == Screen.Library &&
                                                         downloadRequests.any { it.state.isRunnable }
                                                     ) {
                                                         TopBarIconButton(
@@ -1674,11 +1693,12 @@ fun MetrolistApp(
                                         modifier =
                                             Modifier
                                                 .nestedScroll(topAppBarScrollBehavior.nestedScrollConnection),
-                                    ) { scaffoldPadding ->
+                                    ) { _ ->
+                                        // Top-level tabs apply tabContentTopPadding() directly; consuming scaffoldPadding strips
+                                        // status-bar insets from exiting detail screens during back transitions.
                                         Box(
                                             Modifier
                                                 .fillMaxSize()
-                                                .consumeWindowInsets(scaffoldPadding)
                                                 .consumeWindowInsets(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)),
                                         ) {
                                             Box(
@@ -1769,6 +1789,8 @@ fun MetrolistApp(
                                                             val backInProgress =
                                                                 backState.transitionState is NavigationEventTransitionState.InProgress
                                                             SideEffect {
+                                                                navigationState.containers.backState =
+                                                                    backState.takeIf { navigationMotion.enabled }
                                                                 if (backInProgress) {
                                                                     input.beginBack()
                                                                 } else {
@@ -1823,18 +1845,7 @@ fun MetrolistApp(
                                                                     )
                                                                 },
                                                                 predictivePopTransitionSpec = {
-                                                                    val source =
-                                                                        targetState.entries.lastOrNull()?.metadata?.get(
-                                                                            NAVIGATION_ROUTE_METADATA_KEY,
-                                                                        ) as? Screen
-                                                                    val destination =
-                                                                        initialState.entries.lastOrNull()?.metadata?.get(
-                                                                            NAVIGATION_ROUTE_METADATA_KEY,
-                                                                        ) as? Screen
-                                                                    navigationMotion.predictiveBackTransition(
-                                                                        navigationState.containers.pagePattern(source, destination),
-                                                                        navigationState.containers.pageOrigin(destination),
-                                                                    )
+                                                                    navigationMotion.predictiveBackTransition()
                                                                 },
                                                             )
                                                         }
@@ -1919,6 +1930,7 @@ fun MetrolistApp(
                                 if (shouldRenderMiniPlayer) {
                                     MiniPlayer(
                                         useDesktopLayout = useDesktopMiniPlayer,
+                                        isVisible = !immersiveContent.value && !playerBottomSheetState.isDismissed,
                                         onExpand = {
                                             focusManager.clearFocus(force = true)
                                             keyboardController?.hide()
@@ -1973,7 +1985,7 @@ fun MetrolistApp(
                                     if (usesDirectionalNavigation) {
                                         coroutineScope.launch {
                                             delay(250.milliseconds)
-                                            runCatching { miniPlayerFocusRequester.requestFocus() }
+                                            val _ = runCatching { miniPlayerFocusRequester.requestFocus() }
                                         }
                                     }
                                 },
@@ -2924,6 +2936,8 @@ fun getEntryProvider(
         entry<Screen.Statistics>(metadata = navTabMetadata) {
             StatsScreen(
                 onNavigateBack = { navigator.goBack() },
+                onOpenAlbum = { navigator.navigateFrom(Screen.Statistics, Screen.Album(it)) },
+                onOpenArtist = { navigator.navigateFrom(Screen.Statistics, Screen.Artist(it)) },
                 onOpenDetail = {
                     detail,
                     period,
@@ -2946,6 +2960,8 @@ fun getEntryProvider(
                 dateRange = detail.dateRange,
                 mode = detail.mode,
                 onNavigateBack = { navigator.goBack() },
+                onOpenAlbum = { navigator.navigateFrom(detail, Screen.Album(it)) },
+                onOpenArtist = { navigator.navigateFrom(detail, Screen.Artist(it)) },
             )
         }
 
@@ -2981,7 +2997,12 @@ fun getEntryProvider(
                     requestInitialFocus = !route.isVisibleNavigationScreen(),
                     hasFocusableContent = route != Screen.EasterEgg,
                 ) {
-                    NavigationDestination(route as Screen, LocalNavAnimatedContentScope.current) { entry.Content() }
+                    val visibility = LocalNavAnimatedContentScope.current
+                    NavigationDestination(
+                        route as Screen,
+                        visibility,
+                        Modifier.predictiveBackExit(visibility, LocalNavigationContainerState.current?.backState),
+                    ) { entry.Content() }
                 }
             }
         }
