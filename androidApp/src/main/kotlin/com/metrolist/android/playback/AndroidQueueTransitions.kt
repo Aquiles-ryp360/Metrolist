@@ -77,6 +77,7 @@ import java.time.format.TextStyle
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.random.Random
 import kotlin.time.Duration.Companion.milliseconds
 
 internal class AndroidQueueTransitions(
@@ -221,7 +222,20 @@ internal class AndroidQueueTransitions(
 
     // Phase Voz: transitions in a row that went by without the announcer speaking.
     private var djSilentTransitions = 0
-    private var djNarrationJob: Job? = null
+
+    // Phase Voz: the AI is asked once per upcoming song. Its answer (a line, or silence when it declined or
+    // failed) is kept for the session and reused when the song comes up again, until the song has actually
+    // played; then a coin decides between the kept line and a fresh one. Requests already sent run to the end
+    // even if the queue changes, so their answer is not paid for twice.
+    private data class DjLineOutcome(
+        val narration: DjNarration?,
+        val forPlay: Int,
+    )
+
+    private val djLineOutcomes = HashMap<String, DjLineOutcome>()
+    private val djLineRequests = HashMap<String, Job>()
+    private val djPlayCounts = HashMap<String, Int>()
+    private var djNarrationTargetId: String? = null
     private var djLastVoiceId: String? = null
     private val djRecentLines = ArrayDeque<String>()
     private val djRecentVoiceIds = ArrayDeque<String>()
@@ -242,6 +256,16 @@ internal class AndroidQueueTransitions(
     fun observe(sleepTimer: SleepTimerController) {
         player.consumePreloadedNext = { consumePreloadedNext(player.currentPlaybackInstanceId) }
         player.skipDuringCrossfade = ::finishCrossfadeForSkip
+
+        scope.launch {
+            // Phase Voz: count each time a song actually starts, so a kept line is only questioned after a replay.
+            player.currentSong
+                .map { it?.id }
+                .distinctUntilChanged()
+                .collect { songId ->
+                    if (songId != null && Settings.shared.djModeEnabled) djPlayCounts[songId] = (djPlayCounts[songId] ?: 0) + 1
+                }
+        }
 
         scope.launch {
             // DJ set ordering (Phase A5 / C1): when a new track starts, measure its tempo and reorder the
@@ -699,13 +723,36 @@ internal class AndroidQueueTransitions(
     // (the mid-song cut gives less lead than an end-of-track transition). The line only needs the incoming
     // track name, not its DSP analysis.
     private fun scheduleDjNarration(incoming: SongItem?) {
-        djNarrationJob?.cancel()
         djNarration = null
         djNarrationSongId = null
+        djNarrationTargetId = incoming?.id
         if (incoming == null) return
         if (!Settings.shared.djModeEnabled || !Settings.shared.djVoiceEnabled) return
         if (Settings.shared.djVoiceApiKey.isBlank()) {
             DjDiagnostics.log { "voice line skipped: no ElevenLabs key" }
+            return
+        }
+        val songId = incoming.id
+        val playCount = djPlayCounts[songId] ?: 0
+        djLineOutcomes[songId]?.let { outcome ->
+            if (outcome.forPlay == playCount) {
+                DjDiagnostics.log { "voice line reused for $songId: ${if (outcome.narration != null) "kept line" else "kept silence"}" }
+                applyDjLine(songId, outcome)
+                return
+            }
+            // The song has played since this answer: heads keeps it, tails asks for a fresh one.
+            val keep = Random.nextBoolean()
+            DjDiagnostics.log { "voice coin for replayed $songId: ${if (keep) "heads, keep the earlier answer" else "tails, ask anew"}" }
+            if (keep) {
+                val kept = outcome.copy(forPlay = playCount)
+                djLineOutcomes[songId] = kept
+                applyDjLine(songId, kept)
+                return
+            }
+            djLineOutcomes.remove(songId)
+        }
+        if (djLineRequests[songId]?.isActive == true) {
+            DjDiagnostics.log { "voice line for $songId already requested, waiting for it" }
             return
         }
         val credentials =
@@ -713,25 +760,41 @@ internal class AndroidQueueTransitions(
                 DjDiagnostics.log { "voice line skipped: no usable AI provider or key (the AI writes the line)" }
                 return
             }
-        djNarrationJob =
+        djLineRequests[songId] =
             scope.launch {
-                val lyricsExcerpt = fetchLyricsExcerpt(incoming)
-                prepareDjNarration(
-                    incoming =
-                        DjTrackHands(
-                            title = incoming.title,
-                            artist = incoming.artists.firstOrNull()?.name,
-                            bpm = null,
-                            bpmConfidence = null,
-                            camelot = null,
-                            keyConfidence = null,
-                            durationMs = incoming.duration,
-                        ),
-                    incomingSongId = incoming.id,
-                    credentials = credentials,
-                    lyricsExcerpt = lyricsExcerpt,
-                )
+                try {
+                    val lyricsExcerpt = fetchLyricsExcerpt(incoming)
+                    val narration =
+                        prepareDjNarration(
+                            incoming =
+                                DjTrackHands(
+                                    title = incoming.title,
+                                    artist = incoming.artists.firstOrNull()?.name,
+                                    bpm = null,
+                                    bpmConfidence = null,
+                                    camelot = null,
+                                    keyConfidence = null,
+                                    durationMs = incoming.duration,
+                                ),
+                            incomingSongId = songId,
+                            credentials = credentials,
+                            lyricsExcerpt = lyricsExcerpt,
+                        ) ?: return@launch
+                    val outcome = DjLineOutcome(narration.getOrNull(), forPlay = djPlayCounts[songId] ?: 0)
+                    djLineOutcomes[songId] = outcome
+                    if (djNarrationTargetId == songId) applyDjLine(songId, outcome)
+                } finally {
+                    djLineRequests.remove(songId)
+                }
             }
+    }
+
+    private fun applyDjLine(
+        songId: String,
+        outcome: DjLineOutcome,
+    ) {
+        djNarration = outcome.narration
+        djNarrationSongId = songId.takeIf { outcome.narration != null }
     }
 
     // DJ mode (Phase Voz): a few plain lines of the incoming song's lyrics, so the announcer's line can fit
@@ -815,10 +878,9 @@ internal class AndroidQueueTransitions(
         djOutgoingKey = null
         djIncomingKey = null
         djTransitionPlan = null
-        djNarrationJob?.cancel()
-        djNarrationJob = null
         djNarration = null
         djNarrationSongId = null
+        djNarrationTargetId = null
         nextTrackPreloadJob?.cancel()
         nextTrackPreloadJob = null
         nextTrackPreloadToken = null
@@ -1401,12 +1463,12 @@ internal class AndroidQueueTransitions(
         incomingSongId: String?,
         credentials: DjAiCredentials,
         lyricsExcerpt: String?,
-    ) {
-        val announcer = djVoiceAnnouncer ?: return
+    ): Result<DjNarration?>? {
+        val announcer = djVoiceAnnouncer ?: return null
         if (djVoices.isEmpty()) djVoices = announcer.availableVoices()
         if (djVoices.isEmpty()) {
             DjDiagnostics.log { "voice line skipped: the ElevenLabs account returned no voices" }
-            return
+            return null
         }
         val mustSpeak = djSilentTransitions >= DJ_MAX_SILENT_TRANSITIONS
         val outgoing = player.currentSong.value
@@ -1425,7 +1487,7 @@ internal class AndroidQueueTransitions(
                 mustSpeak = mustSpeak,
             ) ?: run {
                 DjDiagnostics.log { "voice line: AI chose silence or failed (mustSpeak=$mustSpeak) for $incomingSongId" }
-                return
+                return Result.success(null)
             }
         // Enforce variety: rotate through all available voices instead of letting the brain settle on a few.
         // If the picked voice was used recently, swap it for one that was not, so the voice clearly changes.
@@ -1436,8 +1498,7 @@ internal class AndroidQueueTransitions(
             } else {
                 djVoices.map { it.id }.firstOrNull { it !in recent } ?: narration.voiceId
             }
-        djNarration = narration.copy(voiceId = voiceId)
-        djNarrationSongId = incomingSongId
+        val line = narration.copy(voiceId = voiceId)
         DjDiagnostics.log { "voice line ready for $incomingSongId: ${narration.text.length} chars, voice=$voiceId, mustSpeak=$mustSpeak" }
         djLastVoiceId = voiceId
         djRecentVoiceIds.addLast(voiceId)
@@ -1445,6 +1506,7 @@ internal class AndroidQueueTransitions(
         while (djRecentVoiceIds.size > recentVoiceCap) djRecentVoiceIds.removeFirst()
         djRecentLines.addLast(narration.text)
         while (djRecentLines.size > DJ_RECENT_LINES_MAX) djRecentLines.removeFirst()
+        return Result.success(line)
     }
 
     // DJ mode (Phase Voz): the DJ speaks in the app's language, derived from the default locale (set from the
