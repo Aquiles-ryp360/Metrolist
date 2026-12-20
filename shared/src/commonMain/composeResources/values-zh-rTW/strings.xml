@@ -115,7 +115,6 @@
     <string name="lyrics_not_found">沒有歌詞</string>
     <string name="sleep_timer">睡眠定時器</string>
     <string name="sleep_timer_end_current_song">當前歌曲結束</string>
-    <string name="sleep_timer_fade_out">在最後一分鐘淡出音訊</string>
     <string name="sleep_timer_fade_out_enabled">最後一分鐘內聲音將逐漸淡出。</string>
     <string name="sleep_timer_remaining">剩下：%1$s</string>
     <string name="sleep_timer_cancel">取消定時</string>
@@ -360,12 +359,9 @@
     <string name="apple_music_artist_video_quality_description">選擇動態藝人個人資料影片的最高解析度</string>
     <string name="youtube_canvas_quality">YouTube Canvas 畫質</string>
     <string name="youtube_canvas_quality_desc">作為 Canvas 背景顯示的 YouTube 音樂影片解析度</string>
-    <string name="youtube_canvas_mode">YouTube Canvas 播放</string>
     <string name="youtube_video_canvas">YouTube 影片畫布（Canvas）</string>
     <string name="play_music_videos">播放音樂影片</string>
     <string name="video">影片</string>
-    <string name="youtube_canvas_mode_short_clips">短片段</string>
-    <string name="youtube_canvas_mode_full_video">完整音樂影片</string>
     <string name="canvas_content_order">Canvas 內容順序</string>
     <string name="canvas_content_order_desc">選擇優先嘗試的動態封面來源</string>
     <string name="canvas_source_youtube_music_video">YouTube 音樂影片</string>
@@ -432,8 +428,6 @@
     <string name="lyrics_offset_increase">+%1$d 毫秒</string>
     <string name="milliseconds_unit">毫秒</string>
     <string name="playlist_add_progress">已處理 %1$d 首歌曲，共 %2$d 首</string>
-    <string name="playlist_add_stopped">%1$d 首歌曲已加入或已存在；%2$d 首歌曲是否已加入仍未確認。已加入的歌曲皆已保留。</string>
-    <string name="playlist_add_uncertain">上次要求可能已成功。重試前請檢查播放清單。</string>
     <string name="upload_sign_in_required">上傳歌曲前請先登入 YouTube Music。</string>
     <string name="upload_unsupported_type">不支援這種檔案類型。請使用 mp3、m4a、wma、flac 或 ogg。</string>
     <string name="upload_empty_file">所選檔案為空或無法取得其大小。</string>
@@ -626,7 +620,6 @@
     <string name="settings_player_control_summary">在展開的播放器中顯示這個控制項</string>
     <string name="settings_mini_player_control_summary">在迷你播放器中顯示這個控制項</string>
     <string name="settings_mini_player_progress_summary">在迷你播放器封面周圍顯示播放進度</string>
-    <string name="settings_canvas_playback_summary">在播放器背景播放短片段或完整音樂影片</string>
     <string name="settings_normalization_summary">平衡歌曲之間的音量，避免音量變化過大</string>
     <string name="settings_loudness_target_summary">啟用音訊標準化時設定目標音量</string>
     <string name="settings_stop_on_close_summary">從最近使用的應用程式中滑除 Metrolist 時停止播放</string>
@@ -676,9 +669,6 @@
     <string name="playlist_cover_update_failed">無法更新播放清單封面</string>
     <string name="sleep_timer_hour">小時</string>
     <string name="sleep_timer_minute">分鐘</string>
-    <string name="sleep_timer_advanced_options">進階選項</string>
-    <string name="sleep_timer_finish_current_song">時間到時，目前歌曲播完後再暫停計時</string>
-    <string name="sleep_timer_set_default">設為預設</string>
     <string name="player_canvas_desc">可用時，在擴大播放器背後播放 Spotify 與 YouTube Canvas 影片。會使用更多儲存空間及行動數據。</string>
     <string name="disable_animated_artwork_on_mobile_data">使用行動數據時，停用動態封面</string>
     <string name="disable_animated_artwork_on_mobile_data_desc">使用行動數據時，不使用已快取動態，顯示靜態封面</string>
@@ -722,7 +712,6 @@
     <string name="back">返回</string>
     <string name="appearance_style">樣式</string>
     <string name="appearance_app_icon">應用程式圖示</string>
-    <string name="appearance_app_icon_credit">由 Kayé 提供替代圖示 (Discord: @thy_k)</string>
     <string name="material_you_description">使用自動產生的色彩配置</string>
     <string name="ui_enhancements">介面優化</string>
     <string name="ui_enhancements_description">圖片圓角更圓潤，多元的藝人頭像形狀及以播放指示圖示取代播放按鈕</string>
@@ -778,4 +767,5 @@
     <string name="appearance_play_videos_in_mini_player" tools:ignore="MissingTranslation">用迷你播放器播放影片</string>
     <string name="appearance_play_videos_in_mini_player_desc" tools:ignore="MissingTranslation">迷你播放器關閉時，仍然顯示音樂影片</string>
     <string name="appearance_mini_player_swipe_sensitivity">滑動敏感度</string>
+    <string name="edit_history_entry">更改歷史紀錄</string>
 </resources>

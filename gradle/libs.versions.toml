@@ -5,7 +5,7 @@ androidxCore = "1.19.1"
 androidxTest = "1.8.0-alpha04"
 componentsResources = "1.13.0"
 # Every Nucleus module must share one version: they all depend on nucleus.core-runtime.
-nucleusframework = "3.0.4"
+nucleusframework = "3.0.8"
 kotlin = "2.5.0"
 compose = "1.13.0"
 androidxComposeAnimation = "1.14.0-alpha02"
@@ -128,6 +128,7 @@ androidx-exifinterface = { module = "androidx.exifinterface:exifinterface", vers
 media3-exoplayer-hls = { module = "androidx.media3:media3-exoplayer-hls", version.ref = "media3" }
 media3-common = { module = "androidx.media3:media3-common", version.ref = "media3" }
 media3-session = { module = "androidx.media3:media3-session", version.ref = "media3" }
+media3-okhttp = { module = "androidx.media3:media3-datasource-okhttp", version.ref = "media3" }
 media3-datasource = { module = "androidx.media3:media3-datasource", version.ref = "media3" }
 media3-ui = { module = "androidx.media3:media3-ui", version.ref = "media3" }
 androidx-car-app = { module = "androidx.car.app:app", version.ref = "carApp" }

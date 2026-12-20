@@ -137,7 +137,6 @@
     <string name="lyrics_not_found">Besedilo ni bilo najdeno</string>
     <string name="sleep_timer">Časovnik za spanje</string>
     <string name="sleep_timer_end_current_song">Konec trenutne skladbe</string>
-    <string name="sleep_timer_fade_out">Postopno utišanje zvoka</string>
     <string name="sleep_timer_fade_out_enabled">Zvok bo v zadnji minuti pojenjal.</string>
     <string name="sleep_timer_remaining">Preostanek: %1$s</string>
     <string name="sleep_timer_cancel">Prekliči časovnik</string>
@@ -324,12 +323,9 @@
     <string name="apple_music_artist_video_quality_description">Izberite največjo ločljivost za animirane videoposnetke profila izvajalca</string>
     <string name="youtube_canvas_quality">YouTube kakovost platna</string>
     <string name="youtube_canvas_quality_desc">Ločljivost glasbenih videoposnetkov YouTube, prikazanih kot ozadja platna</string>
-    <string name="youtube_canvas_mode">Predvajanje platna YouTube</string>
     <string name="youtube_video_canvas">Video platno YouTube</string>
     <string name="play_music_videos">Predvajaj glasbene videe</string>
     <string name="video">Video</string>
-    <string name="youtube_canvas_mode_short_clips">Kratki posnetki</string>
-    <string name="youtube_canvas_mode_full_video">Celoten glasbeni video</string>
     <string name="canvas_content_order">Vrstni red vsebine platna</string>
     <string name="canvas_content_order_desc">Izberite, kateri vir animiranih slik bo najprej preverjen</string>
     <string name="canvas_source_youtube_music_video">YouTube glasbeni video</string>
@@ -386,8 +382,6 @@
     <string name="lyrics_offset_increase">+%1$d ms</string>
     <string name="milliseconds_unit">ms</string>
     <string name="playlist_add_progress">Obdelanih %1$d od %2$d skladb</string>
-    <string name="playlist_add_stopped">Dodanih ali že prisotnih: %1$d skladb; dodajanje %2$d skladb še ni potrjeno. Uspešno dodane skladbe so bile ohranjene.</string>
-    <string name="playlist_add_uncertain">Zadnja zahteva je morda uspela. Pred ponovnim poskusom preverite seznam predvajanja.</string>
     <string name="upload_sign_in_required">Pred nalaganjem skladb se prijavite v YouTube Music.</string>
     <string name="upload_unsupported_type">Nepodprta vrsta datoteke. Uporabite mp3, m4a, wma, flac ali ogg.</string>
     <string name="upload_empty_file">Izbrana datoteka je prazna ali njena velikost ni na voljo.</string>

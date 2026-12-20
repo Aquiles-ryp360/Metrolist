@@ -3,7 +3,7 @@
  * Licensed under GPL-3.0 | See git history for contributors
  */
 
-@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalComposeUiApi::class)
 
 package com.metrolist.desktop.ui.components
 
@@ -47,8 +47,12 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderColors
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -66,6 +70,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
@@ -74,7 +79,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -104,9 +111,12 @@ import com.metrolist.desktop.utils.ComposeTrayManager
 import com.metrolist.desktop.utils.WaylandScale
 import com.metrolist.desktop.utils.WindowDragHandle
 import com.metrolist.desktop.window.DesktopWindow
+import com.metrolist.desktop.window.WindowFrameStyle
 import com.metrolist.desktop.window.WindowVisibility
 import com.metrolist.desktop.window.WindowsMiniPlayerWindowFrame
 import com.metrolist.desktop.window.asComposeFrameWindowScope
+import com.metrolist.desktop.window.hyprlandCommandSocket
+import com.metrolist.desktop.window.pinHyprlandMiniplayer
 import com.metrolist.shared.api.lyrics.LyricsUtils
 import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.cd_playback_position
@@ -115,11 +125,14 @@ import com.metrolist.shared.generated.resources.enter_focus_mode
 import com.metrolist.shared.generated.resources.exit_focus_mode
 import com.metrolist.shared.generated.resources.loading
 import com.metrolist.shared.generated.resources.miniplayer
+import com.metrolist.shared.generated.resources.mute
 import com.metrolist.shared.generated.resources.next
 import com.metrolist.shared.generated.resources.no_track_playing
 import com.metrolist.shared.generated.resources.pause
 import com.metrolist.shared.generated.resources.play
 import com.metrolist.shared.generated.resources.previous
+import com.metrolist.shared.generated.resources.unmute
+import com.metrolist.shared.generated.resources.volume
 import com.metrolist.shared.model.isLive
 import com.metrolist.shared.model.previewThumbnailUrl
 import com.metrolist.shared.settings.PlayerBackgroundStyle
@@ -127,8 +140,9 @@ import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.ui.components.ArtistSubtitle
 import com.metrolist.shared.ui.components.MetadataLink
 import com.metrolist.shared.ui.components.lyrics.contextLyricsText
-import com.metrolist.shared.ui.components.lyrics.rememberCaptionLyricsPositionState
+import com.metrolist.shared.ui.components.lyrics.rememberLyricsLineSyncState
 import com.metrolist.shared.ui.components.playbackMarquee
+import com.metrolist.shared.ui.components.sliders.MetroProgressTransitionState
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.utils.ArtworkBlurStyle
 import com.metrolist.shared.ui.utils.DragScrollableColumn
@@ -137,6 +151,7 @@ import com.metrolist.shared.youtube.playback.PlaybackNetworkStateStore
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import java.awt.Cursor
 import kotlin.math.abs
@@ -148,6 +163,15 @@ private val miniplayerLyricsHeight = 240.dp
 @Composable
 fun MiniplayerWindow() {
     if (!PlayerState.showMiniplayer) return
+
+    val miniplayerTitle = stringResource(Res.string.miniplayer)
+    val pinOnOpen = remember { Settings.shared.pinMiniplayerOnHyprland }
+    val hyprlandSocket = remember { hyprlandCommandSocket() }
+    if (pinOnOpen && hyprlandSocket != null) {
+        LaunchedEffect(hyprlandSocket, miniplayerTitle) {
+            pinHyprlandMiniplayer(hyprlandSocket, miniplayerTitle)
+        }
+    }
 
     val isFocusMode = PlayerState.miniplayerFocusMode
     val showLyricsOnPlayer = Settings.shared.showLyricsOnPlayer
@@ -192,10 +216,10 @@ fun MiniplayerWindow() {
 
     DesktopWindow(
         onCloseRequest = { PlayerState.showMiniplayer = false },
-        title = stringResource(Res.string.miniplayer),
+        title = miniplayerTitle,
         resizable = false,
         visible = true,
-        undecorated = !OsUtil.isWindows,
+        frameStyle = if (OsUtil.isWindows) WindowFrameStyle.System else WindowFrameStyle.Borderless,
         transparent = transparentWindow,
         state = windowState,
         alwaysOnTop = true,
@@ -484,10 +508,18 @@ private fun StandardMiniplayer(
                             }
                         }
 
-                        if (!isListenTogetherGuest) {
-                            Spacer(Modifier.height(if (adaptive && !showMetadata) 16.dp else 8.dp))
+                        Spacer(Modifier.height(if (adaptive && !showMetadata) 16.dp else 8.dp))
 
-                            PlaybackControls(colorScheme)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (!isListenTogetherGuest) {
+                                PlaybackControls(colorScheme)
+                                Spacer(Modifier.width(8.dp))
+                            }
+                            MiniplayerVolume(
+                                iconTint = colorScheme.onSurfaceVariant,
+                                sliderColors = SliderDefaults.colors(),
+                                modifier = Modifier.weight(1f),
+                            )
                         }
                     }
                 }
@@ -579,8 +611,8 @@ private fun MiniplayerLyrics(
         val castState = PlayerState.castManager.state.value
         val castStatus by castFlags.collectAsState(castState.isConnected to castState.isBuffering)
         val playbackSpeed by PlayerState.player.playbackSpeed.collectAsState()
-        val position =
-            rememberCaptionLyricsPositionState(
+        val lineSync =
+            rememberLyricsLineSyncState(
                 lyrics = lyrics,
                 currentPositionFlow = PlayerState.playbackPosition,
                 positionReader = PlayerState::currentMediaPositionMs,
@@ -591,23 +623,17 @@ private fun MiniplayerLyrics(
                 isCasting = castStatus.first,
                 isBuffering = castStatus.second,
             )
-        val selectedIndex by remember(lyrics, position, hasTiming) {
-            derivedStateOf(structuralEqualityPolicy()) { if (hasTiming) LyricsUtils.findCurrentLineIndex(lyrics, position.value) else -1 }
-        }
-        val activeIndex by remember(lyrics, position, selectedIndex) {
-            val line = lyrics.getOrNull(selectedIndex)
-            val next = lyrics.getOrNull(selectedIndex + 1)
-            val end = line?.let { LyricsUtils.getLineEndTime(it, next) } ?: 0L
-            val visibleUntil =
-                when {
-                    next == null -> end + 2_000L
-                    next.time - end > 5_000L -> end
-                    else -> Long.MAX_VALUE
-                }
-            derivedStateOf(structuralEqualityPolicy()) { if (position.value <= visibleUntil) selectedIndex else -1 }
+        val lines = lineSync.lines
+        val activeIndex by remember(lineSync) {
+            derivedStateOf(structuralEqualityPolicy()) { lineSync.activeLineIndices.lastOrNull() ?: -1 }
         }
         if (hasTiming && maxHeight < 72.dp) {
-            lyrics.getOrNull(activeIndex)?.let { line ->
+            val compactIndex by remember(lineSync) {
+                derivedStateOf(structuralEqualityPolicy()) {
+                    if (lineSync.gapRange != null) -1 else lineSync.displayedLineIndex
+                }
+            }
+            lines.getOrNull(compactIndex)?.let { line ->
                 Text(
                     text = contextLyricsText(line),
                     modifier = Modifier.fillMaxWidth(),
@@ -621,7 +647,7 @@ private fun MiniplayerLyrics(
             key(trackId) {
                 val listState = rememberLazyListState()
                 val autoScroll = Settings.shared.lyricsAutoScroll
-                LaunchedEffect(lyrics, activeIndex, autoScroll) {
+                LaunchedEffect(lines, activeIndex, autoScroll) {
                     if (autoScroll && activeIndex >= 0 && !listState.isScrollInProgress) {
                         listState.scrollToItem(activeIndex, -listState.layoutInfo.viewportSize.height / 3)
                     }
@@ -633,10 +659,10 @@ private fun MiniplayerLyrics(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    items(lyrics.size) { index ->
+                    items(lines.size) { index ->
                         val active = index == activeIndex
                         Text(
-                            text = contextLyricsText(lyrics[index]),
+                            text = contextLyricsText(lines[index]),
                             modifier = Modifier.fillMaxWidth(),
                             textAlign = LyricsUtils.textAlignment(Settings.shared.lyricsTextPosition),
                             style = MaterialTheme.typography.bodyMedium,
@@ -857,6 +883,19 @@ private fun FocusModeMiniplayer(
                                 }
                             }
                         }
+
+                        Spacer(Modifier.height(8.dp))
+
+                        MiniplayerVolume(
+                            iconTint = Color.White,
+                            sliderColors =
+                                SliderDefaults.colors(
+                                    thumbColor = Color.White,
+                                    activeTrackColor = Color.White,
+                                    inactiveTrackColor = Color.White.copy(alpha = 0.3f),
+                                ),
+                            modifier = Modifier.width(200.dp),
+                        )
                     }
 
                     MiniplayerProgress(
@@ -988,6 +1027,87 @@ private fun PlaybackControls(colorScheme: ColorScheme) {
 }
 
 @Composable
+private fun MiniplayerVolume(
+    iconTint: Color,
+    sliderColors: SliderColors,
+    modifier: Modifier = Modifier,
+) {
+    val volume = PlayerState.volume
+    val volumeLabel = stringResource(Res.string.volume)
+    val sliderInteraction = remember { MutableInteractionSource() }
+    val sliderState = rememberSliderState(value = volume)
+    sliderState.value = volume
+    BoxWithConstraints(
+        modifier.onPointerEvent(PointerEventType.Scroll) { event ->
+            val delta =
+                event.changes
+                    .firstOrNull()
+                    ?.scrollDelta
+                    ?.y ?: 0f
+            PlayerState.setVolumeLevel(PlayerState.volume - delta * 0.05f)
+            event.changes.forEach { it.consume() }
+        },
+    ) {
+        // Narrow Linux windows can leave no room beside the playback controls.
+        if (maxWidth < 32.dp) return@BoxWithConstraints
+        val showSlider = maxWidth >= 80.dp
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(
+                onClick = {
+                    if (volume > 0f) {
+                        PlayerState.previousVolume = volume
+                        PlayerState.setVolumeLevel(0f)
+                    } else {
+                        PlayerState.setVolumeLevel(PlayerState.previousVolume)
+                    }
+                },
+                modifier = Modifier.size(32.dp),
+                shapes = IconButtonDefaults.shapes(),
+            ) {
+                Icon(
+                    when {
+                        volume > 0.66f -> MetrolistIcons.AutoMirrored.Filled.VolumeUp
+                        volume > 0f -> MetrolistIcons.AutoMirrored.Filled.VolumeDown
+                        else -> MetrolistIcons.AutoMirrored.Filled.VolumeOff
+                    },
+                    stringResource(if (volume > 0f) Res.string.mute else Res.string.unmute),
+                    modifier = Modifier.size(18.dp),
+                    tint = iconTint,
+                )
+            }
+            if (showSlider) {
+                Slider(
+                    state = sliderState,
+                    onValueChange = PlayerState::setVolumeLevel,
+                    colors = sliderColors,
+                    interactionSource = sliderInteraction,
+                    thumb = {
+                        SliderDefaults.Thumb(
+                            interactionSource = sliderInteraction,
+                            colors = sliderColors,
+                            thumbSize = DpSize(4.dp, 20.dp),
+                        )
+                    },
+                    track = {
+                        SliderDefaults.Track(
+                            sliderState = it,
+                            modifier = Modifier.height(6.dp),
+                            colors = sliderColors,
+                            drawStopIndicator = null,
+                        )
+                    },
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .height(32.dp)
+                            .semantics { contentDescription = volumeLabel },
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun MiniplayerProgress(
     colorScheme: ColorScheme,
     enabled: Boolean,
@@ -1000,58 +1120,65 @@ private fun MiniplayerProgress(
     val smoothPosition = rememberPlayerProgressPosition(playerDuration, sliderWidthPx, isLive)
     // Read the initial slider value without subscribing this row to position samples.
     val sampledProgress = if (playerDuration > 0L) PlayerState.playbackPosition.value.toFloat() / playerDuration else 0f
-    var isDragging by remember { mutableStateOf(false) }
+    val isDragging = remember { mutableStateOf(false) }
     var pendingSeekTargetMs by remember { mutableStateOf<Long?>(null) }
     var dragStartPosMs by remember { mutableLongStateOf(-1L) }
-    var sliderValue by remember { mutableFloatStateOf(0f) }
+    val sliderValue = remember { mutableFloatStateOf(0f) }
     val playbackPositionDescription = stringResource(Res.string.cd_playback_position)
 
     LaunchedEffect(pendingSeekTargetMs) {
-        if (pendingSeekTargetMs != null) {
-            delay(1200.milliseconds)
-            pendingSeekTargetMs = null
-        }
-    }
-
-    LaunchedEffect(isDragging, pendingSeekTargetMs, dragStartPosMs) {
-        if (isDragging) return@LaunchedEffect
         val targetMs = pendingSeekTargetMs ?: return@LaunchedEffect
-        PlayerState.playbackPosition.collect { sample ->
-            if (sample != dragStartPosMs && abs(sample - targetMs) < 2000L) {
+        val timeout =
+            launch {
+                delay(1200.milliseconds)
                 pendingSeekTargetMs = null
             }
+        try {
+            PlayerState.playbackPosition.collect { sample ->
+                if (!isDragging.value && sample != dragStartPosMs && abs(sample - targetMs) < 2000L) {
+                    pendingSeekTargetMs = null
+                }
+            }
+        } finally {
+            timeout.cancel()
         }
     }
+    val metroTransitionState = remember { MetroProgressTransitionState() }
+    val currentOccurrenceId = PlayerState.currentTrackOccurrenceId
     if (isLive) {
         LiveProgressBar(
             modifier = modifier,
             color = colorScheme.primary,
+            songId = currentOccurrenceId,
+            metroTransitionState = metroTransitionState,
         )
     } else {
         PlayerSlider(
-            value = if (isDragging || pendingSeekTargetMs != null) sliderValue else sampledProgress.coerceIn(0f, 1f),
+            songId = currentOccurrenceId,
+            metroTransitionState = metroTransitionState,
+            value = sampledProgress.coerceIn(0f, 1f),
             valueProvider = {
                 when {
-                    isDragging || pendingSeekTargetMs != null -> sliderValue
+                    isDragging.value || pendingSeekTargetMs != null -> sliderValue.floatValue
                     playerDuration > 0L -> (smoothPosition.longValue.toFloat() / playerDuration).coerceIn(0f, 1f)
                     else -> 0f
                 }
             },
             onValueChange = {
                 if (canSeek) {
-                    if (!isDragging) {
-                        isDragging = true
+                    if (!isDragging.value) {
+                        isDragging.value = true
                         dragStartPosMs = PlayerState.playbackPosition.value
                     }
                     pendingSeekTargetMs = null
-                    sliderValue = it
+                    sliderValue.floatValue = it
                 }
             },
             onValueChangeFinished = {
                 if (canSeek) {
-                    val targetMs = (sliderValue * playerDuration).toLong()
-                    PlayerState.seekTo(sliderValue)
-                    isDragging = false
+                    val targetMs = (sliderValue.floatValue * playerDuration).toLong()
+                    PlayerState.seekTo(sliderValue.floatValue)
+                    isDragging.value = false
                     pendingSeekTargetMs = targetMs
                 }
             },

@@ -123,7 +123,6 @@
     <string name="lyrics_not_found">Şarkı sözleri bulunamadı</string>
     <string name="sleep_timer">Uyku zamanlayıcısı</string>
     <string name="sleep_timer_end_current_song">Çalan şarkının sonu</string>
-    <string name="sleep_timer_fade_out">Son dakikada sesi yavaşça azalt</string>
     <string name="sleep_timer_fade_out_enabled">Ses son dakika içinde yavaşça azalacak.</string>
     <string name="sleep_timer_remaining">Kalan: %1$s</string>
     <string name="sleep_timer_cancel">Zamanlayıcıyı iptal et</string>
@@ -418,7 +417,6 @@
         <item quantity="other">%1$d sanatçı engellendi</item>
     </plurals>
     <string name="android_auto_pinned_playlists">Sabitlenmiş sürüş listeleri</string>
-    <string name="android_auto_pinned_playlists_desc">Tek dokunuşla oynatma için araç ana ekranında ilk sırada gösterilecek en fazla altı çalma listesi seçin. Seçim sırası korunur.</string>
     <string name="android_auto_pinned_playlists_count">Sabitlendi: %1$d / %2$d</string>
     <string name="android_auto_choose_pinned_playlists">Sürüş listelerini seçin</string>
     <string name="android_auto_pinned_playlist_mode">Çalma listesi oynatma</string>
@@ -701,7 +699,6 @@
     <string name="export_format_m3u_description">YouTube Music bağlantılı çalma listesi dosyası</string>
     <string name="export_saved">Dışa aktarma kaydedildi</string>
     <string name="full_screen">Tam ekran</string>
-    <string name="enter_pip">Resim içinde Resim moduna geç</string>
     <string name="enter_fullscreen">Tam ekrana geç</string>
     <string name="hidden_item_fallback" translatable="false">%1$s - %2$s</string>
     <string name="hidden_item_type_auto">Otomatik çalma listesi</string>
@@ -1029,7 +1026,6 @@
     <string name="token_login_title">Giriş jetonu</string>
     <string name="token_login_show_token">Belirteci göster</string>
     <string name="token_login_sensitive_warning_title">Bu jeton hassas veriler içeriyor.</string>
-    <string name="token_adv_login_description">Bu gelişmiş bir giriş yöntemidir. Web portalına alternatif olarak, giriş jetonunuzu doğrudan buraya girebilir veya güncelleyebilirsiniz. Örneğin bu işlem, birden fazla cihazda giriş yapmayı hızlandırabilir. \nUygulamanın ayrıştıramadığı geçersiz jeton biçimlerinin kabul edilmeyeceğini lütfen unutmayın.\n\nJetonu paylaşmayın.</string>
     <string name="token_login_error_missing_auth_cookie">Boş olmayan bir SAPISID, __Secure-1PAPISID veya __Secure-3PAPISID çerezi ekleyin.</string>
     <string name="account_picker_title">Bir YouTube kanalı seçin</string>
     <string name="account_picker_subtitle">Bu Google hesabında birden fazla kanal var. Kullanmak istediğinizi seçin.</string>
@@ -1079,9 +1075,6 @@
     <string name="lyrics_romanization_syllable_description">Kelime senkronizasyonlu şarkı sözlerinde her kelimenin altında latinizasyonu göster (Apple Music stili)</string>
     <string name="username">Kullanıcı adı</string>
     <string name="password">Şifre</string>
-    <string name="details_desc">Şarkı bilgilerini görüntüle</string>
-    <string name="play_next_desc">Sıranızın en üstüne ekleyin</string>
-    <string name="add_to_queue_desc">Sıranızın en sonuna ekleyin</string>
     <string name="download_desc">Çevrimdışı oynatma için kullanılabilir yapın</string>
     <string name="refetch_desc">YouTube Music’ten en son meta verileri alın</string>
     <string name="cache_size_warning_title">Önbellek sınırı küçültülsün mü?</string>
@@ -1754,11 +1747,8 @@
     <string name="animated_cover_resolution_desc">Tek çözünürlüklü klipler orijinal çözünürlüklerini kullanır</string>
     <string name="youtube_canvas_quality">YouTube tuval kalitesi</string>
     <string name="youtube_canvas_quality_desc">Kanvas arka planı olarak gösterilen YouTube müzik videolarının çözünürlüğü</string>
-    <string name="youtube_canvas_mode">YouTube tuvali oynatma</string>
     <string name="youtube_video_canvas">YouTube video tuvali</string>
     <string name="play_music_videos">Müzik videolarını oynat</string>
-    <string name="youtube_canvas_mode_short_clips">Kısa klipler</string>
-    <string name="youtube_canvas_mode_full_video">Tam müzik videosu</string>
     <string name="canvas_content_order">Kanvas içerik sırası</string>
     <string name="canvas_content_order_desc">Hareketli resimler için önce hangi kaynağın deneneceğini seçin</string>
     <string name="canvas_source_youtube_music_video">YouTube müzik videosu</string>
@@ -1813,8 +1803,6 @@
     <string name="lyrics_offset_increase">+%1$d ms</string>
     <string name="milliseconds_unit">ms</string>
     <string name="playlist_add_progress">%2$d parçadan %1$d tanesi işlendi</string>
-    <string name="playlist_add_stopped">%1$d parça eklendi veya zaten mevcut; %2$d parçanın eklendiği henüz doğrulanmadı. Eklenen parçalar korundu.</string>
-    <string name="playlist_add_uncertain">Son istek başarılı olmuş olabilir. Yeniden denemeden önce çalma listesini kontrol edin.</string>
     <string name="upload_sign_in_required">Şarkı yüklemeden önce YouTube Music'te oturum açın.</string>
     <string name="upload_unsupported_type">YouTube Music bu dosya biçimini desteklemiyor. Yüklemeden önce MP3, M4A, WMA, FLAC veya OGG biçimine dönüştürün. Ogg Opus dosyaları (.opus) da desteklenmektedir.</string>
     <string name="upload_empty_file">Seçilen dosya boş veya boyutu alınamıyor.</string>
@@ -1979,7 +1967,6 @@
     <string name="settings_player_control_summary">Bu denetimi genişletilmiş müzik çalarda gösterin</string>
     <string name="settings_mini_player_control_summary">Bu denetimi mini müzik çalarda gösterin</string>
     <string name="settings_mini_player_progress_summary">Oynatma ilerlemesini mini müzik çaların kapağı çevresinde gösterin</string>
-    <string name="settings_canvas_playback_summary">Müzik çaların arkasında kısa klipleri veya müzik videosunun tamamını oynatın</string>
     <string name="settings_normalization_summary">Büyük farkları önlemek için şarkıların ses düzeylerini dengeleyin</string>
     <string name="settings_loudness_target_summary">Ses normalleştirme açıkken hedef ses düzeyini ayarlayın</string>
     <string name="settings_stop_on_close_summary">Metrolist son uygulamalardan kaldırıldığında oynatmayı durdurun</string>
@@ -2037,9 +2024,6 @@
     <string name="playlist_cover_update_failed">Çalma listesi kapağı güncellenemedi</string>
     <string name="sleep_timer_hour">Saat</string>
     <string name="sleep_timer_minute">Dakika</string>
-    <string name="sleep_timer_advanced_options">Gelişmiş seçenekler</string>
-    <string name="sleep_timer_finish_current_song">Zamanlayıcı bittiğinde çalan şarkının sonunda zamanlayıcıyı durdur</string>
-    <string name="sleep_timer_set_default">Varsayılan olarak ayarla</string>
     <string name="player_canvas_desc">Kullanılabilir olduğunda genişletilmiş oynatıcının arkasında Spotify ve YouTube Canvas videolarını oynatın. Daha fazla depolama alanı ve mobil veri kullanır.</string>
     <string name="disable_animated_artwork_on_mobile_data">Mobil veride hareketli kapakları devre dışı bırak</string>
     <string name="disable_animated_artwork_on_mobile_data_desc">Animasyonlar önbelleğe alınmış olsa bile mobil veride statik kapak görseli göster</string>
@@ -2593,8 +2577,6 @@
     <string name="app_icon_leap_dark">Leap Dark</string>
     <string name="app_icon_leap_light">Leap Light</string>
     <string name="app_icon_metromallow">Metromallow</string>
-    <string name="app_icon_pride_aurora">Pride Aurora</string>
-    <string name="app_icon_pride_spectrum">Pride Spectrum</string>
     <string name="app_icon_zenith_dark">Zenith Dark</string>
     <string name="app_icon_zenith_light">Zenith Light</string>
     <string name="app_icon_gradient_dark">Gradient Dark</string>

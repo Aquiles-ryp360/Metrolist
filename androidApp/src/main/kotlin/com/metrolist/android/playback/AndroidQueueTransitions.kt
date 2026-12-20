@@ -510,9 +510,8 @@ internal class AndroidQueueTransitions(
         val nextSong =
             player.songQueue.value
                 .getOrNull(player.currentMediaItemIndex.value + 1)
-                ?.takeIf { it.id == trigger.nextVideoId } ?: run {
-                return
-            }
+                ?.takeIf { it.id == trigger.nextVideoId } ?: return
+        if (SoundProof.matches(nextSong)) return
         val sourceSong = SongMetadataState.apply(nextSong)
         val wantNextVideo =
             shouldRequestQueueVideo(
@@ -551,7 +550,7 @@ internal class AndroidQueueTransitions(
                                 remotePlaybackActive = AndroidDeviceConnect.manager.remote.isActive,
                                 guestPlaybackLocked = AndroidListenTogetherManager.isGuestPlaybackLocked,
                             ),
-                        isCounterpartAllowed = { !BlockedContent.isBlocked(it) },
+                        isCounterpartAllowed = { !BlockedContent.isBlocked(it) && !SoundProof.matches(it) },
                         resolveMusicTrack = musicVideoResolver::resolveMusicTrack,
                     )
                 var playbackSong = selection.song
@@ -1019,8 +1018,7 @@ internal class AndroidQueueTransitions(
                                 it.progress(player.nextPlaybackPositionMs, playing = true, clockSpeed = player.playbackSpeed.value),
                             )
                     }
-                    val (outgoingGain, incomingGain) = playbackCrossfadeGains(progress)
-                    player.setCrossfadeVolumes(outgoingGain * 100f, incomingGain * 100f)
+                    player.setCrossfadeProgress(progress, blendEndPositionMs - startPositionMs)
                     if (djActive) {
                         // Bass swap keeps only one bassline at a time; the outgoing track is also high-passed
                         // so it thins and lifts away as it leaves. The brain may enable only some of these.
@@ -1066,7 +1064,6 @@ internal class AndroidQueueTransitions(
                 } else {
                     crossfadeController.cancel()
                     advanceAfterAbort = crossfadeCompletionGuard.takeConsumedCompletion()
-                    player.setCrossfadeVolumes(100f, 0f)
                     cancelNextTrackPreload(resetAttempt = false)
                     djAppliedBeatmatchSpeed = null
                     if (!advanceAfterAbort && expectedInstanceId == player.currentPlaybackInstanceId) player.skipToNext()
@@ -1441,9 +1438,6 @@ internal class AndroidQueueTransitions(
         crossfadeSkip = null
         crossfadeController.cancel()
         crossfadeCompletionGuard.clear()
-        if (isCrossfading) {
-            player.setCrossfadeVolumes(100f, 0f)
-        }
         player.cancelNext()
         isCrossfading = false
     }
@@ -1590,6 +1584,7 @@ internal class AndroidQueueTransitions(
 
     private fun isPreloadedPlaybackModeCurrent(): Boolean {
         val sourceSong = nextTrackPreloadSourceSong ?: return false
+        if (SoundProof.matches(sourceSong) || nextTrackPreloadSong?.let { SoundProof.matches(it) } == true) return false
         val attempt = nextTrackPreloadAttempt ?: return false
         return isQueuePlaybackModeCurrent(
             song = sourceSong,

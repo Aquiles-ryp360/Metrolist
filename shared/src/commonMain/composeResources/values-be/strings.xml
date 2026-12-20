@@ -186,12 +186,9 @@
     <string name="apple_music_artist_video_quality_description">Выберыце максімальную раздзяляльнасць для анімаваных відэа ў профілі выканаўцы</string>
     <string name="youtube_canvas_quality">Якасць палатна YouTube</string>
     <string name="youtube_canvas_quality_desc">Раздзяленне музычных відэа YouTube, паказаных як фон палатна</string>
-    <string name="youtube_canvas_mode">Прайграванне палатна YouTube</string>
     <string name="youtube_video_canvas">Відэапалатно YouTube</string>
     <string name="play_music_videos">Прайграваць музычныя відэа</string>
     <string name="video">Відэа</string>
-    <string name="youtube_canvas_mode_short_clips">Кароткія кліпы</string>
-    <string name="youtube_canvas_mode_full_video">Поўнае музычнае відэа</string>
     <string name="enable_animated_covers">Уключыць аніміраваныя вокладкі</string>
     <string name="canvas_content_order">Парадак змесціва Canvas</string>
     <string name="canvas_content_order_desc">Выберыце, якую крыніцу анімаваных выяў правяраць першай</string>
@@ -251,8 +248,6 @@
     <string name="lyrics_offset_increase">+%1$d мс</string>
     <string name="milliseconds_unit">мс</string>
     <string name="playlist_add_progress">Апрацавана %1$d з %2$d песень</string>
-    <string name="playlist_add_stopped">Дададзена або ўжо прысутнічае %1$d песень; даданне %2$d песень застаецца непацверджаным. Дададзеныя песні захаваны.</string>
-    <string name="playlist_add_uncertain">Апошні запыт мог быць выкананы паспяхова. Праверце плэй-ліст перад паўторнай спробай.</string>
     <string name="upload_sign_in_required">Увайдзіце ў YouTube Music перад запампоўкай песень.</string>
     <string name="upload_unsupported_type">Тып файла не падтрымліваецца. Выкарыстоўвайце mp3, m4a, wma, flac або ogg.</string>
     <string name="upload_empty_file">Выбраны файл пусты або яго памер недаступны.</string>

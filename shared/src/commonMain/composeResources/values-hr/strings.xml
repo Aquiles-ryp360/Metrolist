@@ -130,7 +130,6 @@
     <string name="lyrics_not_found">Tekst pjesama nije pronađen</string>
     <string name="sleep_timer">Spavanje</string>
     <string name="sleep_timer_end_current_song">Kraj trenutačne pjesme</string>
-    <string name="sleep_timer_fade_out">Stišavanje zvuka</string>
     <string name="sleep_timer_fade_out_enabled">Jačina zvuka će se postupno stišavati tokom zadnje minute.</string>
     <string name="sleep_timer_remaining">Preostalo: %1$s</string>
     <string name="sleep_timer_cancel">Otkaži</string>
@@ -255,7 +254,6 @@
     <string name="appearance_theme">Tema</string>
     <string name="appearance_style">Stil</string>
     <string name="appearance_app_icon">Ikona aplikacije</string>
-    <string name="appearance_app_icon_credit">Alternativne ikone od Kayé (@thy_k na Discordu)</string>
     <string name="material_you" translatable="false">Material You</string>
     <string name="material_you_description">Koristi generiranu Material šemu boja</string>
     <string name="song_artwork_colors">Boje naslovnice</string>
@@ -359,12 +357,9 @@
     <string name="apple_music_artist_video_quality_description">Odaberite maksimalnu razlučivost za animirane videozapise profila izvođača</string>
     <string name="youtube_canvas_quality">YouTube kvaliteta platna</string>
     <string name="youtube_canvas_quality_desc">Razlučivost YouTube glazbenih videozapisa prikazanih kao platnene pozadine</string>
-    <string name="youtube_canvas_mode">Reprodukcija YouTube platna</string>
     <string name="youtube_video_canvas">YouTube video platno</string>
     <string name="play_music_videos">Reproduciraj glazbene spotove</string>
     <string name="video">Video</string>
-    <string name="youtube_canvas_mode_short_clips">Kratki isječci</string>
-    <string name="youtube_canvas_mode_full_video">Cijeli glazbeni video</string>
     <string name="canvas_content_order">Redoslijed sadržaja platna</string>
     <string name="canvas_content_order_desc">Odaberite koji će se izvor animiranih slika prvi provjeriti</string>
     <string name="canvas_source_youtube_music_video">YouTube glazbeni video</string>
@@ -423,8 +418,6 @@
     <string name="lyrics_offset_increase">+%1$d ms</string>
     <string name="milliseconds_unit">ms</string>
     <string name="playlist_add_progress">Obrađeno %1$d od %2$d pjesama</string>
-    <string name="playlist_add_stopped">Dodane ili već prisutne pjesme: %1$d; pjesme čije dodavanje još nije potvrđeno: %2$d. Uspješno dodane pjesme su zadržane.</string>
-    <string name="playlist_add_uncertain">Posljednji zahtjev možda je uspio. Provjerite playlistu prije ponovnog pokušaja.</string>
     <string name="upload_sign_in_required">Prijavite se na YouTube Music prije prijenosa pjesama.</string>
     <string name="upload_unsupported_type">Nepodržana vrsta datoteke. Upotrijebite mp3, m4a, wma, flac ili ogg.</string>
     <string name="upload_empty_file">Odabrana datoteka je prazna ili njezina veličina nije dostupna.</string>

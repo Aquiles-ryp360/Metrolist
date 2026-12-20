@@ -208,12 +208,9 @@
     <string name="apple_music_artist_video_quality_description">Odaberite maksimalnu rezoluciju za animirane videozapise profila izvođača</string>
     <string name="youtube_canvas_quality">Kvalitet YouTube platna</string>
     <string name="youtube_canvas_quality_desc">Rezolucija YouTube muzičkih videozapisa prikazanih kao pozadine na platnu</string>
-    <string name="youtube_canvas_mode">Reprodukcija YouTube platna</string>
     <string name="youtube_video_canvas">YouTube video platno</string>
     <string name="play_music_videos">Reproduciraj muzičke spotove</string>
     <string name="video">Video</string>
-    <string name="youtube_canvas_mode_short_clips">Kratki klipovi</string>
-    <string name="youtube_canvas_mode_full_video">Cijeli muzički video</string>
     <string name="enable_animated_covers">Omogući animirane naslovnice</string>
     <string name="canvas_content_order">Redosled sadržaja platna</string>
     <string name="canvas_content_order_desc">Odaberite koji izvor animiranih slika prvo provjeriti</string>
@@ -273,8 +270,6 @@
     <string name="lyrics_offset_increase">+%1$d ms</string>
     <string name="milliseconds_unit">ms</string>
     <string name="playlist_add_progress">Obrađeno %1$d od %2$d pjesama</string>
-    <string name="playlist_add_stopped">Dodane ili već prisutne pjesme: %1$d; pjesme čije dodavanje još nije potvrđeno: %2$d. Uspješno dodane pjesme su sačuvane.</string>
-    <string name="playlist_add_uncertain">Posljednji zahtjev je možda uspio. Provjerite spisak za reprodukciju prije ponovnog pokušaja.</string>
     <string name="upload_sign_in_required">Prijavite se na YouTube Music prije otpremanja pjesama.</string>
     <string name="upload_unsupported_type">Nepodržana vrsta datoteke. Koristite mp3, m4a, wma, flac ili ogg.</string>
     <string name="upload_empty_file">Odabrana datoteka je prazna ili njena veličina nije dostupna.</string>

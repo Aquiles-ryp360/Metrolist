@@ -194,12 +194,9 @@
     <string name="apple_music_artist_video_quality_description">애니메이션 아티스트 프로필 동영상의 최대 해상도를 선택합니다</string>
     <string name="youtube_canvas_quality">YouTube Canvas 화질</string>
     <string name="youtube_canvas_quality_desc">Canvas 배경에 표시할 YouTube 뮤직비디오 해상도</string>
-    <string name="youtube_canvas_mode">YouTube Canvas 재생</string>
     <string name="youtube_video_canvas">YouTube 동영상 Canvas</string>
     <string name="play_music_videos">뮤직비디오 재생</string>
     <string name="video">동영상</string>
-    <string name="youtube_canvas_mode_short_clips">짧은 클립</string>
-    <string name="youtube_canvas_mode_full_video">전체 뮤직비디오</string>
     <string name="enable_animated_covers">움직이는 커버 사용</string>
     <string name="canvas_content_order">Canvas 콘텐츠 순서</string>
     <string name="canvas_content_order_desc">먼저 시도할 움직이는 아트워크 소스를 선택합니다</string>
@@ -269,8 +266,6 @@
     <string name="lyrics_offset_increase">+%1$d 밀리초</string>
     <string name="milliseconds_unit">밀리초</string>
     <string name="playlist_add_progress">%2$d곡 중 %1$d곡 처리됨</string>
-    <string name="playlist_add_stopped">%1$d곡은 추가되었거나 이미 재생목록에 있습니다. %2$d곡은 추가 여부가 아직 확인되지 않았습니다. 추가된 곡은 유지됩니다.</string>
-    <string name="playlist_add_uncertain">마지막 요청이 성공했을 수 있습니다. 다시 시도하기 전에 재생목록을 확인하세요.</string>
     <string name="upload_sign_in_required">노래를 업로드하기 전에 YouTube Music에 로그인하세요.</string>
     <string name="upload_unsupported_type">YouTube Music에서 지원하지 않는 파일 형식입니다. 업로드하기 전에 MP3, M4A, WMA, FLAC 또는 OGG로 변환하세요. Ogg Opus 파일(.opus)도 지원됩니다.</string>
     <string name="upload_empty_file">선택한 파일이 비어 있거나 크기를 확인할 수 없습니다.</string>
@@ -465,7 +460,6 @@
     <string name="settings_player_control_summary">확장된 플레이어에 이 컨트롤 표시</string>
     <string name="settings_mini_player_control_summary">미니 플레이어에 이 컨트롤 표시</string>
     <string name="settings_mini_player_progress_summary">미니 플레이어 아트워크 둘레에 재생 진행 상황 표시</string>
-    <string name="settings_canvas_playback_summary">플레이어 배경에서 짧은 클립 또는 전체 뮤직비디오 재생</string>
     <string name="settings_normalization_summary">곡 사이의 음량을 맞춰 큰 차이 방지</string>
     <string name="settings_loudness_target_summary">오디오 정규화가 켜져 있을 때 목표 음량 설정</string>
     <string name="settings_stop_on_close_summary">최근 앱 목록에서 Metrolist를 지우면 재생을 중지합니다. Android TV에서는 앱을 나갈 때도 재생이 일시중지됩니다.</string>
@@ -544,7 +538,6 @@
     <string name="updates_checking">업데이트 확인 중…</string>
     <string name="library_favorite_songs">좋아하는 노래</string>
     <string name="shortcut_volume_step">음량 한 단계 높이기 / 낮추기</string>
-    <string name="android_auto_pinned_playlists_desc">차량 홈 화면에 먼저 표시해 탭 한 번으로 재생할 재생목록을 최대 6개까지 선택하세요. 선택한 순서가 유지됩니다.</string>
     <string name="hidden_playlists_empty">숨긴 보관함 항목 없음</string>
     <string name="settings_home_section_items">항목 %1$d개</string>
     <string name="album_no_songs">이 앨범에 노래가 없습니다</string>
@@ -751,7 +744,6 @@
     <string name="queued_song">다운로드 대기열에 추가됨: %1$s</string>
     <string name="devtools_render_backend_description">다시 시작한 후에 적용됩니다. 환경 변수와 JVM 렌더링 API 재정의가 우선합니다. 선택한 백엔드를 초기화할 수 없으면 Skiko가 다른 백엔드로 대체할 수 있습니다.</string>
     <string name="keep_screen_on_both">%1$s + %2$s</string>
-    <string name="sleep_timer_finish_current_song">타이머가 끝나면 현재 노래까지 재생한 뒤 중지</string>
     <string name="cached_audio">캐시된 오디오</string>
     <string name="ai_system_prompt_label">시스템 프롬프트</string>
     <string name="import_provider_youtube_desc">YouTube 또는 YouTube Music 링크에서 공개 재생목록을 가져옵니다</string>
@@ -819,7 +811,6 @@
     <string name="queue_select_hint">여러 개 선택: OK를 눌러 곡을 선택하세요. 오른쪽을 누르거나 OK를 길게 누르면 작업 메뉴가 열립니다.</string>
     <string name="lyrics_share_text">%1$s\n\n%2$s - %3$s\n%4$s</string>
     <string name="backup_restore_export_desc">설정, 보관함 데이터베이스, 재생목록, 좋아요, 기록을 zip 파일로 내보냅니다</string>
-    <string name="sleep_timer_set_default">기본값으로 설정</string>
     <string name="saved">저장됨</string>
     <string name="playlist_url">재생목록 URL 또는 ID</string>
     <string name="force_bottom_navbar">하단 탐색 바 항상 사용</string>
@@ -1017,7 +1008,6 @@
         <item quantity="one">Review %1$s playlist</item>
         <item quantity="other">%1$s 재생목록 검토</item>
     </plurals>
-    <string name="sleep_timer_fade_out">마지막 1분 동안 페이드 아웃</string>
     <string name="recognition_network_error">인식 서비스에 연결하지 못했습니다. 인터넷 연결을 확인하고 다시 시도하세요.</string>
     <string name="device_connect_no_devices">아직 네트워크에서 기기를 찾지 못했습니다.</string>
     <string name="playlist_create_action">만들기</string>
@@ -1029,7 +1019,6 @@
     <string name="lyrics_share_selected_count">%1$d / %2$d 선택됨</string>
     <string name="metroeq_preset_v_shape">V자형</string>
     <string name="remove_from_recent_question">최근 항목에서 삭제할까요?</string>
-    <string name="appearance_app_icon_credit">대체 아이콘 제작: Kayé (Discord @thy_k)</string>
     <string name="scrobble_min_duration_description">스크로블할 최소 곡 길이(초)</string>
     <string name="metroeq_preset_vocal">보컬</string>
     <string name="queue_current_playing">현재 곡, 재생 중</string>
@@ -1677,7 +1666,6 @@
     <string name="add_to_library">보관함에 추가</string>
     <string name="downloading_count">다운로드 중 (%1$d)</string>
     <string name="completed_downloads">완료된 다운로드</string>
-    <string name="sleep_timer_advanced_options">고급 옵션</string>
     <string name="favorites">좋아요 표시한 노래</string>
     <string name="listen_together_server_label">%1$s · %2$s</string>
     <string name="integration_off">꺼짐</string>
@@ -2066,7 +2054,6 @@
     <string name="hide_from_home">홈에서 숨기기</string>
     <string name="language_korean">한국어</string>
     <string name="side_menu_welcome">Metrolist에 오신 것을 환영합니다</string>
-    <string name="enter_pip" tools:ignore="MissingTranslation">PIP 모드로 전환</string>
     <string name="appearance_floating_bottom_nav_description">시스템 탐색 영역 위에 떠 있는 바를 표시합니다. 홈, 보관함과 별도의 검색 버튼이 있습니다.</string>
     <string name="video_stats_video_codec">동영상 코덱</string>
     <string name="scrobble_max_delay_description">강제로 스크로블하기 전까지의 최대 대기 시간(초)</string>
@@ -2379,7 +2366,6 @@
     <string name="listen_together_logs">연결 로그</string>
     <string name="listen_together_not_configured">같이 듣기가 설정되지 않았습니다. 설정 &gt; 연동 &gt; 같이 듣기에서 서버 URL을 지정하세요.</string>
     <string name="credits_collaborators_section">공동 작업자</string>
-    <string name="token_adv_login_description">고급 로그인 방법입니다. 웹 포털 대신 여기에서 로그인 토큰을 직접 입력하거나 업데이트할 수 있습니다.\n예를 들어 여러 기기에서 더 빠르게 로그인할 수 있습니다.\n앱이 해석하지 못하는 잘못된 형식의 토큰은 받아들이지 않습니다.\n\n토큰을 공유하지 마세요.</string>
     <string name="customize_colors">색상 맞춤 설정</string>
     <string name="view_podcast">팟캐스트 보기</string>
     <string name="refetch_desc">YouTube Music에서 최신 메타데이터 가져오기</string>
@@ -2387,7 +2373,6 @@
     <string name="lyrics_romanize_title">로마자 표기</string>
     <string name="no_match_found">일치하는 곡 없음</string>
     <string name="integrations">연동</string>
-    <string name="play_next_desc">대기열 맨 앞에 추가</string>
     <string name="ai_provider">제공업체</string>
     <string name="edit_playlist_cover_note_wait">이미지를 선택한 후 새 커버가 재생목록에 표시될 때까지 잠시 기다리세요</string>
     <plurals name="listen_together_blocked_users_count">
@@ -2425,7 +2410,6 @@
     <string name="yeah">네!</string>
     <string name="crossfade_gapless_desc">갭리스 앨범에서는 크로스페이드하지 않음</string>
     <string name="upload_failed">업로드 실패</string>
-    <string name="add_to_queue_desc">대기열 맨 뒤에 추가</string>
     <string name="description">설명</string>
     <string name="player_background_style">배경</string>
     <string name="background_color">배경 색상</string>
@@ -2494,7 +2478,6 @@
     <string name="listen_together_auto_approval_joins">참가 요청 자동 승인</string>
     <string name="recognition_history">인식 기록</string>
     <string name="general">일반</string>
-    <string name="details_desc">노래 정보 보기</string>
     <string name="not_set">설정 안 됨</string>
     <string name="eq_disabled">사용 안 함</string>
     <string name="listen_together_room_code">방 코드</string>
@@ -2598,8 +2581,6 @@
     <string name="app_icon_leap_dark">Leap 다크</string>
     <string name="app_icon_leap_light">Leap 라이트</string>
     <string name="app_icon_metromallow">Metromallow</string>
-    <string name="app_icon_pride_aurora">Pride Aurora</string>
-    <string name="app_icon_pride_spectrum">Pride Spectrum</string>
     <string name="app_icon_zenith_dark">Zenith 다크</string>
     <string name="app_icon_zenith_light">Zenith 라이트</string>
     <string name="app_icon_gradient_dark">Gradient 다크</string>

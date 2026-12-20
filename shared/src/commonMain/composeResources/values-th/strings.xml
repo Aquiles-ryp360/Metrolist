@@ -194,12 +194,9 @@
     <string name="apple_music_artist_video_quality_description">เลือกความละเอียดสูงสุดสำหรับวิดีโอโปรไฟล์ศิลปินแบบเคลื่อนไหว</string>
     <string name="youtube_canvas_quality">คุณภาพแคนวาสของ YouTube</string>
     <string name="youtube_canvas_quality_desc">ความละเอียดของมิวสิควิดีโอ YouTube ที่ใช้เป็นพื้นหลังแคนวาส</string>
-    <string name="youtube_canvas_mode">การเล่น YouTube Canvas</string>
     <string name="youtube_video_canvas">แคนวาสวิดีโอ YouTube</string>
     <string name="play_music_videos">เล่นมิวสิกวิดีโอ</string>
     <string name="video">วิดีโอ</string>
-    <string name="youtube_canvas_mode_short_clips">คลิปสั้น</string>
-    <string name="youtube_canvas_mode_full_video">มิวสิควีดีโอเต็ม</string>
     <string name="enable_animated_covers">เปิดใช้งานหน้าปกแบบเคลื่อนไหว</string>
     <string name="canvas_content_order">ลำดับเนื้อหาแคนวาส</string>
     <string name="canvas_content_order_desc">เลือกว่าจะลองแหล่งอาร์ตเวิร์กเคลื่อนไหวใดก่อน</string>
@@ -269,8 +266,6 @@
     <string name="lyrics_offset_increase">+%1$d มิลลิวินาที</string>
     <string name="milliseconds_unit">มิลลิวินาที</string>
     <string name="playlist_add_progress">ประมวลผลแล้ว %1$d จาก %2$d เพลง</string>
-    <string name="playlist_add_stopped">เพิ่มแล้วหรือมีอยู่แล้ว %1$d เพลง และยังยืนยันการเพิ่มอีก %2$d เพลงไม่ได้ เพลงที่เพิ่มสำเร็จยังคงอยู่</string>
-    <string name="playlist_add_uncertain">คำขอล่าสุดอาจสำเร็จแล้ว โปรดตรวจสอบเพลย์ลิสต์ก่อนลองอีกครั้ง</string>
     <string name="upload_sign_in_required">เข้าสู่ระบบ YouTube Music ก่อนอัปโหลดเพลง</string>
     <string name="upload_unsupported_type">ไม่รองรับไฟล์ประเภทนี้ โปรดใช้ mp3, m4a, wma, flac หรือ ogg</string>
     <string name="upload_empty_file">ไฟล์ที่เลือกว่างเปล่าหรือไม่สามารถระบุขนาดได้</string>
@@ -465,7 +460,6 @@
     <string name="settings_player_control_summary">แสดงส่วนควบคุมนี้ในเครื่องเล่นที่ขยายแล้ว</string>
     <string name="settings_mini_player_control_summary">แสดงส่วนควบคุมนี้ในเครื่องเล่นขนาดเล็ก</string>
     <string name="settings_mini_player_progress_summary">แสดงความคืบหน้าการเล่นรอบปกในเครื่องเล่นขนาดเล็ก</string>
-    <string name="settings_canvas_playback_summary">เล่นคลิปสั้นหรือมิวสิกวิดีโอเต็มเป็นพื้นหลังเครื่องเล่น</string>
     <string name="settings_normalization_summary">ปรับระดับเสียงระหว่างเพลงให้ใกล้เคียงกันเพื่อเลี่ยงความต่างมาก</string>
     <string name="settings_loudness_target_summary">ตั้งระดับเสียงเป้าหมายเมื่อเปิดการปรับระดับเสียงให้เท่ากัน</string>
     <string name="settings_stop_on_close_summary">หยุดเล่นเมื่อนำ Metrolist ออกจากรายการแอปล่าสุด</string>

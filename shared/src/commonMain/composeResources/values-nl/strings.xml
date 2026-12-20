@@ -123,7 +123,6 @@
     <string name="lyrics_not_found">Songtekst niet gevonden</string>
     <string name="sleep_timer">Slaap timer</string>
     <string name="sleep_timer_end_current_song">Einde van het huidige nummer</string>
-    <string name="sleep_timer_fade_out">Verzacht de muziek</string>
     <string name="sleep_timer_fade_out_enabled">Het geluid wordt tijdens de laatste minuut geleidelijk zachter.</string>
     <string name="sleep_timer_remaining">Resterend: %1$s</string>
     <string name="sleep_timer_cancel">Timer annuleren</string>
@@ -306,7 +305,6 @@
     <string name="appearance_theme">Thema</string>
     <string name="appearance_style">Stijl</string>
     <string name="appearance_app_icon">App pictogram</string>
-    <string name="appearance_app_icon_credit">Alternatieve iconen door Kayé (@thy_k op Discord)</string>
     <string name="material_you_description">Gebruik een gegenereerd Material You-kleurenschema</string>
     <string name="song_artwork_colors">Kleuren van muziek kunstwerk</string>
     <string name="song_artwork_colors_description">Overschrijf app kleuren met de huidige muziek kunstwerk wanneer beschikbaar</string>
@@ -802,7 +800,6 @@
     <string name="token_login_title">Geavanceerde aanmelding</string>
     <string name="token_login_show_token">Laat token zien</string>
     <string name="token_login_sensitive_warning_title">Gevoelige data</string>
-    <string name="token_adv_login_description">Gebruik dit alleen als het standaard inloggen via YouTube niet werkt. Plak een volledig InnerTube token om in te loggen of om het token te vervangen dat op dit apparaat is opgeslagen.</string>
     <string name="token_login_error_missing_auth_cookie">De cookie ontbreekt de SAPISID/APISID authenticatievelden. Controleer of je de volledige cookie hebt gekopieerd.</string>
     <string name="account_picker_title">Kies een Youtube kanaal</string>
     <string name="account_picker_subtitle">Dit Google account heeft meerdere kanalen. Kies het kanaal dat je wilt gebruiken.</string>
@@ -846,9 +843,6 @@
     <string name="lyrics_romanize_as_main">Romaniseerde songteksten als hoofdweergave tonen</string>
     <string name="username">Gebruikersnaam</string>
     <string name="password">Wachtwoord</string>
-    <string name="details_desc">Bekijk informatie over het nummer</string>
-    <string name="play_next_desc">Voeg aan het begin van je wachtrij toe</string>
-    <string name="add_to_queue_desc">Voeg aan het einde van je wachtrij toe</string>
     <string name="download_desc">Beschikbaar maken voor offline afspelen</string>
     <string name="refetch_desc">Haal de meest recente metadata op van YouTube Music</string>
     <string name="cache_size_warning_title">Wacht even!</string>
@@ -1066,12 +1060,9 @@
     <string name="apple_music_artist_video_quality_description">Kies de maximale resolutie voor geanimeerde video\u0027s met artiestenprofielen</string>
     <string name="youtube_canvas_quality">Canvaskwaliteit van YouTube</string>
     <string name="youtube_canvas_quality_desc">Resolutie van YouTube-muziekvideo\u0027s die als canvasachtergronden dienen</string>
-    <string name="youtube_canvas_mode">YouTube-canvas afspelen</string>
     <string name="youtube_video_canvas">YouTube-videocanvas</string>
     <string name="play_music_videos">Muziekvideo\u0027s afspelen</string>
     <string name="video">Video</string>
-    <string name="youtube_canvas_mode_short_clips">Korte clips</string>
-    <string name="youtube_canvas_mode_full_video">Volledige muziekvideo</string>
     <string name="canvas_content_order">Volgorde canvasinhoud</string>
     <string name="canvas_content_order_desc">Kies welke bron van geanimeerde illustraties als eerste wordt geprobeerd.</string>
     <string name="canvas_source_youtube_music_video">YouTube-muziekvideo</string>
@@ -1123,8 +1114,6 @@
     <string name="lyrics_offset_increase">+%1$d ms</string>
     <string name="milliseconds_unit">ms</string>
     <string name="playlist_add_progress">%1$d van %2$d nummers verwerkt</string>
-    <string name="playlist_add_stopped">%1$d nummers toegevoegd of al aanwezig; het toevoegen van %2$d nummers is nog niet bevestigd. Toegevoegde nummers zijn behouden.</string>
-    <string name="playlist_add_uncertain">Het laatste verzoek is mogelijk geslaagd. Controleer de afspeellijst voordat je het opnieuw probeert.</string>
     <string name="upload_sign_in_required">Log in bij YouTube Music voordat je nummers uploadt.</string>
     <string name="upload_unsupported_type">Niet-ondersteund bestandstype. Gebruik mp3, m4a, wma, flac of ogg.</string>
     <string name="upload_empty_file">Het geselecteerde bestand is leeg of de grootte is niet beschikbaar.</string>
@@ -1296,7 +1285,6 @@
     <string name="settings_player_control_summary">Toon dit bedieningselement in de uitgeklapte speler</string>
     <string name="settings_mini_player_control_summary">Toon dit bedieningselement in de minispeler</string>
     <string name="settings_mini_player_progress_summary">Toon de afspeelvoortgang rond de hoes van de minispeler</string>
-    <string name="settings_canvas_playback_summary">Speel korte clips of de volledige muziekvideo achter de speler af</string>
     <string name="settings_normalization_summary">Stem het volume tussen nummers af om grote verschillen te voorkomen</string>
     <string name="settings_loudness_target_summary">Stel het doelvolume in wanneer audionormalisatie aanstaat</string>
     <string name="settings_stop_on_close_summary">Stop het afspelen wanneer Metrolist uit recente apps wordt geveegd</string>

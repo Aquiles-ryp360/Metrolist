@@ -123,7 +123,6 @@
     <string name="lyrics_not_found">लीरिक्स नहीं मिला</string>
     <string name="sleep_timer">सोने की टाइमर</string>
     <string name="sleep_timer_end_current_song">अभी चल रहे गाने के अंत में</string>
-    <string name="sleep_timer_fade_out">ऑडियो धीरे-धीरे कम करें</string>
     <string name="sleep_timer_fade_out_enabled">ऑडियो अंतिम मिनट में धीरे-धीरे कम होगा।</string>
     <string name="sleep_timer_remaining">बचा हुआ: %1$s</string>
     <string name="sleep_timer_cancel">टाइमर को हटाएं</string>
@@ -306,7 +305,6 @@
     <string name="appearance_theme">थीम</string>
     <string name="appearance_style">स्टाइल</string>
     <string name="appearance_app_icon">ऐप आइकन</string>
-    <string name="appearance_app_icon_credit">Kayé द्वारा वैकल्पिक आइकन (@thy_k on Discord)</string>
     <string name="material_you" translatable="false">Material You</string>
     <string name="material_you_description">एक जनरेटेड मटीरियल कलर स्कीम का उपयोग करें</string>
     <string name="song_artwork_colors">गाने की कलाकृति से रंग</string>
@@ -412,7 +410,6 @@
         <item quantity="other">%1$d अवरुद्ध कलाकार</item>
     </plurals>
     <string name="android_auto_pinned_playlists">पिन की गई ड्राइविंग प्लेलिस्ट</string>
-    <string name="android_auto_pinned_playlists_desc">कार होम स्क्रीन पर एक टैप प्लेबैक के लिए सबसे पहले दिखाने के लिए छह प्लेलिस्ट तक चुनें। उनका चयन क्रम बरकरार रहता है।</string>
     <string name="android_auto_pinned_playlists_count">पिन किया गया: %2$d में से %1$d</string>
     <string name="android_auto_choose_pinned_playlists">ड्राइविंग प्लेलिस्ट चुनें</string>
     <string name="android_auto_pinned_playlist_mode">प्लेलिस्ट प्लेबैक</string>
@@ -757,14 +754,11 @@
     <string name="cached_playlist">कैशेड</string>
     <string name="seek_duration_description">तीर कुंजियों से छलांग लगाने के सेकंड</string>
     <string name="prevent_duplicate_tracks_in_queue_desc">क्व्यू में ट्रैक डालते समय, यदि वह पहले से मौजूद है तो उसे पुराने स्थान से हटा दें</string>
-    <string name="token_adv_login_description">केवल तब इसका उपयोग करें जब मानक YouTube साइन-इन काम न करे। साइन इन करने या इस डिवाइस पर सहेजे गए टोकन को बदलने के लिए पूर्ण InnerTube टोकन पेस्ट करें।</string>
     <string name="statistics">आँकड़े</string>
     <string name="persistent_shuffle_desc">नए गाने या प्लेलिस्ट शुरू करते समय शफल सक्रिय रखें</string>
     <string name="export_playlist">प्लेलिस्ट निर्यात करें</string>
     <string name="export_failed">प्लेलिस्ट निर्यात विफल रहा</string>
     <string name="disable">अक्षम करें</string>
-    <string name="play_next_desc">अपने क्यू के शीर्ष पर डाले</string>
-    <string name="add_to_queue_desc">अपने क्व्यू के अंत में डालें</string>
     <string name="cache_size_warning_message">आपने ऐप द्वारा वर्तमान में उपयोग की जा रही कैश साइज़ की सीमा से कम सीमा चुनी है (%1$s)। यदि आप आगे बढ़ते हैं, तो ऐप कुछ कैश %2$s हट सकता है ताकि यह नई सीमा के अनुरूप हो सके। फिर भी जारी रखें?</string>
     <string name="error_title">एरर</string>
     <string name="turntable_widget_description">प्लेबैक नियंत्रण वाले वृत्ताकार कलाकृति विजेट</string>
@@ -881,12 +875,9 @@
     <string name="apple_music_artist_video_quality_description">एनिमेटेड कलाकार प्रोफ़ाइल वीडियो का अधिकतम रिज़ॉल्यूशन चुनें</string>
     <string name="youtube_canvas_quality">YouTube Canvas गुणवत्ता</string>
     <string name="youtube_canvas_quality_desc">Canvas पृष्ठभूमि के रूप में दिखाए गए YouTube संगीत वीडियो का रिज़ॉल्यूशन</string>
-    <string name="youtube_canvas_mode">YouTube Canvas प्लेबैक</string>
     <string name="youtube_video_canvas">YouTube वीडियो कैनवस</string>
     <string name="play_music_videos">संगीत वीडियो चलाएँ</string>
     <string name="video">वीडियो</string>
-    <string name="youtube_canvas_mode_short_clips">छोटी क्लिप</string>
-    <string name="youtube_canvas_mode_full_video">पूरा संगीत वीडियो</string>
     <string name="canvas_content_order">Canvas सामग्री क्रम</string>
     <string name="canvas_content_order_desc">चुनें कि एनिमेटेड आर्टवर्क का कौन-सा स्रोत पहले आज़माया जाए</string>
     <string name="canvas_source_youtube_music_video">YouTube संगीत वीडियो</string>
@@ -940,8 +931,6 @@
     <string name="lyrics_offset_increase">+%1$d मिलीसेकंड</string>
     <string name="milliseconds_unit">मिलीसेकंड</string>
     <string name="playlist_add_progress">%2$d में से %1$d ट्रैक्स संसाधित किए गए</string>
-    <string name="playlist_add_stopped">%1$d ट्रैक्स जोड़ दिए गए हैं या पहले से मौजूद हैं; %2$d ट्रैक्स जोड़े जाने की पुष्टि अभी बाकी है। जोड़े गए ट्रैक्स सुरक्षित रखे गए हैं।</string>
-    <string name="playlist_add_uncertain">पिछला अनुरोध सफल हो सकता है। दोबारा कोशिश करने से पहले प्लेलिस्ट जाँचें।</string>
     <string name="upload_sign_in_required">गाने अपलोड करने से पहले YouTube Music में लॉगिन करें।</string>
     <string name="upload_unsupported_type">यह फ़ाइल प्रकार समर्थित नहीं है। mp3, m4a, wma, flac या ogg का इस्तेमाल करें।</string>
     <string name="upload_empty_file">चुनी गई फ़ाइल खाली है या उसका आकार उपलब्ध नहीं है।</string>
@@ -1216,7 +1205,6 @@
     <string name="settings_player_control_summary">यह कंट्रोल बड़े प्लेयर में दिखाएँ</string>
     <string name="settings_mini_player_control_summary">यह कंट्रोल मिनी प्लेयर में दिखाएँ</string>
     <string name="settings_mini_player_progress_summary">मिनी प्लेयर के कवर के चारों ओर गाने की प्रगति दिखाएँ</string>
-    <string name="settings_canvas_playback_summary">प्लेयर के पीछे छोटे क्लिप या पूरा म्यूज़िक वीडियो चलाएँ</string>
     <string name="settings_normalization_summary">गानों की आवाज़ का स्तर बराबर रखें ताकि बड़ा फ़र्क न हो</string>
     <string name="settings_loudness_target_summary">ऑडियो नॉर्मलाइज़ेशन चालू होने पर आवाज़ का लक्ष्य स्तर तय करें</string>
     <string name="settings_stop_on_close_summary">हाल के ऐप्स से Metrolist हटाने पर प्लेबैक रोकें</string>

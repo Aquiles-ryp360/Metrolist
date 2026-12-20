@@ -49,13 +49,14 @@ import com.metrolist.shared.generated.resources.android_auto_pinned_playlist_mod
 import com.metrolist.shared.generated.resources.android_auto_pinned_playlist_mode_desc
 import com.metrolist.shared.generated.resources.android_auto_pinned_playlists
 import com.metrolist.shared.generated.resources.android_auto_pinned_playlists_count
-import com.metrolist.shared.generated.resources.android_auto_pinned_playlists_desc
+import com.metrolist.shared.generated.resources.android_auto_pinned_playlists_order
 import com.metrolist.shared.generated.resources.android_auto_play_in_order
 import com.metrolist.shared.generated.resources.android_auto_play_queue
 import com.metrolist.shared.generated.resources.android_auto_play_radio
 import com.metrolist.shared.generated.resources.android_auto_play_single_song
 import com.metrolist.shared.generated.resources.android_auto_playlists_load_failed
 import com.metrolist.shared.generated.resources.android_auto_quick_add_playlist
+import com.metrolist.shared.generated.resources.android_auto_show_tracks
 import com.metrolist.shared.generated.resources.android_auto_song_playback_mode
 import com.metrolist.shared.generated.resources.android_auto_song_playback_mode_desc
 import com.metrolist.shared.generated.resources.android_auto_templates
@@ -172,8 +173,12 @@ fun AndroidAutoScreen(onNavigateBack: () -> Unit) {
             ),
         )
     val availablePlaylists = (automaticChoices + localChoices + youtubeChoices).distinctBy { it.source to it.id }
+    val localizedPinnedPlaylists =
+        pinnedPlaylists.map { pin ->
+            automaticChoices.firstOrNull { it.source == pin.source && it.id == pin.id } ?: pin
+        }
     val pinnedDescription =
-        "${stringResource(Res.string.android_auto_pinned_playlists_desc)} ${
+        "${stringResource(Res.string.android_auto_pinned_playlists_order)} ${
             stringResource(
                 Res.string.android_auto_pinned_playlists_count,
                 pinnedPlaylists.size,
@@ -240,7 +245,7 @@ fun AndroidAutoScreen(onNavigateBack: () -> Unit) {
                         title = stringResource(Res.string.android_auto_pinned_playlists),
                         description = pinnedDescription,
                         onClick = {
-                            draftPins = pinnedPlaylists
+                            draftPins = localizedPinnedPlaylists
                             showPlaylistDialog = true
                         },
                     ),
@@ -253,6 +258,7 @@ fun AndroidAutoScreen(onNavigateBack: () -> Unit) {
                             when (mode) {
                                 AutomotivePinnedPlaylistPlaybackMode.IN_ORDER -> stringResource(Res.string.android_auto_play_in_order)
                                 AutomotivePinnedPlaylistPlaybackMode.SHUFFLE -> stringResource(Res.string.shuffle)
+                                AutomotivePinnedPlaylistPlaybackMode.SHOW_TRACKS -> stringResource(Res.string.android_auto_show_tracks)
                             }
                         },
                         onOptionSelected = { mode ->

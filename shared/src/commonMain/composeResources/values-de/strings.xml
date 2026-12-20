@@ -123,7 +123,6 @@
     <string name="lyrics_not_found">Lyrics nicht gefunden</string>
     <string name="sleep_timer">Schlaf-Timer</string>
     <string name="sleep_timer_end_current_song">Ende des aktuellen Songs</string>
-    <string name="sleep_timer_fade_out">Ab der letzten Minute ausblenden</string>
     <string name="sleep_timer_fade_out_enabled">Audio wird während der letzten Minute langsam ausgeblendet.</string>
     <string name="sleep_timer_remaining">Verbleibend: %1$s</string>
     <string name="sleep_timer_cancel">Timer abbrechen</string>
@@ -306,7 +305,6 @@
     <string name="appearance_theme">Design</string>
     <string name="appearance_style">Style</string>
     <string name="appearance_app_icon">App-Icon</string>
-    <string name="appearance_app_icon_credit">Alternative Icons von Kayé (@thy_k auf Discord)</string>
     <string name="material_you" translatable="false">Material You</string>
     <string name="material_you_description">Nutze ein generiertes Material You Farbschema</string>
     <string name="song_artwork_colors">Farben vom Song Cover</string>
@@ -319,6 +317,10 @@
     <string name="theme_palette_monochrome">Monochrome</string>
     <string name="theme_palette_neutral">Neutral</string>
     <string name="app_icon_original">Original</string>
+    <string name="app_icon_neural_aero">Neural Aero</string>
+    <string name="app_icon_neural_synth">Neural Synth</string>
+    <string name="app_icon_rainbow_aurora">Rainbow Aurora</string>
+    <string name="app_icon_rainbow_spectrum">Rainbow Spectrum</string>
     <string name="app_icon_static">Static</string>
     <string name="app_font_choose">Schriftartdatei auswählen</string>
     <string name="app_font_picker_desc">Wähle eine TTF- oder OTF-Datei aus. Metrolist kopiert sie in den privaten App-Speicher.</string>
@@ -414,7 +416,6 @@
         <item quantity="other">%1$d Künstler blockiert</item>
     </plurals>
     <string name="android_auto_pinned_playlists">Angepinnte Fahr-Playlists</string>
-    <string name="android_auto_pinned_playlists_desc">Wähle bis zu sechs Playlists aus, die für die Wiedergabe mit einem Fingertipp zuerst auf dem Auto-Startbildschirm angezeigt werden sollen. Die Reihenfolge der Auswahl bleibt erhalten.</string>
     <string name="android_auto_pinned_playlists_count">Angepinnt: %1$d von %2$d</string>
     <string name="android_auto_choose_pinned_playlists">Fahr-Playlists auswählen</string>
     <string name="android_auto_pinned_playlist_mode">Playlist-Wiedergabe</string>
@@ -465,6 +466,7 @@
         <item quantity="other">%1$d Titel importiert</item>
     </plurals>
     <string name="backup_restore_export_desc">Einstellungen, Bibliotheksdatenbank, Playlists, Likes und Verlauf in eine ZIP-Datei exportieren</string>
+    <string name="backup_share_title">Sicherungsdatei teilen</string>
     <string name="backup_restore_import_desc">Stelle ein Metrolist-Backup wieder her. Die App startet nach erfolgreicher Wiederherstellung neu.</string>
     <string name="backup_restore_busy">Wird ausgeführt…</string>
     <string name="backup_sensitive_title">Sensibles Backup</string>
@@ -697,7 +699,6 @@
     <string name="export_format_m3u_description">Playlist-Datei mit YouTube Music-Links</string>
     <string name="export_saved">Export gespeichert</string>
     <string name="full_screen">Vollbild</string>
-    <string name="enter_pip" tools:ignore="MissingTranslation">PiP-Modus starten</string>
     <string name="enter_fullscreen" tools:ignore="MissingTranslation">Vollbild starten</string>
     <string name="hidden_item_fallback" translatable="false">%1$s - %2$s</string>
     <string name="hidden_item_type_auto">Automatische Playlist</string>
@@ -1022,7 +1023,6 @@
     <string name="token_login_title">Login-Token</string>
     <string name="token_login_show_token">Token einblenden</string>
     <string name="token_login_sensitive_warning_title">Dieser Token enthält sensible Daten.</string>
-    <string name="token_adv_login_description">Dies ist eine fortgeschrittene Login-Methode. Als eine Alternative zum Webportal kannst du hier deinen Login-Token direkt eingeben und aktualisieren.\nDies kann zum Beispiel das Anmelden auf mehreren Geräten beschleunigen.\nBitte bedenke, dass jedes ungültige Tokenformat, dass die App nicht verarbeiten kann, nicht akzeptiert wird.\n\nTeile nicht den Token.</string>
     <string name="token_login_error_missing_auth_cookie">Inkludiere einen nicht-leeren APISID, __Secure-1PAPISID oder __Secure-3PAPISID-Cookie.</string>
     <string name="account_picker_title">Einen YouTube-Kanal auswählen</string>
     <string name="account_picker_subtitle">Dieser Google-Account hat mehrere Kanäle. Wähle den aus, den du verwenden willst.</string>
@@ -1072,9 +1072,6 @@
     <string name="lyrics_romanization_syllable_description">Romanisierung unter jedem Wort in wortsynchronen Lyrics anzeigen (Apple Music-Stil)</string>
     <string name="username">Benutzername</string>
     <string name="password">Passwort</string>
-    <string name="details_desc">Songinfo anzeigen</string>
-    <string name="play_next_desc">An den Anfang der Warteschlange hinzufügen</string>
-    <string name="add_to_queue_desc">An das Ende der Warteschlange hinzufügen</string>
     <string name="download_desc">Für die Offline-Wiedergabe verfügbar machen</string>
     <string name="refetch_desc">Neueste Metadaten von YouTube Music abrufen</string>
     <string name="cache_size_warning_title">Cache-Limit reduzieren?</string>
@@ -1765,11 +1762,8 @@
     <string name="animated_cover_resolution_desc">Clips, die nur eine Auflösung haben, nutzen die Originalauflösung</string>
     <string name="youtube_canvas_quality">YouTube Canvas-Qualität</string>
     <string name="youtube_canvas_quality_desc">Auflösung für YouTube-Musikvideos, die als Canvas-Hintergründe genutzt werden</string>
-    <string name="youtube_canvas_mode">YouTube Canvas-Wiedergabe</string>
     <string name="youtube_video_canvas">YouTube-Video-Canvas</string>
     <string name="play_music_videos">Musikvideos abspielen</string>
-    <string name="youtube_canvas_mode_short_clips">Kurze Clips</string>
-    <string name="youtube_canvas_mode_full_video">Vollständiges Musikvideo</string>
     <string name="canvas_content_order">Reihenfolge der Canvas-Inhalte</string>
     <string name="canvas_content_order_desc">Wähle, welche Quelle animierter Grafiken zuerst verwendet wird</string>
     <string name="canvas_source_youtube_music_video">YouTube Music-Video</string>
@@ -1943,9 +1937,12 @@
     <string name="lyrics_offset_decrease">−%1$d ms</string>
     <string name="lyrics_offset_increase">+%1$d ms</string>
     <string name="milliseconds_unit">ms</string>
+    <string name="skip_all">Alle überspringen</string>
+    <string name="playlist_save_stopped">Das Hinzufügen zu %1$s wurde unterbrochen. Versuchen Sie es erneut, um den Vorgang abzuschließen.</string>
+    <string name="playlist_cache_failed">Auf YouTube unter %1$s gespeichert. Versuchen Sie es erneut, um dieses Gerät zu aktualisieren.</string>
+    <string name="playlist_save_pending">Unter %1$s gespeichert. Wird synchronisiert, sobald eine Internetverbindung besteht.</string>
+    <string name="playlist_save_skipped">Übersprungene Duplikate in %1$s</string>
     <string name="playlist_add_progress">%1$d von %2$d Titel verarbeitet</string>
-    <string name="playlist_add_stopped">%1$d Titel hinzugefügt oder bereits vorhanden; bei %2$d Titel ist das Hinzufügen noch unbestätigt. Erfolgreich hinzugefügte wurden beibehalten.</string>
-    <string name="playlist_add_uncertain">Die letzte Anfrage war möglicherweise erfolgreich. Prüfe die Playlist, bevor du es erneut versuchst.</string>
     <string name="upload_sign_in_required">Melde dich bei YouTube Music an, bevor du Songs hochlädst.</string>
     <string name="upload_unsupported_type">Youtube Music unterstützt diesen Dateityp nicht. Konvertiere ihn zu MP3, M4A, WMA, FLAC oder OGG vor dem Hochladen. OGG-Opus-Dateien (.opus) sind auch untetstützt.</string>
     <string name="upload_empty_file">Die ausgewählte Datei ist leer oder ihre Größe ist nicht verfügbar.</string>
@@ -1981,6 +1978,7 @@
     <string name="recognition_network_error">Konnte den Erkennungsdienst nicht erreichen. Überprüfe deine Internetverbindung und versuche es noch einmal.</string>
     <string name="seek_seconds_addup">Progressives Springen</string>
     <string name="seek_seconds_addup_desc">Die Sprungweite bei jedem schnellen Springen erhöhen</string>
+    <string name="podcast_skip_next_episode">Zur nächsten Folge springen</string>
     <string name="pause_music_when_media_is_muted">Pausieren, wenn Medien stummgeschaltet sind</string>
     <string name="pause_music_when_media_is_muted_desc">Wiedergabe pausieren, wenn die Medienlautstärke des Geräts stummgeschaltet ist. Die App setzt die Wiedergabe fort, wenn die Stummschaltung aufgehoben wird.</string>
     <string name="no_episode_description">Für diese Episode ist keine Beschreibung verfügbar.</string>
@@ -2172,9 +2170,6 @@
     <string name="lyrics_youtube_captions">Youtube-Untertitel</string>
     <string name="sleep_timer_hour">Stunde</string>
     <string name="sleep_timer_minute">Minute</string>
-    <string name="sleep_timer_advanced_options">Erweiterte Optionen</string>
-    <string name="sleep_timer_finish_current_song">Timer beim Ende des Aktuellen Songs stoppen, wenn Timer endet</string>
-    <string name="sleep_timer_set_default">Als Standard festlegen</string>
     <string name="lyrics_plus_lighter">Aufhellend</string>
     <string name="lyrics_plus_lighter_desc">Lyrics auf flüssigen Hintergründen mit dem aufhellenden Mischmodus heller darstellen</string>
     <string name="edit_in_metroeq">In MetroEQ bearbeiten</string>
@@ -2359,7 +2354,6 @@
     <string name="settings_player_control_summary">Zeige dieses Bedienelement im erweiterten Player</string>
     <string name="settings_mini_player_control_summary">Zeige dieses Bedienelement im Mini-Player</string>
     <string name="settings_mini_player_progress_summary">Zeige den Wiedergabefortschritt um das Cover des Mini-Players</string>
-    <string name="settings_canvas_playback_summary">Spiele kurze Clips oder das ganze Musikvideo hinter dem Player ab</string>
     <string name="settings_normalization_summary">Gleiche die Lautstärke zwischen Songs an, um große Unterschiede zu vermeiden</string>
     <string name="settings_loudness_target_summary">Lege die Ziellautstärke bei aktivierter Audionormalisierung fest</string>
     <string name="settings_stop_on_close_summary">Stoppe die Wiedergabe, wenn Metrolist aus den zuletzt verwendeten Apps entfernt wird</string>
@@ -2456,4 +2450,21 @@
     <string name="lyrics_editor_invalid_timestamp">Ungültiger Zeitstempel bei Zeile %1$d. Verwende [mm:ss.cc]. Dein Entwurf wird gespeichert, bis du es korrigierst.</string>
     <string name="lyrics_editor_save_error">Konnte deine Lyrics nicht speichern. Versuche es erneut, bevor du den Editor verlässt.</string>
     <string name="lyrics_editor_limit_error">Diese Lyrics überschreiten die unterstützte Länge. Dein Entwurf wird gespeichert. Kürze ihn, bevor du ihn exportiertst oder synchronisierst.</string>
+    <string name="edit_history_entry">Verlaufseintrag bearbeiten</string>
+    <string name="remove_from_history">Aus dem Verlauf entfernen</string>
+    <string name="app_icon_plus">Plus</string>
+    <string name="app_icon_pink_sass">Pink Sass</string>
+    <string name="app_icon_midnight_blue">Mitternachtsblau</string>
+    <string name="app_icon_electric_lime">Electric Lime</string>
+    <string name="app_icon_ember">Glut</string>
+    <string name="app_icon_deep_teal">Tiefes Blaugrün</string>
+    <string name="app_icon_lavender">Lavendel</string>
+    <string name="app_icon_grape">Traube</string>
+    <string name="android_auto_pinned_playlists_order">Die Playlisten werden auf dem Startbildschirm des Fahrzeugs in der Reihenfolge angezeigt, in der Sie sie angeheftet haben.</string>
+    <string name="skip_soundproof_artists">KI-Musik mit SoundProof überspringen</string>
+    <string name="skip_soundproof_artists_desc">Lädt die SoundProof-Liste täglich von GitHub herunter. Metrolist überprüft die Künstlernamen auf diesem Gerät und überspringt möglicherweise Künstler, die denselben Namen tragen. Daten von NuclearBlox (ODbL 1.0) und Soul0verAI von xoundbyte (CC BY 4.0).</string>
+    <string name="auto_download_playlist_additions">Playlists heruntergeladen lassen</string>
+    <string name="auto_download_playlist_additions_desc">Lade neue und fehlende Titel aus den von dir heruntergeladenen Playlisten automatisch herunter.</string>
+    <string name="recognition_resolving_youtube">Auf YouTube Music gefunden…</string>
+    <string name="app_icon_palestine">Palästina</string>
 </resources>

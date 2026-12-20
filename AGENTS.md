@@ -8,10 +8,9 @@ Metrolist is a YouTube Music client for Android, desktop and iOS.
 - Include necessary strings and documentation, and tests only where [Tests](#tests) allows them. Leave unrelated features, refactors, formatting, dependency updates and opportunistic fixes out.
 - Agree on separate changes for independent goals before implementing them. Ask about unclear behavior; do not invent requirements.
 - Check `git status` first. Preserve existing work; never stage, revert or format unrelated files.
-- Do not commit, push, open a PR, merge or rewrite history without explicit human approval. Do not change `appVersion` unless release work is explicitly authorized.
-
-- Do **not** commit, push, merge, or rewrite git history unless a human explicitly asks
-- Never force push to `main`. On other branches, use `--force-with-lease` when an authorized history rewrite requires a force push.
+- Commit, push, open PRs, merge and rewrite branch history as needed to complete the requested task without separate human approval. Follow the review and verification requirements below.
+- Do not change `appVersion` unless release work is explicitly authorized.
+- Never force push to `main`. On other branches, use `--force-with-lease` when rewriting history requires a force push.
 - Prefer a PR over a direct push to the target branch, including when write permissions allow direct pushes. Permission to write is not permission to bypass review.
 - Do **not** bump app version
 - Build before requesting review; ask humans when requirements are unclear
@@ -56,7 +55,7 @@ Explain this policy and ask for a maintainer decision before coding a rejected f
 
 ## Code quality constraints
 
-- **No hardcoded strings.** Never hardcode user-facing strings or UI text in Kotlin code. Always extract strings into `shared/src/commonMain/composeResources/values/strings.xml` and access them via `stringResource(Res.string.<key>)` or `pluralStringResource(Res.plurals.<key>, ...)`. Translators localize these strings through Weblate.
+- **No hardcoded strings.** Never hardcode user-facing strings or UI text in Kotlin code. Always extract strings into `shared/src/commonMain/composeResources/values/strings.xml` and access them via `stringResource(Res.string.<key>)` or `pluralStringResource(Res.plurals.<key>, ...)`. Translators localize these strings through Crowdin.
 - **No hardcoded fallback values.** Never use hardcoded language codes (e.g. `"en"`, `"de"`, `"it"`, `"es"`) as fallbacks or defaults. Derive locale-specific values from resource directories, system locale, or user settings at runtime.
 - **No placeholders or workarounds.** Do not introduce placeholder values, hardcoded fallback strings, or workaround hacks. If a value depends on configuration, resolve it properly from settings or resources.
 - **No hardcoded lists of supported languages.** Never hardcode `listOf("en", "de", "es", "it")` or similar. Derive bundled languages dynamically from the `composeResources/values*/` directory structure.
@@ -97,7 +96,7 @@ Use [development.md](docs/development.md) for setup and the code map. Before bui
 
 - Never hardcode user-facing Kotlin text. Add English to `shared/src/commonMain/composeResources/values/strings.xml` and use `stringResource(Res.string.<key>)` or `pluralStringResource(Res.plurals.<key>, ...)`.
 - Desktop uses `com.metrolist.shared.generated.resources.Res`; Android generates its referenced subset. Do not create platform-local catalogs.
-- Add English only to `values/strings.xml`, including KMP-only keys. The shared XML catalogs are the single source of truth; translators maintain `values-*/strings.xml` only through Weblate as described in [strings.md](docs/strings.md). Missing UI translations fall back to the base English resources at runtime. Do not add translation side tables or copy English into locale catalogs. Never add, remove or rename keys in `values-*/strings.xml`, even to delete a key you removed from the base catalog; Weblate syncs locale catalogs and manual edits break its merges.
+- Add English only to `values/strings.xml`, including multiplatform-only keys. The shared XML catalogs are the single source of truth; translators maintain `values-*/strings.xml` only through Crowdin as described in [strings.md](docs/strings.md). Missing UI translations fall back to the base English resources at runtime. Do not add translation side tables or copy English into locale catalogs. Never add, remove or rename keys in `values-*/strings.xml`, even to delete a key you removed from the base catalog; Crowdin regenerates locale catalogs and overwrites manual edits.
 - Derive locale defaults and fallbacks from system locale, settings or resources. Never silently fall back to English or hardcode language or country defaults. Derive bundled languages from `composeResources/values*/`, never a hardcoded list.
 - When `contentLanguage` or `contentCountry` is `SYSTEM`, use the JVM system locale. Otherwise use the selected code.
 

@@ -115,8 +115,9 @@ import com.metrolist.shared.ui.components.LocalVisualWorkActive
 import com.metrolist.shared.ui.components.PopupContent
 import com.metrolist.shared.ui.components.PopupVisibility
 import com.metrolist.shared.ui.components.RefreshIndicator
+import com.metrolist.shared.ui.components.isAiLabeled
 import com.metrolist.shared.ui.icons.MetrolistIcons
-import com.metrolist.shared.ui.menu.SongSelectionMenuSheet
+import com.metrolist.shared.ui.menu.MediaMenuSheet
 import com.metrolist.shared.ui.menu.historySelectionMenuModel
 import com.metrolist.shared.ui.navigation.AdaptiveWidthBreakpoint
 import com.metrolist.shared.ui.navigation.NavigationBackHandler
@@ -408,6 +409,7 @@ fun HistoryContent(
                                         showInlineMenu = showInlineEntryMenu,
                                         editText = stringResource(Res.string.edit),
                                         deleteText = stringResource(Res.string.delete),
+                                        isAiLabeled = isAiLabeled(entry.songId),
                                     )
                                 }
                             }
@@ -461,7 +463,7 @@ fun HistoryContent(
 
         if (showSelectionMenu && isSelectMode) {
             val deleteLabel = stringResource(Res.string.delete_selected_count, selectedIds.size)
-            SongSelectionMenuSheet(
+            MediaMenuSheet(
                 model =
                     historySelectionMenuModel(
                         count = selectedIds.size,

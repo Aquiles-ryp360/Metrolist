@@ -31,12 +31,9 @@
     <string name="apple_music_artist_video_quality_description">Izvēlieties maksimālo izšķirtspēju animētajiem izpildītāja profila videoklipiem</string>
     <string name="youtube_canvas_quality">YouTube kanvas kvalitāte</string>
     <string name="youtube_canvas_quality_desc">Kanvas fonā rādīto YouTube mūzikas videoklipu izšķirtspēja</string>
-    <string name="youtube_canvas_mode">YouTube kanvas atskaņošana</string>
     <string name="youtube_video_canvas">YouTube video kanva</string>
     <string name="play_music_videos">Atskaņot mūzikas videoklipus</string>
     <string name="video">Video</string>
-    <string name="youtube_canvas_mode_short_clips">Īsi klipi</string>
-    <string name="youtube_canvas_mode_full_video">Pilns mūzikas video</string>
     <string name="enable_animated_covers">Iespējot animētus vākus</string>
     <string name="canvas_content_order">Kanvas satura secība</string>
     <string name="canvas_content_order_desc">Izvēlieties, kuru animēto attēlu avotu izmēģināt vispirms</string>
@@ -101,8 +98,6 @@
     <string name="lyrics_offset_increase">+%1$d ms</string>
     <string name="milliseconds_unit">ms</string>
     <string name="playlist_add_progress">Apstrādātas %1$d no %2$d dziesmām</string>
-    <string name="playlist_add_stopped">Pievienotas vai jau sarakstā esošas dziesmas: %1$d; dziesmas, kuru pievienošana vēl nav apstiprināta: %2$d. Pievienotās dziesmas ir saglabātas.</string>
-    <string name="playlist_add_uncertain">Pēdējais pieprasījums, iespējams, bija veiksmīgs. Pirms mēģināt vēlreiz, pārbaudiet atskaņošanas sarakstu.</string>
     <string name="upload_sign_in_required">Pirms dziesmu augšupielādes pierakstieties pakalpojumā YouTube Music.</string>
     <string name="upload_unsupported_type">Neatbalstīts faila tips. Izmantojiet mp3, m4a, wma, flac vai ogg.</string>
     <string name="upload_empty_file">Atlasītais fails ir tukšs vai tā izmērs nav pieejams.</string>

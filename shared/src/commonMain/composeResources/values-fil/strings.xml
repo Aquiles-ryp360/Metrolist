@@ -121,7 +121,6 @@
     <string name="lyrics_not_found">Hindi mahanap ang liriko</string>
     <string name="sleep_timer">Oras ng pagtulog</string>
     <string name="sleep_timer_end_current_song">Sa katapusan ng kanta</string>
-    <string name="sleep_timer_fade_out">I-fade out ang audio</string>
     <string name="sleep_timer_fade_out_enabled">Unti-unting hihina ang audio sa huling minuto.</string>
     <string name="sleep_timer_remaining">Natitira: %1$s</string>
     <string name="sleep_timer_cancel">Kanselahin</string>
@@ -297,7 +296,6 @@
     <string name="appearance_theme">Tema</string>
     <string name="appearance_style">Style</string>
     <string name="appearance_app_icon">Icon ng app</string>
-    <string name="appearance_app_icon_credit">Mga alternate icon ni Kayé (@thy_k sa Discord)</string>
     <string name="material_you_description">Gumamit ng generated na Material color scheme</string>
     <string name="song_artwork_colors">Mga kulay mula sa song artwork</string>
     <string name="song_artwork_colors_description">Palitan ang mga kulay ng app gamit ang kasalukuyang song artwork kung available</string>
@@ -396,7 +394,6 @@
         <item quantity="other">%1$d artist ang naka-block</item>
     </plurals>
     <string name="android_auto_pinned_playlists">Mga naka-pin na driving playlist</string>
-    <string name="android_auto_pinned_playlists_desc">Pumili ng hanggang anim na playlist na ipapakita sa car home screen para sa one-tap playback. Ang pagkakasunod ng pagpili ay mananatili.</string>
     <string name="android_auto_pinned_playlists_count">Naka-pin: %1$d sa %2$d</string>
     <string name="android_auto_choose_pinned_playlists">Pumili ng mga driving playlist</string>
     <string name="android_auto_pinned_playlist_mode_desc">Pumili kung paano magsisimula ang mga naka-pin na driving playlist</string>
@@ -659,7 +656,6 @@
     <string name="export_format_csv_description">Listahan ng kanta para sa spreadsheet</string>
     <string name="export_format_m3u_description">File ng playlist na may mga link sa YouTube Music</string>
     <string name="export_saved">Na-save ang export</string>
-    <string name="enter_pip" tools:ignore="MissingTranslation">Pumasok sa Picture-in-Picture</string>
     <string name="enter_fullscreen" tools:ignore="MissingTranslation">Pumasok sa fullscreen</string>
     <string name="hidden_item_type_auto">Awtomatikong playlist</string>
     <string name="hidden_item_type_other">Iba pa</string>
@@ -1014,7 +1010,6 @@
     <string name="token_login_title">Advanced na pag-sign in</string>
     <string name="token_login_show_token">Ipakita ang token</string>
     <string name="token_login_sensitive_warning_title">Sensitibong data</string>
-    <string name="token_adv_login_description">Gamitin ito lamang kung hindi gumagana ang standard na YouTube sign-in. I-paste ang buong InnerTube token para mag-sign in o palitan ang token na naka-save sa device na ito.</string>
     <string name="token_login_error_missing_auth_cookie">Ang cookie ay walang SAPISID/APISID auth fields. Siguraduhin na kinopya mo nang buo ang cookie.</string>
     <string name="account_picker_title">Pumili ng YouTube channel</string>
     <string name="account_picker_subtitle">May maraming channel ang Google account na ito. Piliin ang gusto mong gamitin.</string>
@@ -1061,15 +1056,12 @@
     <string name="animated_cover_resolution_desc">Ang mga clip na single-resolution ay gumagamit ng orihinal na resolution</string>
     <string name="youtube_canvas_quality">Quality ng YouTube canvas</string>
     <string name="youtube_canvas_quality_desc">Resolyusyon ng mga YouTube music video na ginagamit bilang canvas background</string>
-    <string name="youtube_canvas_mode_short_clips">Maikling clips</string>
-    <string name="youtube_canvas_mode_full_video">Buong music video</string>
     <string name="apple_music_artist_images_title">Mga larawan ng Apple Music artist</string>
     <string name="apple_music_artist_images_description">Gamitin ang mga profile image ng Apple Music na may mataas na resolusyon sa mga artist page</string>
     <string name="apple_music_artist_videos_title">Mga video sa profile ng artist ng Apple Music</string>
     <string name="apple_music_artist_videos_description">Iplay ang mga animated na Apple Music profile videos sa mga page ng artista kapag available</string>
     <string name="apple_music_artist_video_quality_title">Kalidad ng video ng profile ng artist</string>
     <string name="apple_music_artist_video_quality_description">Piliin ang maximum na resolution para sa mga animated video ng mga artist profile</string>
-    <string name="youtube_canvas_mode">Pag-playback ng canvas sa YouTube</string>
     <string name="youtube_video_canvas">Canvas ng video sa YouTube</string>
     <string name="play_music_videos">Magpatugtog ng mga bidyong pangmusika</string>
     <string name="canvas_content_order">Pagkakasunud-sunod ng content ng canvas</string>
@@ -1081,9 +1073,6 @@
     <string name="lyrics_romanization_syllable_description">Ipakita ang romanisasyon nang direkta sa ilalim ng bawat salita sa mga lirikong naka-sync sa salita (istilong Apple Music)</string>
     <string name="username">Username</string>
     <string name="password">Password</string>
-    <string name="details_desc">Tingnan ang impormasyon ng kanta</string>
-    <string name="play_next_desc">Idagdag sa unahan ng iyong pila</string>
-    <string name="add_to_queue_desc">Idagdag sa ibaba ng iyong pila</string>
     <string name="download_desc">Gawing available para sa offline na playback</string>
     <string name="refetch_desc">Kunin ang pinakabagong metadata mula sa YouTube Music</string>
     <string name="cache_size_warning_title">Babala</string>
@@ -1761,8 +1750,6 @@
     <string name="lyrics_offset_increase">+%1$d ms</string>
     <string name="milliseconds_unit">ms</string>
     <string name="playlist_add_progress">Naproseso na ang %1$d sa %2$d na track</string>
-    <string name="playlist_add_stopped">Naidagdag na o naroon na ang %1$d na track; hindi pa kumpirmado ang pagdagdag ng %2$d na track. Napanatili ang mga naidagdag na track.</string>
-    <string name="playlist_add_uncertain">Maaaring nagtagumpay ang huling kahilingan. Tingnan ang playlist bago subukang muli.</string>
     <string name="upload_sign_in_required">Mag-sign in sa YouTube Music bago mag-upload ng mga kanta.</string>
     <string name="upload_unsupported_type">Hindi suportadong uri ng file. Gumamit ng mp3, m4a, wma, flac, o ogg.</string>
     <string name="upload_empty_file">Walang laman ang napiling file o hindi makuha ang laki nito.</string>
@@ -1934,7 +1921,6 @@
     <string name="settings_player_control_summary">Ipakita ang kontrol na ito sa pinalaking player</string>
     <string name="settings_mini_player_control_summary">Ipakita ang kontrol na ito sa mini player</string>
     <string name="settings_mini_player_progress_summary">Ipakita ang progreso ng playback sa paligid ng cover ng mini player</string>
-    <string name="settings_canvas_playback_summary">Mag-play ng maiikling clip o buong music video sa likod ng player</string>
     <string name="settings_normalization_summary">Pantayin ang lakas ng tunog ng mga kanta para maiwasan ang malaking pagkakaiba</string>
     <string name="settings_loudness_target_summary">Itakda ang target na lakas ng tunog kapag naka-on ang audio normalization</string>
     <string name="settings_stop_on_close_summary">Ihinto ang playback kapag inalis ang Metrolist sa mga kamakailang app</string>

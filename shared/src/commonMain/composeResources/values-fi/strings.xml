@@ -123,7 +123,6 @@
     <string name="lyrics_not_found">Sanoitusta ei löytynyt</string>
     <string name="sleep_timer">Uniajastin</string>
     <string name="sleep_timer_end_current_song">Nykyisen kappaleen loppu</string>
-    <string name="sleep_timer_fade_out">Uloshäivytä ääni viimeisen minuutin aikana</string>
     <string name="sleep_timer_fade_out_enabled">Ääni häivytetään ulos viimeisen minuutin aikana.</string>
     <string name="sleep_timer_remaining">Jäljellä: %1$s</string>
     <string name="sleep_timer_cancel">Peru ajastin</string>
@@ -306,7 +305,6 @@
     <string name="appearance_theme">Teema</string>
     <string name="appearance_style">Tyyli</string>
     <string name="appearance_app_icon">Sovelluskuvake</string>
-    <string name="appearance_app_icon_credit">Vaihtoehtoiset kuvakkeet on luonut Kayé (@thy_k Discordissa)</string>
     <string name="material_you" translatable="false">Material You</string>
     <string name="material_you_description">Luo Material-väripaletti</string>
     <string name="song_artwork_colors">Käytä kappaleen kansikuvan värejä</string>
@@ -414,7 +412,6 @@
         <item quantity="other">%1$d artistia estetty</item>
     </plurals>
     <string name="android_auto_pinned_playlists">Kiinnitetyt autosoittolistat</string>
-    <string name="android_auto_pinned_playlists_desc">Valitse enintään kuusi soittolistaa auton kotinäkymään. Niiden järjestys säilytetään.</string>
     <string name="android_auto_pinned_playlists_count">Kiinnitetty %1$d/%2$d</string>
     <string name="android_auto_choose_pinned_playlists">Valitse autosoittolista</string>
     <string name="android_auto_pinned_playlist_mode">Soittolistan toisto</string>
@@ -692,7 +689,6 @@
     <string name="export_format_m3u_description">Soittolistatiedosto Youtube Music -linkeillä</string>
     <string name="export_saved">Vienti tallennettu</string>
     <string name="full_screen">Koko näyttö</string>
-    <string name="enter_pip" tools:ignore="MissingTranslation">Ota kuva kuvassa käyttöön</string>
     <string name="enter_fullscreen" tools:ignore="MissingTranslation">Siirry koko näyttöön</string>
     <string name="hidden_item_type_auto">Automaattinen soittolista</string>
     <string name="hidden_item_type_other">Muu</string>
@@ -1018,7 +1014,6 @@
     <string name="token_login_title">Kirjautumistokeni</string>
     <string name="token_login_show_token">Näytä tokeni</string>
     <string name="token_login_sensitive_warning_title">Tokeni sisältää arkaluonteisia tietoja.</string>
-    <string name="token_adv_login_description">Tämä on edistynyt kirjautumismenetelmä. Vaihtoehtona verkossa tapahtuvalle kirjautumiselle, voit syöttää tai päivittää kirjautumistokenisi suoraan tänne.\nTällä voi esimerkiksi nopeuttaa kirjautumista useammalla laitteella.\nHuomaathan, että vääränlaisia tokeneita ei hyväksytä.\n\nÄlä jaa tokeniasi.</string>
     <string name="token_login_error_missing_auth_cookie">Sisällytä SAPISID-, __Secure-1PAPISID- tai __Secure-3PAPISID-eväste.</string>
     <string name="account_picker_title">Valitse Youtube-kanava</string>
     <string name="account_picker_subtitle">Tällä Google-tilillä on useampia kanavia. Valitse mitä niistä haluat käyttää.</string>
@@ -1097,7 +1092,6 @@
     <string name="update_available_title">Päivitys saatavilla</string>
     <string name="cast_permission_required">Paikallisverkon käyttöoikeus vaaditaan striimaamiseen sopivien laitteiden löytämiseksi.</string>
     <string name="cast_connection_failed">Striimauslaitteeseen yhdistäminen epäonnistui.</string>
-    <string name="details_desc">Näytä kappaleen tiedot</string>
     <string name="lyrics_romanize_title">Latinalaistaminen</string>
     <string name="cast">Toista televisiossa ja kaiuttimissa</string>
     <string name="cast_unsupported_stream">Tällä kappaleella ei ole striimaukseen sopivaa striimiä.</string>
@@ -1108,7 +1102,6 @@
     <string name="lyrics_romanize_as_main">Näytä latinalaistetut sanat suurempana</string>
     <string name="lyrics_romanization_syllable_title">Tavujen latinalaistaminen sanojen alla</string>
     <string name="password">Salasana</string>
-    <string name="play_next_desc">Lisää jonon alkuun</string>
     <string name="download_desc">Lataa offline-tilaa varten</string>
     <string name="refetch_desc">Päivitä Youtube Musicin metadata</string>
     <string name="lyrics_text_size">Sanoitusten fonttikoko</string>
@@ -1249,7 +1242,6 @@
     <string name="new_episodes">Uusia jaksoja</string>
     <string name="listen_together_sync_volume">Synkronoi ylläpitäjän äänenvoimakkuus</string>
     <string name="error_title">Virhe</string>
-    <string name="add_to_queue_desc">Lisää jonon loppuun</string>
     <string name="listen_together_error">Yhteysongelma</string>
     <string name="lyrics_offset">Sanoitusten poikkeama</string>
     <string name="startup_error_title">Metrolistin käynnistysvirhe</string>
@@ -1355,11 +1347,8 @@
     <string name="animated_cover_resolution_desc">Klipit, joilla on vain yksi resoluutio, käyttävät sitä</string>
     <string name="youtube_canvas_quality">Youtube-taustojen laatu</string>
     <string name="youtube_canvas_quality_desc">Soittimen taustana näytettävien Youtube-musiikkivideoiden laatu</string>
-    <string name="youtube_canvas_mode">Youtube-taustojen toisto</string>
     <string name="youtube_video_canvas">Youtube-videotausta</string>
     <string name="play_music_videos">Toista musiikkivideot</string>
-    <string name="youtube_canvas_mode_short_clips">Lyhyet klipit</string>
-    <string name="youtube_canvas_mode_full_video">Kokonaiset musiikkivideot</string>
     <string name="apple_music_artist_images_title">Apple Music -profiilikuvat</string>
     <string name="apple_music_artist_images_description">Käytä korkearesoluutioisia Apple Music -profiilikuvia artistisivuilla</string>
     <string name="apple_music_artist_videos_title">Apple Music -artistiprofiilivideot</string>
@@ -1893,8 +1882,6 @@
     <string name="lyrics_offset_increase">+%1$d ms</string>
     <string name="milliseconds_unit">ms</string>
     <string name="playlist_add_progress">Käsiteltiin %1$d/%2$d kappaletta</string>
-    <string name="playlist_add_stopped">%1$d kappaletta lisättiin tai ne olivat jo soittolistalla; %2$d kappaletta ei vahvistettu. Lisätyt kappaleet säilytettiin.</string>
-    <string name="playlist_add_uncertain">Viimeisin pyyntö on saattoi onnistua. Tarkista soittolista ennen kuin yrität uudelleen.</string>
     <string name="upload_sign_in_required">Kirjaudu sisään YouTube Musiciin ennen kappaleiden lähettämistä.</string>
     <string name="upload_unsupported_type">Youtube Music ei tue tätä tiedostotyyppiä. Muunna se MP3-, M4A-, WMA-, FLAC- tai OGG-muotoon ennen kuin yrität uudelleen. OGG Opus -tiedostot ovat myös tuettuja.</string>
     <string name="upload_empty_file">Valittu tiedosto on tyhjä tai sen kokoa ei tiedetä.</string>
@@ -2153,7 +2140,6 @@
     <string name="settings_player_control_summary">Näytä tämä säädin laajennetussa soittimessa</string>
     <string name="settings_mini_player_control_summary">Näytä tämä säädin minisoittimessa</string>
     <string name="settings_mini_player_progress_summary">Näytä toiston eteneminen minisoittimen kansikuvan ympärillä</string>
-    <string name="settings_canvas_playback_summary">Toista lyhyitä leikkeitä tai koko musiikkivideo soittimen taustalla</string>
     <string name="settings_normalization_summary">Tasaa kappaleiden äänenvoimakkuutta suurten erojen välttämiseksi</string>
     <string name="settings_loudness_target_summary">Aseta tavoitevoimakkuus, kun äänen normalisointi on käytössä</string>
     <string name="settings_stop_on_close_summary">Pysäytä toisto, kun Metrolist poistetaan viimeksi käytetyistä sovelluksista</string>
@@ -2195,9 +2181,6 @@
     <string name="lyrics_youtube_captions">Youtube-tekstitykset</string>
     <string name="sleep_timer_hour">Tunti</string>
     <string name="sleep_timer_minute">Minuutti</string>
-    <string name="sleep_timer_advanced_options">Lisäasetukset</string>
-    <string name="sleep_timer_finish_current_song">Pysäytä ajastin vasta kappaleen lopussa, kun ajastin loppuu</string>
-    <string name="sleep_timer_set_default">Aseta oletukseksi</string>
     <string name="lyrics_curated_by">(Lisännyt %1$s)</string>
     <string name="player_canvas_desc">Toista Spotifyn ja Youtuben Canvas-videoita laajennetun soittimen taustana, kun mahdollista. Käyttää enemmän tallennustilaa ja dataa.</string>
     <string name="disable_animated_artwork_on_mobile_data">Älä näytä animoituja kansikuvia mobiilidataa käytettäessä</string>

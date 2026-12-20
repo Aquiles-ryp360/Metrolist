@@ -201,12 +201,9 @@
     <string name="apple_music_artist_video_quality_description">Válassza ki a maximális felbontást az animált előadói profilvideókhoz</string>
     <string name="youtube_canvas_quality">YouTube vászonminőség</string>
     <string name="youtube_canvas_quality_desc">A vászonháttérként megjelenített YouTube zenei videók felbontása</string>
-    <string name="youtube_canvas_mode">YouTube vászon lejátszás</string>
     <string name="youtube_video_canvas">YouTube-videovászon</string>
     <string name="play_music_videos">Zenei videók lejátszása</string>
     <string name="video">Videó</string>
-    <string name="youtube_canvas_mode_short_clips">Rövid klipek</string>
-    <string name="youtube_canvas_mode_full_video">Teljes zenei videó</string>
     <string name="enable_animated_covers">Animált borítók engedélyezése</string>
     <string name="canvas_content_order">Vászontartalom sorrendje</string>
     <string name="canvas_content_order_desc">Válassza ki, hogy melyik animált grafikai forrást próbálja ki először</string>
@@ -276,8 +273,6 @@
     <string name="lyrics_offset_increase">+%1$d ms</string>
     <string name="milliseconds_unit">ms</string>
     <string name="playlist_add_progress">%1$d / %2$d dal feldolgozva</string>
-    <string name="playlist_add_stopped">%1$d dal hozzáadva vagy már szerepel a listán; %2$d dal hozzáadása még nincs megerősítve. A sikeresen hozzáadott dalok megmaradtak.</string>
-    <string name="playlist_add_uncertain">Lehet, hogy az utolsó kérés sikeres volt. Újrapróbálkozás előtt ellenőrizd a lejátszási listát.</string>
     <string name="upload_sign_in_required">Dalok feltöltése előtt jelentkezz be a YouTube Musicba.</string>
     <string name="upload_unsupported_type">Nem támogatott fájltípus. Használj mp3, m4a, wma, flac vagy ogg formátumot.</string>
     <string name="upload_empty_file">A kiválasztott fájl üres, vagy a mérete nem érhető el.</string>
@@ -474,7 +469,6 @@
     <string name="settings_player_control_summary">Jelenjen meg ez a vezérlő a kibontott lejátszóban</string>
     <string name="settings_mini_player_control_summary">Jelenjen meg ez a vezérlő a minilejátszóban</string>
     <string name="settings_mini_player_progress_summary">Jelenjen meg a lejátszás állása a minilejátszó borítója körül</string>
-    <string name="settings_canvas_playback_summary">Rövid klipek vagy a teljes videóklip lejátszása a lejátszó mögött</string>
     <string name="settings_normalization_summary">Egyenlítsd ki a dalok hangerejét a nagy eltérések elkerüléséhez</string>
     <string name="settings_loudness_target_summary">Állítsd be a célhangerőt bekapcsolt hangnormalizálás mellett</string>
     <string name="settings_stop_on_close_summary">Álljon le a lejátszás, ha a Metrolistet eltávolítod a legutóbbi alkalmazások közül</string>

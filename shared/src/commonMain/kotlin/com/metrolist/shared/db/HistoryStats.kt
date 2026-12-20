@@ -1,5 +1,6 @@
 package com.metrolist.shared.db
 
+import androidx.compose.runtime.snapshotFlow
 import androidx.room3.RoomRawQuery
 import androidx.room3.useWriterConnection
 import com.metrolist.shared.api.isAlbumBrowseId
@@ -11,6 +12,7 @@ import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.model.SortDirection
 import com.metrolist.shared.model.filterAndSortHistory
 import com.metrolist.shared.settings.BlockedContent
+import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.state.GlobalYouTubeRepository
 import com.metrolist.shared.utils.md5Hex
 import kotlinx.atomicfu.locks.SynchronizedObject
@@ -92,6 +94,8 @@ data class HistoryAlbumStatistic(
     val artistNames: List<String> = emptyList(),
 )
 
+private const val HISTORY_LOCAL_DAY = "strftime('%Y-%m-%d', e.timestamp / 1000, 'unixepoch', 'localtime')"
+
 private fun historyStatsQuery(
     select: String,
     sinceMs: Long,
@@ -130,9 +134,8 @@ private fun historyStatsQuery(
     val sql =
         if (mergeSourcesByDay) {
             // YouTube's date groups cannot identify individual local plays. Keep the larger count without deleting either source.
-            val day = "strftime('%Y-%m-%d', e.timestamp / 1000, 'unixepoch', 'localtime')"
             // Android's system SQLite on API 24 does not support window functions.
-            "WITH eligible AS (SELECT e.*, $day AS localDay FROM event e $tables WHERE $where), " +
+            "WITH eligible AS (SELECT e.*, $HISTORY_LOCAL_DAY AS localDay FROM event e $tables WHERE $where), " +
                 "local_counts AS (SELECT songId, localDay, COUNT(*) AS playCount FROM eligible " +
                 "WHERE source != 'YOUTUBE' GROUP BY songId, localDay), " +
                 "merged AS (SELECT e.* FROM eligible e LEFT JOIN local_counts l ON l.songId = e.songId AND l.localDay = e.localDay " +
@@ -599,12 +602,7 @@ private suspend fun MusicDatabase.statisticsSnapshot(
             val storedMetadata = artistMetadata(stored)
             val allGroups = if (lastFm.isEmpty()) stored else statGroups(sinceMs, untilMs, catalogArtistIds, includeExcluded = true)
             val visibleGroups = if (lastFm.isEmpty()) stored else statGroups(sinceMs, untilMs, catalogArtistIds)
-            val blockedSongs = if (lastFm.isEmpty()) emptyList() else dao().getSongsByIds(BlockedContent.songIds().toList())
-            val excludedNames =
-                blockedSongs
-                    .flatMap { song ->
-                        (song.artists.map { it.name } + song.artists.joinToString(", ") { it.name }).map { song.title to it }
-                    }.toSet()
+            val excludedNames = if (lastFm.isEmpty()) emptySet() else excludedLastFmNames()
             // Excluded songs need their own artist credits so a scrobble naming one guest artist still matches them.
             val allMetadata = if (lastFm.isEmpty()) storedMetadata else artistMetadata(allGroups)
             val merged = mergeLastFmHistory(stored, lastFm, storedMetadata, allMetadata, allGroups, visibleGroups, excludedNames)
@@ -660,6 +658,24 @@ data class HistorySongCount(
     val songId: String,
     val playCount: Int,
 )
+
+private suspend fun MusicDatabase.excludedLastFmNames(): Set<Pair<String, String>> {
+    val blockedIds = BlockedContent.songIds()
+    if (blockedIds.isEmpty()) return emptySet()
+    return buildSet {
+        for (song in dao().getSongsByIds(blockedIds.toList())) {
+            for (artist in song.artists) add(song.title to artist.name)
+            add(song.title to song.artists.joinToString(", ") { it.name })
+        }
+        // Last.fm can retain an earlier title or credit from a play outside the selected period.
+        for (snapshot in dao().excludedHistorySnapshotNames()) {
+            add(snapshot.title to snapshot.artists)
+            snapshot.artistNamesJson?.let { names ->
+                for (artist in Json.decodeFromString<List<String>>(names)) add(snapshot.title to artist)
+            }
+        }
+    }
+}
 
 private data class LastFmMerge(
     val groups: List<HistoryStatGroup>,
@@ -782,6 +798,85 @@ fun MusicDatabase.historyChanges(includeSongMetadata: Boolean = true): Flow<Unit
         ),
         BlockedContent.version,
     ) { _, _ -> }
+
+data class LastPlay(
+    val id: String,
+    val playedAt: Long,
+)
+
+internal fun MusicDatabase.lastPlayTimes(): Flow<Map<String, Long>> =
+    visibleSongStats("SELECT e.songId AS id, MAX(e.timestamp) AS playedAt") { query ->
+        dao().lastPlays(query).associate { it.id to it.playedAt }
+    }
+
+internal fun MusicDatabase.albumLastPlayTimes(): Flow<Map<String, Long>> =
+    visibleSongStats(
+        select = "SELECT e.songId, MAX(e.timestamp) AS playedAt",
+        changes = combine(historyChanges(), invalidationTracker.createFlow("song_album_map")) { _, _ -> Unit },
+    ) { latest ->
+        val query =
+            RoomRawQuery(
+                "SELECT m.albumId AS id, MAX(l.playedAt) AS playedAt FROM (${latest.sql}) l JOIN " +
+                    "(SELECT id AS songId, albumId FROM song WHERE albumId IS NOT NULL " +
+                    "UNION ALL SELECT songId, albumId FROM song_album_map) m ON m.songId = l.songId GROUP BY m.albumId",
+                latest.getBindingFunction(),
+            )
+        dao().lastPlays(query).associate { it.id to it.playedAt }
+    }
+
+internal fun MusicDatabase.visiblePlayCounts(): Flow<Map<String, Long>> =
+    visibleSongStats(
+        select = "SELECT e.songId, MAX(SUM(e.source != 'YOUTUBE'), SUM(e.source = 'YOUTUBE')) AS dailyCount",
+        groupBy = "e.songId, $HISTORY_LOCAL_DAY",
+    ) { daily ->
+        val query =
+            RoomRawQuery(
+                "SELECT songId, SUM(dailyCount) AS playCount FROM (${daily.sql}) GROUP BY songId",
+                daily.getBindingFunction(),
+            )
+        dao().historySongCounts(query).associate { it.songId to it.playCount.toLong() }
+    }
+
+private fun MusicDatabase.visibleSongStats(
+    select: String,
+    groupBy: String = "e.songId",
+    changes: Flow<Unit> = historyChanges(includeSongMetadata = false),
+    read: suspend (RoomRawQuery) -> Map<String, Long>,
+): Flow<Map<String, Long>> =
+    combine(
+        changes,
+        GlobalYouTubeRepository.instance.sessionFlow,
+        snapshotFlow { Settings.shared.ytmSync && !Settings.shared.pauseListenHistory },
+    ) { _, _, _ ->
+        withHistoryStatExclusions {
+            read(
+                historyStatsQuery(
+                    select,
+                    Long.MIN_VALUE,
+                    Long.MAX_VALUE,
+                    true,
+                    "AND (e.source != 'YOUTUBE' OR e.remoteAccountKey = ?) GROUP BY $groupBy",
+                    suffixArgs = listOf(visibleHistoryAccountKey()),
+                ),
+            )
+        }
+    }
+
+internal fun MusicDatabase.playlistLastPlayTimes(): Flow<Map<String, Long>> =
+    historyChanges(includeSongMetadata = false).map {
+        withHistoryStatExclusions {
+            dao()
+                .lastPlays(
+                    historyStatsQuery(
+                        "SELECT e.playlistId AS id, MAX(e.timestamp) AS playedAt",
+                        Long.MIN_VALUE,
+                        Long.MAX_VALUE,
+                        true,
+                        "AND e.source = 'LOCAL' AND e.playlistId IS NOT NULL GROUP BY e.playlistId",
+                    ),
+                ).associate { it.id to it.playedAt }
+        }
+    }
 
 fun MusicDatabase.collectionPlayCounts(songIds: List<String>? = null): Flow<Map<String, Int>> =
     historyChanges(includeSongMetadata = false)
@@ -1107,6 +1202,12 @@ suspend fun MusicDatabase.historyHasRemoteTokens(ids: Set<Long>): Boolean =
 
 data class HistorySnapshotCredit(
     val songId: String,
+    val artists: String,
+    val artistNamesJson: String?,
+)
+
+data class HistorySnapshotNames(
+    val title: String,
     val artists: String,
     val artistNamesJson: String?,
 )

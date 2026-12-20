@@ -292,6 +292,7 @@ private fun lyricsProviderLabel(provider: LyricsProvider): String =
         LyricsProvider.BETTERLYRICS -> stringResource(Res.string.brand_better_lyrics)
         LyricsProvider.LRCRED -> stringResource(Res.string.brand_lrcred)
         LyricsProvider.UNISON -> stringResource(Res.string.brand_unison)
+        LyricsProvider.LIMUSIC -> stringResource(Res.string.brand_limusic)
         LyricsProvider.LRCLIB -> stringResource(Res.string.brand_lrclib)
         LyricsProvider.KUGOU -> stringResource(Res.string.brand_kugou)
         LyricsProvider.PAXSENIX -> stringResource(Res.string.brand_paxsenix)
@@ -306,6 +307,7 @@ private fun lyricsProviderDescription(provider: LyricsProvider): String =
             LyricsProvider.BETTERLYRICS -> Res.string.lyrics_provider_better_lyrics_description
             LyricsProvider.LRCRED -> Res.string.lyrics_provider_lrcred_description
             LyricsProvider.UNISON -> Res.string.lyrics_provider_unison_description
+            LyricsProvider.LIMUSIC -> Res.string.lyrics_provider_limusic_description
             LyricsProvider.LRCLIB -> Res.string.lyrics_provider_lrclib_description
             LyricsProvider.KUGOU -> Res.string.lyrics_provider_kugou_description
             LyricsProvider.PAXSENIX -> Res.string.lyrics_provider_paxsenix_description
@@ -400,33 +402,52 @@ internal fun ThemeModePreview(
 
 @Composable
 internal fun sliderStyleChoices(): List<SettingsChoice> =
-    listOf(
-        SettingsChoice(
-            SliderStyle.DEFAULT.name,
-            stringResource(Res.string.slider_standard),
-            preview = { SliderStylePreview(SliderStyle.DEFAULT) },
-        ),
-        SettingsChoice(
-            SliderStyle.DEFAULT_BUFFERED.name,
-            stringResource(Res.string.slider_standard_buffered),
-            preview = { SliderStylePreview(SliderStyle.DEFAULT_BUFFERED, bufferedFraction = 0.85f) },
-        ),
-        SettingsChoice(
-            SliderStyle.WAVY.name,
-            stringResource(Res.string.wavy),
-            preview = { SliderStylePreview(SliderStyle.WAVY) },
-        ),
-        SettingsChoice(
-            SliderStyle.SLIM.name,
-            stringResource(Res.string.slim),
-            preview = { SliderStylePreview(SliderStyle.SLIM) },
-        ),
-        SettingsChoice(
-            SliderStyle.SQUIGGLY.name,
-            stringResource(Res.string.squiggly),
-            preview = { SliderStylePreview(SliderStyle.SQUIGGLY) },
-        ),
-    )
+    buildList {
+        add(
+            SettingsChoice(
+                SliderStyle.DEFAULT.name,
+                stringResource(Res.string.slider_standard),
+                preview = { SliderStylePreview(SliderStyle.DEFAULT) },
+            ),
+        )
+        add(
+            SettingsChoice(
+                SliderStyle.DEFAULT_BUFFERED.name,
+                stringResource(Res.string.slider_standard_buffered),
+                preview = { SliderStylePreview(SliderStyle.DEFAULT_BUFFERED, bufferedFraction = 0.85f) },
+            ),
+        )
+        add(
+            SettingsChoice(
+                SliderStyle.WAVY.name,
+                stringResource(Res.string.wavy),
+                preview = { SliderStylePreview(SliderStyle.WAVY) },
+            ),
+        )
+        add(
+            SettingsChoice(
+                SliderStyle.SLIM.name,
+                stringResource(Res.string.slim),
+                preview = { SliderStylePreview(SliderStyle.SLIM) },
+            ),
+        )
+        add(
+            SettingsChoice(
+                SliderStyle.SQUIGGLY.name,
+                stringResource(Res.string.squiggly),
+                preview = { SliderStylePreview(SliderStyle.SQUIGGLY) },
+            ),
+        )
+        if (Settings.shared.metroEasterEggUnlocked || Settings.shared.sliderStyle == SliderStyle.METRO) {
+            add(
+                SettingsChoice(
+                    SliderStyle.METRO.name,
+                    stringResource(Res.string.metro_easter_egg_title),
+                    preview = { SliderStylePreview(SliderStyle.METRO) },
+                ),
+            )
+        }
+    }
 
 @Composable
 internal fun SliderStylePreview(

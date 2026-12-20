@@ -130,7 +130,6 @@
     <string name="lyrics_not_found">A letra não foi encontrada</string>
     <string name="sleep_timer">Temporizador de soneca</string>
     <string name="sleep_timer_end_current_song">Fim da música atual</string>
-    <string name="sleep_timer_fade_out">Diminuir áudio</string>
     <string name="sleep_timer_fade_out_enabled">O áudio irá diminuir durante o minuto final.</string>
     <string name="sleep_timer_remaining">Restante: %1$s</string>
     <string name="sleep_timer_cancel">Cancelar temporizador</string>
@@ -314,7 +313,6 @@
     <string name="appearance_theme">Tema</string>
     <string name="appearance_style">Estilo</string>
     <string name="appearance_app_icon">Ícone do aplicativo</string>
-    <string name="appearance_app_icon_credit">Ícones alternativos criados por Kayé (@thy_k no Discord)</string>
     <string name="material_you" translatable="false">Material You</string>
     <string name="material_you_description">Use um esquema de cores Material You gerado automaticamente</string>
     <string name="song_artwork_colors">Cores da capa da música</string>
@@ -423,7 +421,6 @@
         <item quantity="other">%1$d artistas bloqueados</item>
     </plurals>
     <string name="android_auto_pinned_playlists">Listas de reprodução para dirigir fixadas</string>
-    <string name="android_auto_pinned_playlists_desc">Escolha até 6 playlists para mostrar primeiro na tela do carro para uma reprodução de apenas um toque. As ordens de seleção originais são preservadas.</string>
     <string name="android_auto_pinned_playlists_count">Fixado: %1$d de %2$d</string>
     <string name="android_auto_choose_pinned_playlists">Escolher as listas de reprodução para dirigir</string>
     <string name="android_auto_pinned_playlist_mode">Reprodução de playlist</string>
@@ -705,7 +702,6 @@
     <string name="export_format_m3u_description">Arquivo de playlist com links do YouTube Music</string>
     <string name="export_saved">Exportação salva</string>
     <string name="full_screen">Tela cheia</string>
-    <string name="enter_pip" tools:ignore="MissingTranslation">Entrar em picture-in-picture</string>
     <string name="enter_fullscreen" tools:ignore="MissingTranslation">Entrar em tela cheia</string>
     <string name="hidden_item_type_auto">Playlist automática</string>
     <string name="hidden_item_type_other">Outro</string>
@@ -1052,7 +1048,6 @@
     <string name="token_login_title">Token de login</string>
     <string name="token_login_show_token">Mostrar token</string>
     <string name="token_login_sensitive_warning_title">Esse token contém dados sensíveis.</string>
-    <string name="token_adv_login_description">Este é um método de login avançado. Como alternativa ao portal web, você pode inserir ou atualizar seu token de login diretamente aqui.\nPor exemplo, isso pode acelerar o login em múltiplos dispositivos.\nObserve que qualquer formato de token inválido que o aplicativo não conseguir analisar não será aceito.\n\nNão compartilhe o token.</string>
     <string name="token_login_error_missing_auth_cookie">Inclua um cookie SAPISID, __Secure-1PAPISID ou __Secure-3PAPISID que não esteja vazio.</string>
     <string name="account_picker_title">Escolha um canal do YouTube</string>
     <string name="account_picker_subtitle">Essa conta do Google possui múltiplos canais. Escolha o que você queira usar.</string>
@@ -1102,9 +1097,6 @@
     <string name="lyrics_romanization_syllable_description">Mostra a romanização diretamente em baixo de cada palavra em letras sincronizadas (Estilo Apple Music)</string>
     <string name="username">Nome de usuário</string>
     <string name="password">Senha</string>
-    <string name="details_desc">Ver informações da música</string>
-    <string name="play_next_desc">Adicione ao topo da sua fila</string>
-    <string name="add_to_queue_desc">Adicione ao final da sua lista</string>
     <string name="download_desc">Deixe disponível para reprodução offline</string>
     <string name="refetch_desc">Obtenha os metadados mais recentes do YouTube Music</string>
     <string name="cache_size_warning_title">Reduzir o limite de cache?</string>
@@ -1496,11 +1488,8 @@
     <string name="apple_music_artist_images_description">Usa imagens de perfil do Apple Music em alta resolução nas páginas de artistas</string>
     <string name="youtube_canvas_quality">Qualidade do fundo do YouTube</string>
     <string name="youtube_canvas_quality_desc">Resolução dos vídeos musicais do YouTube exibidos como fundos do Canvas</string>
-    <string name="youtube_canvas_mode">Reprodução do canvas do YouTube</string>
     <string name="youtube_video_canvas">Canvas de vídeo do YouTube</string>
     <string name="play_music_videos">Reproduzir videoclipes</string>
-    <string name="youtube_canvas_mode_short_clips">Clipes curtos</string>
-    <string name="youtube_canvas_mode_full_video">Videoclipe completo</string>
     <string name="canvas_content_order">Ordem do conteúdo do Canvas</string>
     <string name="canvas_content_order_desc">Escolha qual fonte de arte animada é testada primeiro</string>
     <string name="canvas_source_youtube_music_video">Videoclipe do YouTube</string>
@@ -1985,8 +1974,6 @@
     <string name="lyrics_offset_increase">+%1$d ms</string>
     <string name="milliseconds_unit">ms</string>
     <string name="playlist_add_progress">%1$d de %2$d faixas processadas</string>
-    <string name="playlist_add_stopped">%1$d faixas adicionadas ou já presentes; a adição de %2$d faixas ainda não foi confirmada. As faixas adicionadas foram mantidas.</string>
-    <string name="playlist_add_uncertain">A última solicitação pode ter sido concluída. Confira a playlist antes de tentar novamente.</string>
     <string name="upload_sign_in_required">Entre no YouTube Music antes de enviar músicas.</string>
     <string name="upload_unsupported_type">YouTube Music não suporta esse formato de arquivo. Converta-o para mp3, m4a, wma, flac ou ogg antes de mandar. Arquivos Ogg Opus (.opus) também são suportados.</string>
     <string name="upload_empty_file">O arquivo selecionado está vazio ou o tamanho dele não está disponível.</string>
@@ -2247,7 +2234,6 @@
     <string name="settings_player_control_summary">Mostre este controle no reprodutor expandido</string>
     <string name="settings_mini_player_control_summary">Mostre este controle no minirreprodutor</string>
     <string name="settings_mini_player_progress_summary">Mostre o progresso da reprodução ao redor da capa do minirreprodutor</string>
-    <string name="settings_canvas_playback_summary">Reproduza clipes curtos ou o videoclipe inteiro atrás do reprodutor</string>
     <string name="settings_normalization_summary">Equilibre o volume entre as músicas para evitar grandes mudanças</string>
     <string name="settings_loudness_target_summary">Defina o volume desejado quando a normalização de áudio estiver ativada</string>
     <string name="settings_stop_on_close_summary">Pare a reprodução quando o Metrolist for removido dos aplicativos recentes</string>
@@ -2293,9 +2279,6 @@
     <string name="lyrics_youtube_captions">Legendas do YouTube</string>
     <string name="sleep_timer_hour">Hora</string>
     <string name="sleep_timer_minute">Minuto</string>
-    <string name="sleep_timer_advanced_options">Opções avançadas</string>
-    <string name="sleep_timer_finish_current_song">Parar o temporizador ao final da música atual quando o temporizador terminar</string>
-    <string name="sleep_timer_set_default">Definir como padrão</string>
     <string name="navigation">Navegação</string>
     <string name="leave">Sair</string>
     <string name="server">Servidor</string>

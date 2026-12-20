@@ -201,12 +201,9 @@
     <string name="apple_music_artist_video_quality_description">Изберете максималната разделителна способност за анимираните видеоклипове в профилите на изпълнителите</string>
     <string name="youtube_canvas_quality">YouTube качество на платното</string>
     <string name="youtube_canvas_quality_desc">Разделителна способност на музикалните видеоклипове в YouTube, показани като фон на платно</string>
-    <string name="youtube_canvas_mode">YouTube възпроизвеждане на платно</string>
     <string name="youtube_video_canvas">Видео платно на YouTube</string>
     <string name="play_music_videos">Пускане на музикални видеоклипове</string>
     <string name="video">Видео</string>
-    <string name="youtube_canvas_mode_short_clips">Кратки клипове</string>
-    <string name="youtube_canvas_mode_full_video">Пълно музикално видео</string>
     <string name="enable_animated_covers">Активиране на анимирани корици</string>
     <string name="canvas_content_order">Ред на съдържанието на платното</string>
     <string name="canvas_content_order_desc">Изберете кой източник на анимирани изображения да се проверява първо</string>
@@ -276,8 +273,6 @@
     <string name="lyrics_offset_increase">+%1$d мс</string>
     <string name="milliseconds_unit">мс</string>
     <string name="playlist_add_progress">Обработени са %1$d от %2$d песни</string>
-    <string name="playlist_add_stopped">Добавени или вече налични: %1$d песни; добавянето на %2$d песни остава непотвърдено. Успешно добавените песни са запазени.</string>
-    <string name="playlist_add_uncertain">Последната заявка може да е изпълнена успешно. Проверете плейлиста, преди да опитате отново.</string>
     <string name="upload_sign_in_required">Влезте в YouTube Music, преди да качвате песни.</string>
     <string name="upload_unsupported_type">Неподдържан тип файл. Използвайте mp3, m4a, wma, flac или ogg.</string>
     <string name="upload_empty_file">Избраният файл е празен или размерът му е недостъпен.</string>
@@ -474,7 +469,6 @@
     <string name="settings_player_control_summary">Показване на този контрол в разгънатия плейър</string>
     <string name="settings_mini_player_control_summary">Показване на този контрол в миниплейъра</string>
     <string name="settings_mini_player_progress_summary">Показване на напредъка на възпроизвеждането около обложката в миниплейъра</string>
-    <string name="settings_canvas_playback_summary">Възпроизвеждане на кратки клипове или целия музикален видеоклип зад плейъра</string>
     <string name="settings_normalization_summary">Изравняване на силата на звука между песните, за да няма големи разлики</string>
     <string name="settings_loudness_target_summary">Задайте целевата сила на звука при включена нормализация</string>
     <string name="settings_stop_on_close_summary">Спиране на възпроизвеждането при премахване на Metrolist от последните приложения</string>

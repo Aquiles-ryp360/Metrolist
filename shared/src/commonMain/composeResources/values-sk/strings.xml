@@ -131,7 +131,6 @@
     <string name="lyrics_not_found">Text piesne sa nenašiel</string>
     <string name="sleep_timer">Časovač vypnutia</string>
     <string name="sleep_timer_end_current_song">Koniec aktuálnej skladby</string>
-    <string name="sleep_timer_fade_out">Postupné stlmenie zvuku</string>
     <string name="sleep_timer_fade_out_enabled">Zvuk počas poslednej minúty postupne zoslabne.</string>
     <string name="sleep_timer_remaining">Zostáva: %1$s</string>
     <string name="sleep_timer_cancel">Zrušiť časovač</string>
@@ -299,7 +298,6 @@
     <string name="appearance_theme">Téma</string>
     <string name="appearance_style">Štýl</string>
     <string name="appearance_app_icon">Ikona aplikácie</string>
-    <string name="appearance_app_icon_credit">Alternatívne ikony od Kayé (@thy_k na Discorde)</string>
     <string name="material_you_description">Použite vygenerovanú farebnú schému Material You</string>
     <string name="song_artwork_colors">Farby z grafiky skladby</string>
     <string name="song_artwork_colors_description">Nahradiť farby aplikácie grafikou aktuálnej skladby, ak je k dispozícii</string>
@@ -470,7 +468,6 @@
     <string name="android_auto_pinned_playlists">Pripnuté autové playlisty</string>
     <string name="android_auto_choose_pinned_playlists">Vyberte si autové playlisty</string>
     <string name="voice_search_setting_desc">Na hlasové vyhľadávanie použite tlačidlo mikrofónu. Podržaním rozpoznáte hudbu hrajúcu v okolí.</string>
-    <string name="android_auto_pinned_playlists_desc">Vyberte až šesť playlistov, ktoré sa majú ako prvé zobraziť na domovskej obrazovke v aute a umožniť tak prehrávanie jediným klepnutím. Ich poradie výberu zostane zachované.</string>
     <string name="scrobble_max_delay">Maximálne oneskorenie</string>
     <string name="appearance_show_top_playlist">Zobraziť najlepšie playlisty</string>
     <string name="android_auto_no_playlists">Nie sú k dispozícii žiadne playlisty.</string>
@@ -588,11 +585,8 @@
     <string name="apple_music_artist_video_quality_description">Vyberte maximálne rozlíšenie pre animované videá profilu interpreta</string>
     <string name="youtube_canvas_quality">Kvalita plátna YouTube</string>
     <string name="youtube_canvas_quality_desc">Rozlíšenie používané pre hudobné videá YouTube zobrazené ako pozadie plátna</string>
-    <string name="youtube_canvas_mode">Prehrávanie plátna YouTube</string>
     <string name="youtube_video_canvas">Videoplátno YouTube</string>
     <string name="play_music_videos">Prehrávať hudobné videá</string>
-    <string name="youtube_canvas_mode_short_clips">Krátke klipy</string>
-    <string name="youtube_canvas_mode_full_video">Kompletné hudobné video</string>
     <string name="canvas_content_order">Poradie obsahu plátna</string>
     <string name="canvas_content_order_desc">Vyberte, ktorý zdroj animovaných obrázkov sa vyskúša ako prvý</string>
     <string name="canvas_source_youtube_music_video">Hudobné video na YouTube</string>
@@ -730,8 +724,6 @@
     <string name="lyrics_offset_increase">+%1$d ms</string>
     <string name="milliseconds_unit">ms</string>
     <string name="playlist_add_progress">Spracovaných %1$d z %2$d piesní</string>
-    <string name="playlist_add_stopped">Pridaných alebo už prítomných: %1$d piesní; pridanie %2$d piesní zostáva nepotvrdené. Úspešne pridané piesne boli zachované.</string>
-    <string name="playlist_add_uncertain">Posledná požiadavka mohla byť úspešná. Pred ďalším pokusom skontrolujte playlist.</string>
     <string name="upload_sign_in_required">Pred nahrávaním piesní sa prihláste do YouTube Music.</string>
     <string name="upload_unsupported_type">Nepodporovaný typ súboru. Použite mp3, m4a, wma, flac alebo ogg.</string>
     <string name="upload_empty_file">Vybraný súbor je prázdny alebo jeho veľkosť nie je dostupná.</string>
@@ -1126,7 +1118,6 @@
     <string name="settings_player_control_summary">Zobraziť tento ovládací prvok v rozbalenom prehrávači</string>
     <string name="settings_mini_player_control_summary">Zobraziť tento ovládací prvok v miniprehrávači</string>
     <string name="settings_mini_player_progress_summary">Zobraziť priebeh prehrávania okolo obalu v miniprehrávači</string>
-    <string name="settings_canvas_playback_summary">Prehrávať krátke klipy alebo celé hudobné video za prehrávačom</string>
     <string name="settings_normalization_summary">Vyrovnať hlasitosť skladieb a predísť veľkým rozdielom</string>
     <string name="settings_loudness_target_summary">Nastavte cieľovú hlasitosť pri zapnutej normalizácii zvuku</string>
     <string name="settings_stop_on_close_summary">Zastaviť prehrávanie po odstránení Metrolist z nedávnych aplikácií</string>

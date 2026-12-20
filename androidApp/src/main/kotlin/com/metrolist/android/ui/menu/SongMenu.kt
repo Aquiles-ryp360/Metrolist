@@ -80,10 +80,10 @@ fun SongMenu(
     removeLabel: String? = null,
     onRefetch: (() -> Unit)? = null,
     onShowInfo: (() -> Unit)? = null,
-    leadingPrimaryActions: List<PlayerMenuAction> = emptyList(),
-    trailingPrimaryActions: List<PlayerMenuAction> = emptyList(),
+    entryActions: List<PlayerMenuAction> = emptyList(),
     showEditAction: Boolean = true,
     onHideFromLibrary: (() -> Unit)? = null,
+    additionalActions: List<PlayerMenuAction> = emptyList(),
 ) {
     val suggestedToHostText = stringResource(Res.string.suggested_to_host)
 
@@ -180,6 +180,7 @@ fun SongMenu(
             onPlayNext = onPlayNext,
             onAddToQueue = onAddToQueue,
             onTogglePin = speedDialToggle.toggle,
+            pinMoves = speedDialToggle.moves,
             onDownload = downloadAction.invoke,
             onBlockArtist =
                 song.artists.firstOrNull { it.id != null }?.let { artist ->
@@ -200,8 +201,7 @@ fun SongMenu(
             onEdit = if (showEditAction) ({ showEditDialog = true }) else null,
             onGoToArtist = onGoToArtist,
             onGoToAlbum = onGoToAlbum,
-            leadingPrimaryActions = leadingPrimaryActions,
-            trailingPrimaryActions = trailingPrimaryActions,
+            entryActions = entryActions,
             additionalActions =
                 listOfNotNull(
                     onRefetch?.let {
@@ -214,7 +214,7 @@ fun SongMenu(
                             onDismiss()
                         }
                     },
-                ),
+                ) + additionalActions,
         )
     if (showDetails) {
         SongDetailsSheet(song = song, onDismiss = onDismiss)

@@ -123,7 +123,6 @@
     <string name="lyrics_not_found">Laulusõnu ei leidu</string>
     <string name="sleep_timer">Unetaimer</string>
     <string name="sleep_timer_end_current_song">Praeguse laulu lõpp</string>
-    <string name="sleep_timer_fade_out">Hajuta heli välja viimase minuti jooksul</string>
     <string name="sleep_timer_fade_out_enabled">Audio hajub välja viimase minuti jooksul.</string>
     <string name="sleep_timer_remaining">Jäänud: %1$s</string>
     <string name="sleep_timer_cancel">Katkesta taimer</string>
@@ -339,12 +338,9 @@
     <string name="apple_music_artist_video_quality_description">Valige animeeritud artistiprofiili videote jaoks maksimaalne eraldusvõime</string>
     <string name="youtube_canvas_quality">YouTube\u0027i lõuendi kvaliteet</string>
     <string name="youtube_canvas_quality_desc">Lõuendi taustana kuvatavate YouTube\u0027i muusikavideote eraldusvõime</string>
-    <string name="youtube_canvas_mode">YouTube\u0027i lõuendi taasesitus</string>
     <string name="youtube_video_canvas">YouTube\u0027i videolõuend</string>
     <string name="play_music_videos">Esita muusikavideoid</string>
     <string name="video">Video</string>
-    <string name="youtube_canvas_mode_short_clips">Lühikesed klipid</string>
-    <string name="youtube_canvas_mode_full_video">Täielik muusikavideo</string>
     <string name="canvas_content_order">Lõuendi sisu järjekord</string>
     <string name="canvas_content_order_desc">Valige, millist animeeritud piltide allikat kõigepealt proovida</string>
     <string name="canvas_source_youtube_music_video">YouTube\u0027i muusikavideo</string>
@@ -401,9 +397,14 @@
     <string name="lyrics_offset_decrease">−%1$d ms</string>
     <string name="lyrics_offset_increase">+%1$d ms</string>
     <string name="milliseconds_unit">ms</string>
+    <string name="skip_all">Jäta kõik vahele</string>
+    <string name="copy_error">Kopeeri viga</string>
+    <string name="playlist_save_stopped">Peatasin lisamise „%1$s“ esitusloendisse. Lõpetamiseks proovi uuesti.</string>
+    <string name="playlist_cache_failed">Salvestasin „%1$s“ esitusloendisse YouTube'is. Selle seadme andmete uuendamiseks proovi uuesti.</string>
+    <string name="playlist_save_failed">„%1$s“ esitusloendisse lisamine ei õnnestunud</string>
+    <string name="playlist_save_pending">Salvestatud „%1$s“ esitusloendisse. Võrguühenduse olemasolul andmed sünkroniseeritakse.</string>
+    <string name="playlist_save_skipped">„%1$s“ esitusloendi topeltkirjed jäid vahele</string>
     <string name="playlist_add_progress">Töödeldud %1$d lugu %2$d-st</string>
-    <string name="playlist_add_stopped">%1$d lugu on lisatud või juba olemas; %2$d loo lisamine on veel kinnitamata. Lisatud lood säilitati.</string>
-    <string name="playlist_add_uncertain">Viimane päring võis õnnestuda. Enne uuesti proovimist kontrolli esitusloendit.</string>
     <string name="upload_sign_in_required">Enne lugude üleslaadimist logi YouTube Musicusse sisse.</string>
     <string name="upload_unsupported_type">Toetamata failitüüp. Kasuta vormingut mp3, m4a, wma, flac või ogg.</string>
     <string name="upload_empty_file">Valitud fail on tühi või selle suurus pole saadaval.</string>
@@ -589,9 +590,6 @@
     <string name="playlist_cover_update_failed">Ei saanud kaanepilti uuendada</string>
     <string name="sleep_timer_hour">Tund</string>
     <string name="sleep_timer_minute">Minut</string>
-    <string name="sleep_timer_advanced_options">Arenenud seaded</string>
-    <string name="sleep_timer_finish_current_song">Peata timer praeguse loo lõppus kui taimer lõppeb</string>
-    <string name="sleep_timer_set_default">Vali vaikeseadeks</string>
     <string name="player_canvas_desc">Mängi Spotify ja Youtube'i kanvase videosi laiendatud pleieri taga kui saadaval. Kasutab rohkem mäluruumi ja mobiilset andmesidet.</string>
     <string name="disable_animated_artwork_on_mobile_data">Keela animeeritud kaaned mobiilsel andmesidemel</string>
     <string name="disable_animated_artwork_on_mobile_data_desc">Näita seisvat kaant mobiilse andmesideme peal, isegi kui animatsioonid on vahemälus</string>

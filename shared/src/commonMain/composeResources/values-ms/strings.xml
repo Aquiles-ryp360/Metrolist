@@ -113,7 +113,6 @@
     <string name="lyrics_not_found">Lirik tidak ditemui</string>
     <string name="sleep_timer">Pemasa tidur</string>
     <string name="sleep_timer_end_current_song">Tamat lagu semasa</string>
-    <string name="sleep_timer_fade_out">Audio pudar</string>
     <string name="sleep_timer_fade_out_enabled">Audio akan pudar pada minit terakhir</string>
     <string name="sleep_timer_remaining">Baki: %1$s</string>
     <string name="sleep_timer_cancel">Batalkan pemasa</string>
@@ -292,7 +291,6 @@
     <string name="appearance_theme">Tema</string>
     <string name="appearance_style">Gaya</string>
     <string name="appearance_app_icon">Ikon aplikasi</string>
-    <string name="appearance_app_icon_credit">Ikon alternatif oleh Kayé (@thy_k di Discord)</string>
     <string name="material_you" translatable="false">Material You</string>
     <string name="material_you_description">Gunakan skema warna Material yang dijana</string>
     <string name="song_artwork_colors">Warna daripada karya seni lagu</string>
@@ -396,7 +394,6 @@
     <string name="blocked_artists_empty">Tiada artis yang disekat</string>
     <string name="blocked_artists_empty_desc">Sekat artis daripada menu pemain untuk mengelakkannya daripada main balik dan cadangan</string>
     <string name="android_auto_pinned_playlists">Senarai main pemanduan yang disematkan</string>
-    <string name="android_auto_pinned_playlists_desc">Pilih sehingga enam senarai main untuk dipaparkan dahulu pada skrin utama kereta untuk main balik sekali ketik. Susunan pilihannya dikekalkan.</string>
     <string name="android_auto_pinned_playlists_count">Disematkan: %1$d daripada %2$d</string>
     <string name="android_auto_choose_pinned_playlists">Pilih senarai main untuk pemanduan</string>
     <string name="android_auto_pinned_playlist_mode">Main semula senarai main</string>
@@ -661,7 +658,6 @@
     <string name="export_format_m3u_description">Fail senarai main dengan pautan YouTube Music</string>
     <string name="export_saved">Eksport disimpan</string>
     <string name="full_screen">Skrin penuh</string>
-    <string name="enter_pip" tools:ignore="MissingTranslation">Masukkan Gambar-dalam-Gambar</string>
     <string name="enter_fullscreen" tools:ignore="MissingTranslation">Masuk ke skrin penuh</string>
     <string name="hidden_item_fallback" translatable="false">%1$s - %2$s</string>
     <string name="hidden_item_type_auto">Senarai main automatik</string>
@@ -863,7 +859,6 @@
     <string name="token_login_title">Daftar masuk lanjutan</string>
     <string name="token_login_show_token">Tunjukkan token</string>
     <string name="token_login_sensitive_warning_title">Data sensitif</string>
-    <string name="token_adv_login_description">Gunakan ini hanya jika log masuk YouTube standard tidak berfungsi. Tampalkan token InnerTube yang lengkap untuk log masuk atau gantikan token yang disimpan pada peranti ini.</string>
     <string name="downloading">Memuat turun</string>
     <string name="remove_from_playlist">Buang dari senarai lagu</string>
     <string name="bitrate_value">%1$d kbit/s</string>
@@ -887,11 +882,8 @@
     <string name="apple_music_artist_video_quality_description">Pilih resolusi maksimum untuk video profil artis animasi</string>
     <string name="youtube_canvas_quality">Kualiti kanvas YouTube</string>
     <string name="youtube_canvas_quality_desc">Resolusi video muzik YouTube yang digunakan sebagai latar belakang kanvas</string>
-    <string name="youtube_canvas_mode">Main balik kanvas YouTube</string>
     <string name="youtube_video_canvas">Kanvas video YouTube</string>
     <string name="play_music_videos">Mainkan video muzik</string>
-    <string name="youtube_canvas_mode_short_clips">Klip pendek</string>
-    <string name="youtube_canvas_mode_full_video">Video muzik penuh</string>
     <string name="canvas_content_order">Susunan kandungan kanvas</string>
     <string name="canvas_content_order_desc">Pilih sumber karya seni animasi yang dicuba dahulu</string>
     <string name="canvas_source_youtube_music_video">Video muzik YouTube</string>
@@ -947,8 +939,6 @@
     <string name="lyrics_offset_increase">+%1$d ms</string>
     <string name="milliseconds_unit">ms</string>
     <string name="playlist_add_progress">%1$d daripada %2$d trek telah diproses</string>
-    <string name="playlist_add_stopped">%1$d trek telah ditambah atau sudah ada; penambahan %2$d trek masih belum disahkan. Trek yang berjaya ditambah telah dikekalkan.</string>
-    <string name="playlist_add_uncertain">Permintaan terakhir mungkin telah berjaya. Semak senarai main sebelum mencuba lagi.</string>
     <string name="upload_sign_in_required">Log masuk ke YouTube Music sebelum memuat naik lagu.</string>
     <string name="upload_unsupported_type">Jenis fail tidak disokong. Gunakan mp3, m4a, wma, flac atau ogg.</string>
     <string name="upload_empty_file">Fail yang dipilih kosong atau saiznya tidak tersedia.</string>
@@ -1174,7 +1164,6 @@
     <string name="settings_player_control_summary">Paparkan kawalan ini dalam pemain yang dikembangkan</string>
     <string name="settings_mini_player_control_summary">Paparkan kawalan ini dalam pemain mini</string>
     <string name="settings_mini_player_progress_summary">Paparkan kemajuan main balik di sekeliling kulit pemain mini</string>
-    <string name="settings_canvas_playback_summary">Mainkan klip pendek atau seluruh video muzik di belakang pemain</string>
     <string name="settings_normalization_summary">Seimbangkan kelantangan antara lagu untuk mengelakkan perbezaan besar</string>
     <string name="settings_loudness_target_summary">Tetapkan kelantangan sasaran apabila penormalan audio dihidupkan</string>
     <string name="settings_stop_on_close_summary">Hentikan main balik apabila Metrolist dikeluarkan daripada aplikasi terkini</string>

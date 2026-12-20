@@ -117,13 +117,13 @@ import com.metrolist.shared.ui.components.images.AsyncImage
 import com.metrolist.shared.ui.components.isLikedAsState
 import com.metrolist.shared.ui.components.lyrics.rememberCaptionLyricsPositionState
 import com.metrolist.shared.ui.components.playbackMarquee
+import com.metrolist.shared.ui.components.sliders.MetroProgressTransitionState
 import com.metrolist.shared.ui.components.sliders.rememberPendingSeekPosition
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.menu.CursorDropdownMenu
 import com.metrolist.shared.ui.menu.rememberCursorContextMenuState
 import com.metrolist.shared.ui.navigation.AdaptiveWidthBreakpoint
 import com.metrolist.shared.ui.navigation.widthBreakpoint
-import com.metrolist.shared.ui.theme.uiEnhanced
 import com.metrolist.shared.utils.OsUtil
 import com.metrolist.shared.utils.ShareUrls
 import com.metrolist.shared.utils.formatDuration
@@ -627,12 +627,16 @@ private fun FullscreenVideoControls(
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 val canSeek = !isListenTogetherGuest && !isLive
+                val metroTransitionState = remember { MetroProgressTransitionState() }
+                val currentOccurrenceId = PlayerState.currentTrackOccurrenceId
 
                 if (isLive) {
                     LiveBadge()
                     LiveProgressBar(
                         modifier = Modifier.weight(1f),
                         color = colorScheme.primary,
+                        songId = currentOccurrenceId,
+                        metroTransitionState = metroTransitionState,
                     )
                     val elapsedPosition = PlayerState.player.currentPosition.collectAsState(0L)
                     PlayerProgressTime(
@@ -649,6 +653,8 @@ private fun FullscreenVideoControls(
                         color = Color.White.copy(alpha = 0.9f),
                     )
                     PlayerSlider(
+                        songId = currentOccurrenceId,
+                        metroTransitionState = metroTransitionState,
                         value =
                             if (isDragging || pendingSeek != null) dragProgress else sampledProgress.coerceIn(0f, 1f),
                         valueProvider = {
@@ -722,7 +728,7 @@ private fun FullscreenVideoControls(
                             AsyncImage(
                                 url = track.previewThumbnailUrl,
                                 contentDescription = stringResource(Res.string.thumbnail),
-                                modifier = Modifier.size(48.dp).clip(RoundedCornerShape(uiEnhanced(4.dp, 8.dp))),
+                                modifier = Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)),
                             )
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f, fill = false).padding(end = 12.dp)) {

@@ -30,12 +30,9 @@
     <string name="apple_music_artist_video_quality_description">اینیمیٹڈ آرٹسٹ پروفائل ویڈیوز کے لیے زیادہ سے زیادہ ریزولوشن کا انتخاب کریں۔</string>
     <string name="youtube_canvas_quality">YouTube کینوس کا معیار</string>
     <string name="youtube_canvas_quality_desc">کینوس کے پس منظر میں دکھائی جانے والی YouTube میوزک ویڈیوز کی ریزولوشن</string>
-    <string name="youtube_canvas_mode">YouTube کینوس پلے بیک</string>
     <string name="youtube_video_canvas">YouTube ویڈیو کینوس</string>
     <string name="play_music_videos">موسیقی ویڈیوز چلائیں</string>
     <string name="video">ویڈیو</string>
-    <string name="youtube_canvas_mode_short_clips">مختصر کلپس</string>
-    <string name="youtube_canvas_mode_full_video">مکمل میوزک ویڈیو</string>
     <string name="enable_animated_covers">متحرک کور کو فعال کریں۔</string>
     <string name="canvas_content_order">کینوس کے مواد کا آرڈر</string>
     <string name="canvas_content_order_desc">منتخب کریں کہ کون سا اینیمیٹڈ آرٹ ورک ماخذ پہلے آزمایا جاتا ہے۔</string>
@@ -100,8 +97,6 @@
     <string name="lyrics_offset_increase">+%1$d ملی سیکنڈ</string>
     <string name="milliseconds_unit">ملی سیکنڈ</string>
     <string name="playlist_add_progress">%2$d میں سے %1$d گانوں پر کارروائی مکمل ہوئی</string>
-    <string name="playlist_add_stopped">%1$d گانے شامل ہو گئے ہیں یا پہلے سے موجود ہیں؛ %2$d گانوں کے شامل ہونے کی ابھی تصدیق نہیں ہوئی۔ شامل کیے گئے گانے برقرار ہیں۔</string>
-    <string name="playlist_add_uncertain">آخری درخواست کامیاب ہو چکی ہو سکتی ہے۔ دوبارہ کوشش کرنے سے پہلے پلے لسٹ دیکھ لیں۔</string>
     <string name="upload_sign_in_required">گانے اپ لوڈ کرنے سے پہلے YouTube Music میں سائن ان کریں۔</string>
     <string name="upload_unsupported_type">اس قسم کی فائل کی معاونت نہیں ہے۔ mp3، m4a، wma، flac یا ogg استعمال کریں۔</string>
     <string name="upload_empty_file">منتخب فائل خالی ہے یا اس کا حجم دستیاب نہیں ہے۔</string>
@@ -299,7 +294,6 @@
     <string name="settings_player_control_summary">یہ کنٹرول کھلے ہوئے بڑے پلیئر میں دکھائیں</string>
     <string name="settings_mini_player_control_summary">یہ کنٹرول منی پلیئر میں دکھائیں</string>
     <string name="settings_mini_player_progress_summary">منی پلیئر کے کور کے گرد پلے بیک کی پیش رفت دکھائیں</string>
-    <string name="settings_canvas_playback_summary">پلیئر کے پیچھے مختصر کلپس یا پوری میوزک ویڈیو چلائیں</string>
     <string name="settings_normalization_summary">گانوں کی آواز برابر کریں تاکہ بڑا فرق نہ ہو</string>
     <string name="settings_loudness_target_summary">آڈیو نارملائزیشن فعال ہونے پر آواز کی مطلوبہ سطح طے کریں</string>
     <string name="settings_stop_on_close_summary">حالیہ ایپس سے Metrolist ہٹانے پر پلے بیک روکیں</string>

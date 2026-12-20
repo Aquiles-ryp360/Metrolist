@@ -119,7 +119,6 @@
     <string name="lyrics_not_found">Låttexten hittades inte</string>
     <string name="sleep_timer">Insomningstimer</string>
     <string name="sleep_timer_end_current_song">Slut på den aktuella låten</string>
-    <string name="sleep_timer_fade_out">Tona ut ljudet</string>
     <string name="sleep_timer_fade_out_enabled">Ljudet tonas ner under den sista minuten.</string>
     <string name="sleep_timer_remaining">Återstående: %1$s</string>
     <string name="sleep_timer_cancel">Avbryt timer</string>
@@ -302,7 +301,6 @@
     <string name="appearance_theme">Tema</string>
     <string name="appearance_style">Stil</string>
     <string name="appearance_app_icon">Appikon</string>
-    <string name="appearance_app_icon_credit">Alternativa ikoner av Kayé (@thy_k på Discord)</string>
     <string name="material_you" translatable="false">Material You</string>
     <string name="material_you_description">Använd ett genererat Material-färgschema</string>
     <string name="song_artwork_colors">Färger från låtens omslagsbild</string>
@@ -410,7 +408,6 @@
         <item quantity="other">%1$d artister blockerade</item>
     </plurals>
     <string name="android_auto_pinned_playlists">Nålade spellistor för körande</string>
-    <string name="android_auto_pinned_playlists_desc">Välj upp till sex spellistor som ska visas först på bilens startskärm för uppspelning. Ordningen de valts i bevaras.</string>
     <string name="android_auto_pinned_playlists_count">Nålad: %1$d av %2$d</string>
     <string name="android_auto_choose_pinned_playlists">Välj spellistor för körande</string>
     <string name="android_auto_pinned_playlist_mode">Uppspelning av spellista</string>
@@ -693,7 +690,6 @@
     <string name="export_format_m3u_description">Spellistefil med länkar till YouTube Music</string>
     <string name="export_saved">Exporten sparad</string>
     <string name="full_screen">Helskärm</string>
-    <string name="enter_pip" tools:ignore="MissingTranslation">Aktivera Bild-i-bild</string>
     <string name="enter_fullscreen" tools:ignore="MissingTranslation">Aktivera helskärmsläge</string>
     <string name="hidden_item_fallback" translatable="false">%1$s - %2$s</string>
     <string name="hidden_item_type_auto">Automatisk spellista</string>
@@ -1021,7 +1017,6 @@
     <string name="token_login_title">Avancerad inloggning</string>
     <string name="token_login_show_token">Visa token</string>
     <string name="token_login_sensitive_warning_title">Känslig data</string>
-    <string name="token_adv_login_description">Använd detta endast om standard YouTube-inloggning inte fungerar. Klistra in en komplett InnerTube-token för att logga in eller ersätt den token som är sparad på den här enheten.</string>
     <string name="token_login_error_missing_auth_cookie">Kakan saknar SAPISID/APISID autentiseringsfält. Se till att du kopierade hela kakan.</string>
     <string name="account_picker_title">Välj en YouTube-kanal</string>
     <string name="account_picker_subtitle">Detta Google-konto har flera kanaler. Välj den du vill använda.</string>
@@ -1070,9 +1065,6 @@
     <string name="lyrics_romanization_syllable_description">Visa romanisering direkt under varje ord i ord-synkade texter (Apple Music-stil)</string>
     <string name="username">Användarnamn</string>
     <string name="password">Lösenord</string>
-    <string name="details_desc">Visa låtens information</string>
-    <string name="play_next_desc">Lägg till överst i din kö</string>
-    <string name="add_to_queue_desc">Lägg till längst ner i din kö</string>
     <string name="download_desc">Gör tillgänglig för offlinespelning</string>
     <string name="refetch_desc">Hämta senaste metadata från YouTube Music</string>
     <string name="cache_size_warning_title">Vänta!</string>
@@ -1407,11 +1399,8 @@
     <string name="apple_music_artist_video_quality_description">Välj maximal upplösning för animerade artistprofilvideor</string>
     <string name="youtube_canvas_quality">Canvaskvalitet för YouTube</string>
     <string name="youtube_canvas_quality_desc">Upplösning för YouTube-musikvideor som visas som canvasbakgrunder</string>
-    <string name="youtube_canvas_mode">YouTube kanvasuppspelning</string>
     <string name="youtube_video_canvas">YouTube-videokanvas</string>
     <string name="play_music_videos">Spela upp musikvideor</string>
-    <string name="youtube_canvas_mode_short_clips">Korta klipp</string>
-    <string name="youtube_canvas_mode_full_video">Hela musikvideon</string>
     <string name="canvas_content_order">Ordning för canvasinnehåll</string>
     <string name="canvas_content_order_desc">Välj vilken animerad bildkälla som testas först</string>
     <string name="canvas_source_youtube_music_video">YouTube-musikvideo</string>
@@ -1454,8 +1443,6 @@
     <string name="lyrics_offset_increase">+%1$d ms</string>
     <string name="milliseconds_unit">ms</string>
     <string name="playlist_add_progress">Bearbetat %1$d av %2$d spår</string>
-    <string name="playlist_add_stopped">%1$d spår har lagts till eller finns redan; det är ännu inte bekräftat om %2$d spår har lagts till. Tillagda spår har behållits.</string>
-    <string name="playlist_add_uncertain">Den senaste begäran kan ha lyckats. Kontrollera spellistan innan du försöker igen.</string>
     <string name="upload_sign_in_required">Logga in på YouTube Music innan du laddar upp låtar.</string>
     <string name="upload_unsupported_type">Filtypen stöds inte. Använd mp3, m4a, wma, flac eller ogg.</string>
     <string name="upload_empty_file">Den valda filen är tom eller så är storleken inte tillgänglig.</string>
@@ -1621,7 +1608,6 @@
     <string name="settings_player_control_summary">Visa den här kontrollen i den utökade spelaren</string>
     <string name="settings_mini_player_control_summary">Visa den här kontrollen i minispelaren</string>
     <string name="settings_mini_player_progress_summary">Visa uppspelningsförloppet runt minispelarens omslag</string>
-    <string name="settings_canvas_playback_summary">Spela korta klipp eller hela musikvideon bakom spelaren</string>
     <string name="settings_normalization_summary">Jämna ut volymen mellan låtar för att undvika stora skillnader</string>
     <string name="settings_loudness_target_summary">Ange målvolymen när ljudnormalisering är på</string>
     <string name="settings_stop_on_close_summary">Stoppa uppspelningen när Metrolist tas bort från de senaste apparna</string>

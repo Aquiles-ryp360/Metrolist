@@ -130,7 +130,6 @@
     <string name="lyrics_not_found">Tekst nije pronađen</string>
     <string name="sleep_timer">Tajmer za spavanje</string>
     <string name="sleep_timer_end_current_song">Kraj trenutne pesme</string>
-    <string name="sleep_timer_fade_out">Postepeno utišavanje zvuka</string>
     <string name="sleep_timer_fade_out_enabled">Zvuk će se postepeno utišavati u toku poslednjeg minuta.</string>
     <string name="sleep_timer_remaining">Ostalo još: %1$s</string>
     <string name="sleep_timer_cancel">Otkaži tajmer</string>
@@ -439,7 +438,6 @@
     <string name="export_collection">Izvezi %1$s</string>
     <string name="export_saved">Izvoz sačuvan</string>
     <string name="full_screen">Ceo ekran</string>
-    <string name="enter_pip" tools:ignore="MissingTranslation">Uđi u mod Slika-u-Slici</string>
     <string name="enter_fullscreen" tools:ignore="MissingTranslation">Otvori režim celog ekrana</string>
     <string name="hidden_item_type_auto">Automatska plejlista</string>
     <string name="hidden_item_type_other">Ostalo</string>
@@ -843,11 +841,8 @@
     <string name="apple_music_artist_video_quality_description">Одаберите максималну резолуцију за анимиране видео снимке профила извођача</string>
     <string name="youtube_canvas_quality">Kvalitet YouTube platna</string>
     <string name="youtube_canvas_quality_desc">Резолуција ИоуТубе музичких видео снимака приказаних као позадине на платну</string>
-    <string name="youtube_canvas_mode">Reprodukcija YouTube platna</string>
     <string name="youtube_video_canvas">Platno od YouTube videa</string>
     <string name="play_music_videos">Pusti spotove</string>
-    <string name="youtube_canvas_mode_short_clips">Kratki klipovi</string>
-    <string name="youtube_canvas_mode_full_video">Комплетан музички видео</string>
     <string name="canvas_content_order">Редослед садржаја платна</string>
     <string name="canvas_content_order_desc">Изаберите који извор анимираних слика ће се прво испробати</string>
     <string name="canvas_source_youtube_music_video">ИоуТубе музички видео</string>
@@ -897,8 +892,6 @@
     <string name="lyrics_offset_increase">+%1$d milisekundi</string>
     <string name="milliseconds_unit">ms</string>
     <string name="playlist_add_progress">Obrađeno %1$d od %2$d pesama</string>
-    <string name="playlist_add_stopped">Dodate ili već prisutne pesme: %1$d; pesme čije dodavanje još nije potvrđeno: %2$d. Uspešno dodate pesme su sačuvane.</string>
-    <string name="playlist_add_uncertain">Poslednji zahtev je možda uspeo. Proveri plejlistu pre ponovnog pokušaja.</string>
     <string name="upload_sign_in_required">Uloguj se na YouTube Music pre otpremanja pesama.</string>
     <string name="upload_unsupported_type">Nepodržan tip datoteke. Koristi mp3, m4a, wma, flac ili ogg.</string>
     <string name="upload_empty_file">Izabrana datoteka je prazna ili njena veličina nije dostupna.</string>
@@ -1088,7 +1081,6 @@
     <string name="settings_player_control_summary">Prikaži ovu kontrolu u proširenom plejeru</string>
     <string name="settings_mini_player_control_summary">Prikaži ovu kontrolu u mini-plejeru</string>
     <string name="settings_mini_player_progress_summary">Prikaži napredak reprodukcije oko omota mini-plejera</string>
-    <string name="settings_canvas_playback_summary">Puštaj kratke klipove ili ceo muzički spot iza plejera</string>
     <string name="settings_normalization_summary">Ujednači jačinu zvuka pesama da ne bi bilo velikih razlika</string>
     <string name="settings_loudness_target_summary">Postavite ciljnu jačinu zvuka kada je normalizacija uključena</string>
     <string name="settings_stop_on_close_summary">Zaustavi reprodukciju kada se Metrolist ukloni iz nedavnih aplikacija</string>
@@ -1136,9 +1128,6 @@
     <string name="remove_custom_image">Ukloni prilagođenu sliku</string>
     <string name="sleep_timer_hour">Sat</string>
     <string name="sleep_timer_minute">Minut</string>
-    <string name="sleep_timer_advanced_options">Napredne opcije</string>
-    <string name="sleep_timer_finish_current_song">Sačekaj kraj pesme kada tajmer istekne</string>
-    <string name="sleep_timer_set_default">Postavi kao podrazumevano</string>
     <string name="lyrics_curated_by">(dodao/la: %1$s)</string>
     <string name="show_again">Prikaži ponovo</string>
     <string name="restore_hidden_item_title">Prikazati ponovo?</string>

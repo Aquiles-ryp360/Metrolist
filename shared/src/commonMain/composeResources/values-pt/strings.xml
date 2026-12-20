@@ -130,7 +130,6 @@
     <string name="lyrics_not_found">Letra não encontrada</string>
     <string name="sleep_timer">Temporizador</string>
     <string name="sleep_timer_end_current_song">Fim da música atual</string>
-    <string name="sleep_timer_fade_out">Desvanecer áudio</string>
     <string name="sleep_timer_fade_out_enabled">O áudio irá diminuir gradualmente durante o último minuto.</string>
     <string name="sleep_timer_remaining">Restante: %1$s</string>
     <string name="sleep_timer_cancel">Cancelar temporizador</string>
@@ -312,7 +311,6 @@
     <string name="appearance_theme">Tema</string>
     <string name="appearance_style">Estilo</string>
     <string name="appearance_app_icon">Ícone da aplicação</string>
-    <string name="appearance_app_icon_credit">Ícones alternativos por Kayé (@thy_k no Discord)</string>
     <string name="material_you_description">Usar uma paleta de cores gerada automaticamente pelo Material You</string>
     <string name="song_artwork_colors">Cores da capa da música</string>
     <string name="song_artwork_colors_description">Substituir as cores da aplicação pelas da capa da música atual, quando disponíveis</string>
@@ -396,7 +394,6 @@
         <item quantity="other">%1$d artistas bloqueados</item>
     </plurals>
     <string name="android_auto_pinned_playlists">Listas de reprodução fixadas para condução</string>
-    <string name="android_auto_pinned_playlists_desc">Escolha até seis listas de reprodução para mostrar primeiro no ecrã inicial do carro e reproduzir com um toque. A ordem de seleção é mantida.</string>
     <string name="android_auto_pinned_playlists_count">Fixadas: %1$d de %2$d</string>
     <string name="android_auto_choose_pinned_playlists">Escolher listas de reprodução para condução</string>
     <string name="android_auto_pinned_playlist_mode">Reprodução da lista de reprodução</string>
@@ -598,12 +595,9 @@
     <string name="apple_music_artist_video_quality_description">Escolha a resolução máxima dos vídeos de perfil animados</string>
     <string name="youtube_canvas_quality">Qualidade do fundo do YouTube</string>
     <string name="youtube_canvas_quality_desc">Resolução dos vídeos musicais do YouTube apresentados como fundos do Canvas</string>
-    <string name="youtube_canvas_mode">Reprodução do Canvas do YouTube</string>
     <string name="youtube_video_canvas">Canvas de vídeo do YouTube</string>
     <string name="play_music_videos">Reproduzir vídeos musicais</string>
     <string name="video">Vídeo</string>
-    <string name="youtube_canvas_mode_short_clips">Clipes curtos</string>
-    <string name="youtube_canvas_mode_full_video">Vídeo musical completo</string>
     <string name="canvas_content_order">Ordem do conteúdo do Canvas</string>
     <string name="canvas_content_order_desc">Escolha que fonte de arte animada experimentar primeiro</string>
     <string name="canvas_source_youtube_music_video">Vídeo musical do YouTube</string>
@@ -675,9 +669,13 @@
     <string name="lyrics_offset_decrease">−%1$d ms</string>
     <string name="lyrics_offset_increase">+%1$d ms</string>
     <string name="milliseconds_unit">ms</string>
+    <string name="skip_all">Pular todos</string>
+    <string name="copy_error">Copiar erro</string>
+    <string name="playlist_save_stopped">A playlist %1$s parou de adicionar músicas. Tenta novamente para terminar.</string>
+    <string name="playlist_cache_failed">As alterações de %1$s foram guardadas no YouTube. Clique em tentar novamente para atualizar dados no dispositivo.</string>
+    <string name="playlist_save_failed">Não foi possível adicionar as músicas a %1$s</string>
+    <string name="playlist_save_skipped">Foram puladas músicas duplicadas em %1$s</string>
     <string name="playlist_add_progress">Processadas %1$d de %2$d músicas</string>
-    <string name="playlist_add_stopped">%1$d músicas adicionadas ou já presentes; a adição de %2$d músicas continua por confirmar. As músicas adicionadas foram mantidas.</string>
-    <string name="playlist_add_uncertain">O último pedido pode ter sido bem-sucedido. Verifique a lista de reprodução antes de tentar novamente.</string>
     <string name="upload_sign_in_required">Inicie sessão no YouTube Music antes de carregar músicas.</string>
     <string name="upload_unsupported_type">Tipo de ficheiro não suportado. Utilize mp3, m4a, wma, flac ou ogg.</string>
     <string name="upload_empty_file">O ficheiro selecionado está vazio ou o seu tamanho não está disponível.</string>
@@ -872,7 +870,6 @@
     <string name="settings_player_control_summary">Mostre este controlo no leitor expandido</string>
     <string name="settings_mini_player_control_summary">Mostre este controlo no minileitor</string>
     <string name="settings_mini_player_progress_summary">Mostre o progresso da reprodução à volta da capa do minileitor</string>
-    <string name="settings_canvas_playback_summary">Reproduza excertos curtos ou o vídeo musical completo atrás do leitor</string>
     <string name="settings_normalization_summary">Equilibre o volume entre músicas para evitar grandes diferenças</string>
     <string name="settings_loudness_target_summary">Defina o volume de referência quando a normalização de áudio estiver ativa</string>
     <string name="settings_stop_on_close_summary">Pare a reprodução quando o Metrolist for removido das aplicações recentes</string>
@@ -906,8 +903,6 @@
     <string name="playlist_cover_update_failed">Não foi possível atualizar a capa da lista de reprodução</string>
     <string name="sleep_timer_hour">Hora</string>
     <string name="sleep_timer_minute">Minuto</string>
-    <string name="sleep_timer_advanced_options">Opções avançadas</string>
-    <string name="sleep_timer_set_default">Definir como padrão</string>
     <string name="density_extra_large">Muito grande (150%)</string>
     <string name="density_large">Grande (125%)</string>
     <string name="density_slightly_large">Acima do tamanho Nativo (115%)</string>
@@ -940,7 +935,6 @@
     <string name="edit_playlist_cover_note">A tua conta do YouTube precisa de um número de telefone atribuído e verificado para mudar a capa da playlist</string>
     <string name="edit_playlist_cover_note_wait">Apôs selecção da imagen, aguarde um momento para a nova capa da playlist aparecer</string>
     <string name="choose_from_library">Escolher usando a galeria</string>
-    <string name="sleep_timer_finish_current_song">Parar o temporizador quando a música atual terminar</string>
     <string name="lyrics_curated_by">(Submetido por %1$s)</string>
     <string name="clear_music_video_cache_desc" tools:ignore="MissingTranslation">Remove todos os videoclipes em cache</string>
     <string name="player_canvas_desc">Reproduzir is videos de canvas do Spotify e YouTube a traz dos controlos do reprodutor. Usa mais dados móveis.</string>

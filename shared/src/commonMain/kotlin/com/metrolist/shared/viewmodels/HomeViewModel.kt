@@ -1476,7 +1476,7 @@ class HomeViewModel(
                     personalizedSection(apiQuickPicks, localQuickPicks, isFiltered)
                 }.filterNot { canonicalHomeItemId(it) in heardInShortsIds }
                     .distinctBy(::canonicalHomeItemId)
-            val filteredQuickPicks = BlockedContent.filterSongs(quickPicks, BlockedContent.snapshot())
+            val filteredQuickPicks = BlockedContent.filterSongs(quickPicks, BlockedContent.feedSnapshot())
             var publishedQuickPicks = filteredQuickPicks
             _uiState.update { current ->
                 if (generation == contentLoadGeneration && current.canRebuildQuickPicks() && current.selectedChip == selectedChip) {
@@ -1531,7 +1531,7 @@ class HomeViewModel(
             }.filterNot { canonicalHomeItemId(it) in heardInShortsIds }
                 .distinctBy(::canonicalHomeItemId)
         cachedAllContent =
-            cached.copy(quickPicks = BlockedContent.filterSongs(quickPicks, BlockedContent.snapshot()))
+            cached.copy(quickPicks = BlockedContent.filterSongs(quickPicks, BlockedContent.feedSnapshot()))
     }
 
     private fun HomeUiState.withMergedSections(
@@ -2049,7 +2049,7 @@ class HomeViewModel(
                 editorialPlaylists = getString(Res.string.filter_featured_playlists),
             )
         val filter = HomeContentFilter(HiddenHomeItems.all())
-        val blocks = BlockedContent.snapshot()
+        val blocks = BlockedContent.feedSnapshot()
         val userPlaylistIds = state.userPlaylists.mapTo(mutableSetOf()) { it.id.removePrefix("VL") }
         val eligible =
             pool.eligible(
@@ -2512,7 +2512,7 @@ internal fun HomeViewModel.HomeUiState.withCurrentHomeLoadState(currentState: Ho
     )
 
 internal fun HomeViewModel.HomeUiState.withoutBlockedContent(): HomeViewModel.HomeUiState {
-    val snapshot = BlockedContent.snapshot()
+    val snapshot = BlockedContent.feedSnapshot()
     return copy(
         data = data?.let { BlockedContent.filterSections(it, snapshot) },
         discoverySections = BlockedContent.filterSections(discoverySections, snapshot),
@@ -2718,10 +2718,10 @@ private fun homeFilterIdentity() =
         artists = BlockedContent.artists().mapTo(mutableSetOf()) { "${it.id}:${it.name}" },
         settings =
             Settings.shared.run {
-                listOf(explicitOnly, hideExplicit && !explicitOnly, hideVideoSongs, hideNonMusicalVideos, hidePodcasts)
+                listOf(explicitOnly, hideExplicit && !explicitOnly, hideVideoSongs, hideNonMusicalVideos, hidePodcasts, blockAiSlopArtists)
             },
         minimumDuration = Settings.shared.run { if (hideShortSongs) minimumSongDurationSeconds.toLong() else 0L },
-        aiArtists = Settings.shared.run { if (blockAiSlopArtists) AiSlopBlocklist.parse(aiSlopBlocklistCache) else emptySet() },
+        aiArtists = AiSlopBlocklist.activeEntries,
     )
 
 internal fun <K, T> boundedHomeChipCache(
@@ -2799,7 +2799,7 @@ internal fun classicQuickPicks(
     localForgottenFavorites: List<SongItem>,
     excludedIds: Set<String> = emptySet(),
 ): List<SongItem> {
-    val blocked = BlockedContent.snapshot()
+    val blocked = BlockedContent.feedSnapshot()
 
     fun music(songs: List<SongItem>): List<SongItem> =
         BlockedContent

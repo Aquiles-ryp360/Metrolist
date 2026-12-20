@@ -194,12 +194,9 @@
     <string name="apple_music_artist_video_quality_description">Chọn độ phân giải tối đa cho video hồ sơ động của nghệ sĩ</string>
     <string name="youtube_canvas_quality">Chất lượng canvas YouTube</string>
     <string name="youtube_canvas_quality_desc">Độ phân giải của video nhạc YouTube dùng làm nền canvas</string>
-    <string name="youtube_canvas_mode">Phát lại canvas trên YouTube</string>
     <string name="youtube_video_canvas">Canvas video YouTube</string>
     <string name="play_music_videos">Phát video nhạc</string>
     <string name="video">Video</string>
-    <string name="youtube_canvas_mode_short_clips">Clip ngắn</string>
-    <string name="youtube_canvas_mode_full_video">Video nhạc đầy đủ</string>
     <string name="enable_animated_covers">Bật ảnh bìa động</string>
     <string name="canvas_content_order">Thứ tự nội dung canvas</string>
     <string name="canvas_content_order_desc">Chọn nguồn ảnh động để thử trước</string>
@@ -268,9 +265,14 @@
     <string name="lyrics_offset_decrease">−%1$d ms</string>
     <string name="lyrics_offset_increase">+%1$d ms</string>
     <string name="milliseconds_unit">ms</string>
+    <string name="skip_all">Bỏ qua tất cả</string>
+    <string name="copy_error">Sao chép lỗi</string>
+    <string name="playlist_save_stopped">Đã dừng thêm vào %1$s. Thử lại để hoàn tất.</string>
+    <string name="playlist_cache_failed">Đã lưu vào %1$s trên YouTube. Thử lại để làm mới trên thiết bị này.</string>
+    <string name="playlist_save_failed">Không thể thêm vào %1$s</string>
+    <string name="playlist_save_pending">Đã lưu vào %1$s. Sẽ đồng bộ khi có mạng.</string>
+    <string name="playlist_save_skipped">Đã bỏ qua các bài trùng lặp trong %1$s</string>
     <string name="playlist_add_progress">Đã xử lý %1$d trên %2$d bài hát</string>
-    <string name="playlist_add_stopped">%1$d bài hát đã được thêm hoặc đã có sẵn; việc thêm %2$d bài hát vẫn chưa được xác nhận. Các bài hát đã thêm được giữ lại.</string>
-    <string name="playlist_add_uncertain">Yêu cầu cuối cùng có thể đã thành công. Hãy kiểm tra danh sách phát trước khi thử lại.</string>
     <string name="upload_sign_in_required">Đăng nhập vào YouTube Music trước khi tải bài hát lên.</string>
     <string name="upload_unsupported_type">Loại tệp không được hỗ trợ. Hãy dùng mp3, m4a, wma, flac hoặc ogg.</string>
     <string name="upload_empty_file">Tệp đã chọn trống hoặc không thể xác định kích thước.</string>
@@ -465,7 +467,6 @@
     <string name="settings_player_control_summary">Hiện nút điều khiển này trong trình phát mở rộng</string>
     <string name="settings_mini_player_control_summary">Hiện nút điều khiển này trong trình phát thu nhỏ</string>
     <string name="settings_mini_player_progress_summary">Hiện tiến trình phát quanh ảnh bìa của trình phát thu nhỏ</string>
-    <string name="settings_canvas_playback_summary">Phát đoạn ngắn hoặc toàn bộ video nhạc phía sau trình phát</string>
     <string name="settings_normalization_summary">Cân bằng âm lượng giữa các bài để tránh chênh lệch lớn</string>
     <string name="settings_loudness_target_summary">Đặt âm lượng mục tiêu khi bật chuẩn hóa âm thanh</string>
     <string name="settings_stop_on_close_summary">Dừng phát khi vuốt Metrolist khỏi danh sách ứng dụng gần đây</string>
@@ -544,15 +545,11 @@
     <string name="remove_custom_image">Xóa ảnh tùy chỉnh</string>
     <string name="playlist_cover_update_failed">Không thể cập nhật ảnh bìa danh sách phát</string>
     <string name="sleep_timer_end_current_song">Cuối bài hát hiện tại</string>
-    <string name="sleep_timer_fade_out">Giảm dần âm lượng trong phút cuối</string>
     <string name="sleep_timer_fade_out_enabled">Âm thanh sẽ nhỏ dần trong phút cuối cùng.</string>
     <string name="sleep_timer_remaining">Còn lại: %1$s</string>
     <string name="sleep_timer_cancel">Hủy hẹn giờ</string>
     <string name="sleep_timer_hour">Giờ</string>
     <string name="sleep_timer_minute">Phút</string>
-    <string name="sleep_timer_advanced_options">Tùy chọn nâng cao</string>
-    <string name="sleep_timer_finish_current_song">Khi hết giờ, dừng ở cuối bài hát hiện tại</string>
-    <string name="sleep_timer_set_default">Đặt làm mặc định</string>
     <string name="up_next">Tiếp theo</string>
     <string name="queue_loading">Đang tải hàng đợi…</string>
     <string name="calculating">Đang tính toán…</string>
@@ -712,7 +709,6 @@
     <string name="back">Quay lại</string>
     <string name="appearance_style">Kiểu</string>
     <string name="appearance_app_icon">Biểu tượng ứng dụng</string>
-    <string name="appearance_app_icon_credit">Biểu tượng thay thế do Kayé (@thy_k trên Discord) thiết kế</string>
     <string name="material_you_description">Dùng bảng màu Material được tạo tự động</string>
     <string name="ui_enhancements">Cải tiến giao diện</string>
     <string name="ui_enhancements_description">Ảnh bìa bo tròn hơn, hình nghệ sĩ biểu cảm và chỉ báo đang phát thay cho nút phát</string>
@@ -829,7 +825,6 @@
         <item quantity="other">Đã chặn %1$d nghệ sĩ</item>
     </plurals>
     <string name="android_auto_pinned_playlists">Danh sách phát lái xe đã ghim</string>
-    <string name="android_auto_pinned_playlists_desc">Chọn tối đa sáu danh sách phát để hiện đầu tiên trên màn hình chính trên xe, phát bằng một chạm. Thứ tự bạn chọn được giữ nguyên.</string>
     <string name="android_auto_pinned_playlists_count">Đã ghim: %1$d/%2$d</string>
     <string name="android_auto_choose_pinned_playlists">Chọn danh sách phát lái xe</string>
     <string name="android_auto_pinned_playlist_mode">Phát danh sách phát</string>
@@ -1181,7 +1176,6 @@
     <string name="exporting_collection">Đang xuất %1$s</string>
     <string name="export_saved">Đã lưu bản xuất</string>
     <string name="full_screen">Toàn màn hình</string>
-    <string name="enter_pip" tools:ignore="MissingTranslation">Vào chế độ hình trong hình</string>
     <string name="enter_fullscreen" tools:ignore="MissingTranslation">Vào chế độ toàn màn hình</string>
     <string name="hidden_item_type_auto">Danh sách phát tự động</string>
     <string name="hidden_item_type_other">Khác</string>
@@ -1499,7 +1493,6 @@
     <string name="token_login_show_token">Hiện mã thông báo</string>
     <string name="token_login_sensitive_warning_title">Mã thông báo này chứa dữ liệu nhạy cảm.</string>
     <string name="token_login_sensitive_warning_generic">KHÔNG chia sẻ mã thông báo.</string>
-    <string name="token_adv_login_description">Đây là phương thức đăng nhập nâng cao. Thay cho cổng web, bạn có thể nhập hoặc cập nhật trực tiếp mã thông báo đăng nhập tại đây.\nVí dụ, cách này có thể giúp đăng nhập nhanh hơn trên nhiều thiết bị.\nLưu ý rằng mọi định dạng mã thông báo không hợp lệ mà ứng dụng không phân tích được sẽ không được chấp nhận.\n\nKhông chia sẻ mã thông báo.</string>
     <string name="token_login_error_missing_auth_cookie">Cần có cookie SAPISID, __Secure-1PAPISID hoặc __Secure-3PAPISID không rỗng.</string>
     <string name="account_picker_title">Chọn kênh YouTube</string>
     <string name="account_picker_subtitle">Tài khoản Google này có nhiều kênh. Hãy chọn kênh bạn muốn dùng.</string>
@@ -1553,9 +1546,6 @@
     <string name="lyrics_romanization_syllable_description">Hiện chữ Latinh dưới từng từ trong lời đồng bộ theo từ (kiểu Apple Music)</string>
     <string name="username">Tên người dùng</string>
     <string name="password">Mật khẩu</string>
-    <string name="details_desc">Xem thông tin bài hát</string>
-    <string name="play_next_desc">Thêm vào đầu hàng đợi</string>
-    <string name="add_to_queue_desc">Thêm vào cuối hàng đợi</string>
     <string name="download_desc">Cho phép phát ngoại tuyến</string>
     <string name="refetch_desc">Lấy siêu dữ liệu mới nhất từ YouTube Music</string>
     <string name="cache_size_warning_title">Giảm giới hạn bộ nhớ đệm?</string>

@@ -26,6 +26,8 @@
     <string name="yesterday">Ayer</string>
     <string name="this_week">Esta semana</string>
     <string name="last_week">La semana pasada</string>
+    <string name="edit_history_entry">Editar entrada de historial</string>
+    <string name="remove_from_history">Eliminar del historial</string>
     <string name="most_viewed_videos">Vídeos musicales más vistos</string>
     <string name="search">Buscar</string>
     <string name="search_library">Buscar en tu biblioteca</string>
@@ -130,7 +132,6 @@
     <string name="lyrics_not_found">No se ha encontrado la letra</string>
     <string name="sleep_timer">Temporizador de apagado</string>
     <string name="sleep_timer_end_current_song">Fin de la canción actual</string>
-    <string name="sleep_timer_fade_out">Atenuar el audio en el último minuto</string>
     <string name="sleep_timer_fade_out_enabled">El audio se atenuará durante el último minuto.</string>
     <string name="sleep_timer_remaining">Tiempo restante: %1$s</string>
     <string name="sleep_timer_cancel">Cancelar temporizador</string>
@@ -314,7 +315,6 @@
     <string name="appearance_theme">Tema</string>
     <string name="appearance_style">Estilo</string>
     <string name="appearance_app_icon">Icono de la aplicación</string>
-    <string name="appearance_app_icon_credit">Iconos alternativos por Kayé (@thy_k on Discord)</string>
     <string name="material_you" translatable="false">Material You</string>
     <string name="material_you_description">Usar una paleta de colores generada con Material You</string>
     <string name="song_artwork_colors">Colores de las portadas de las canciones</string>
@@ -423,7 +423,6 @@
         <item quantity="other">%1$d artistas bloqueados</item>
     </plurals>
     <string name="android_auto_pinned_playlists">Listas de reproducción fijadas para la conducción</string>
-    <string name="android_auto_pinned_playlists_desc">Elige hasta seis listas de reproducción para que aparezcan primero en la pantalla de inicio del coche y reproducirlas con un solo toque. Se conservará el orden de selección.</string>
     <string name="android_auto_pinned_playlists_count">Fijadas: %1$d de %2$d</string>
     <string name="android_auto_choose_pinned_playlists">Elegir listas para conducir</string>
     <string name="android_auto_pinned_playlist_mode">Reproducción de listas</string>
@@ -478,6 +477,8 @@
         <item quantity="other">Se importaron %1$d canciones</item>
     </plurals>
     <string name="backup_restore_export_desc">Exporta los ajustes, la base de datos de la biblioteca, las listas de reproducción, los me gusta y el historial a un archivo zip</string>
+    <string name="backup_share_title">Compartir copia de seguridad</string>
+    <string name="backup_share_desc">Crea una copia de seguridad y envíala directamente a otra aplicación</string>
     <string name="backup_restore_import_desc">Restaurar una copia de seguridad de Metrolist. La aplicación se reiniciará después de una restauración exitosa.</string>
     <string name="backup_restore_busy">Trabajando…</string>
     <string name="backup_sensitive_title">Copia de seguridad confidencial</string>
@@ -710,7 +711,6 @@
     <string name="export_format_m3u_description">Archivo de lista de reproducción con enlaces de YouTube Music</string>
     <string name="export_saved">Exportación guardada</string>
     <string name="full_screen">Pantalla completa</string>
-    <string name="enter_pip" tools:ignore="MissingTranslation">Entrar en modo imagen en imagen</string>
     <string name="enter_fullscreen" tools:ignore="MissingTranslation">Entrar en pantalla completa</string>
     <string name="hidden_item_fallback" translatable="false">%1$s - %2$s</string>
     <string name="hidden_item_type_auto">Lista de reproducción automática</string>
@@ -1058,7 +1058,6 @@
     <string name="token_login_title">Token de inicio de sesión</string>
     <string name="token_login_show_token">Mostrar token</string>
     <string name="token_login_sensitive_warning_title">Este token contiene datos confidenciales.</string>
-    <string name="token_adv_login_description">Este es un método de inicio de sesión avanzado. Como alternativa al portal web, puedes introducir o actualizar directamente tu token de inicio de sesión aquí.\nPor ejemplo, esto permite iniciar sesión en varios dispositivos más rápidamente.\nNo se aceptarán tokens con un formato que la aplicación no pueda interpretar.\n\nNo compartas el token.</string>
     <string name="token_login_error_missing_auth_cookie">Incluye una cookie SAPISID, __Secure-1PAPISID o __Secure-3PAPISID que no esté vacía.</string>
     <string name="account_picker_title">Elige un canal de YouTube</string>
     <string name="account_picker_subtitle">Esta cuenta de Google tiene varios canales. Elige el que deseas usar.</string>
@@ -1072,6 +1071,8 @@
     <string name="export_playlist">Exportar lista de reproducción</string>
     <string name="export_failed">No se pudo exportar la lista de reproducción</string>
     <string name="auto_download_on_like">Descarga automática al marcar «Me gusta»</string>
+    <string name="auto_download_playlist_additions">Mantener las listas de reproducción descargadas</string>
+    <string name="auto_download_playlist_additions_desc">Descarga automáticamente canciones nuevas y faltantes de las listas de reproducción que has descargado.</string>
     <string name="clear_song_cache_dialog">¿Borrar todas las canciones en caché?</string>
     <string name="clear_image_cache_dialog">¿Borrar todas las imágenes en caché?</string>
     <string name="clear_music_video_cache_dialog" tools:ignore="MissingTranslation">¿Borrar todas las resoluciones de vídeo musical en caché?</string>
@@ -1108,9 +1109,6 @@
     <string name="lyrics_romanization_syllable_description">Mostrar la romanización debajo de cada palabra en la letra sincronizada (estilo Apple Music)</string>
     <string name="username">Nombre de usuario</string>
     <string name="password">Contraseña</string>
-    <string name="details_desc">Ver información de la canción</string>
-    <string name="play_next_desc">Añadir al principio de tu cola</string>
-    <string name="add_to_queue_desc">Añadir al final de tu cola</string>
     <string name="download_desc">Permitir la reproducción sin conexión</string>
     <string name="refetch_desc">Obtenga los metadatos más recientes de YouTube Music</string>
     <string name="cache_size_warning_title">¿Reducir el límite de caché?</string>
@@ -1806,11 +1804,8 @@
     <string name="animated_cover_resolution_desc">Los clips de una sola resolución utilizan su resolución original</string>
     <string name="youtube_canvas_quality">Calidad de Canvas de YouTube</string>
     <string name="youtube_canvas_quality_desc">Resolución de los vídeos musicales de YouTube que se muestran como fondos de canvas</string>
-    <string name="youtube_canvas_mode">Reproducción de canvas de YouTube</string>
     <string name="youtube_video_canvas">Canvas de vídeo de YouTube</string>
     <string name="play_music_videos">Reproducir vídeos musicales</string>
-    <string name="youtube_canvas_mode_short_clips">Clips cortos</string>
-    <string name="youtube_canvas_mode_full_video">Vídeo musical completo</string>
     <string name="canvas_content_order">Orden de las fuentes de contenido de Canvas</string>
     <string name="canvas_content_order_desc">Elige qué fuente de ilustraciones animadas debe probar primero la aplicación</string>
     <string name="canvas_source_youtube_music_video">Vídeo musical de YouTube</string>
@@ -1938,9 +1933,14 @@
     <string name="lyrics_offset_decrease">−%1$d ms</string>
     <string name="lyrics_offset_increase">+%1$d ms</string>
     <string name="milliseconds_unit">ms</string>
+    <string name="skip_all">Saltar todo</string>
+    <string name="copy_error">Copiar error</string>
+    <string name="playlist_save_stopped">Se dejó de añadir a %1$s. Intenta de nuevo para terminar.</string>
+    <string name="playlist_cache_failed">Guardado en %1$s en YouTube. Intenta de nuevo para actualizar este dispositivo.</string>
+    <string name="playlist_save_failed">No se pudo añadir a %1$s</string>
+    <string name="playlist_save_pending">Guardado en %1$s. Se sincronizará cuando esté en línea.</string>
+    <string name="playlist_save_skipped">Duplicados omitidos en %1$s</string>
     <string name="playlist_add_progress">Se han procesado %1$d de %2$d canciones</string>
-    <string name="playlist_add_stopped">Se han añadido %1$d canciones o ya estaban presentes; queda por confirmar la adición de %2$d canciones. Se han conservado las canciones añadidas.</string>
-    <string name="playlist_add_uncertain">Es posible que la última solicitud se haya completado. Comprueba la lista de reproducción antes de volver a intentarlo.</string>
     <string name="upload_sign_in_required">Inicia sesión en YouTube Music antes de subir canciones.</string>
     <string name="upload_unsupported_type">YouTube Music no admite este formato de archivo. Conviértelo a MP3, M4A, WMA, FLAC u OGG antes de subirlo. También se admiten archivos Ogg Opus (.opus).</string>
     <string name="upload_empty_file">El archivo seleccionado está vacío o no se puede determinar su tamaño.</string>
@@ -2017,6 +2017,8 @@
     <string name="recognition_service_temporarily_unavailable">Servicio de reconocimiento de música temporalmente no disponible</string>
     <string name="seek_seconds_addup">Salto progresivo</string>
     <string name="seek_seconds_addup_desc">Aumenta la duración del salto con cada pulsación rápida consecutiva</string>
+    <string name="podcast_skip_next_episode">Saltar al siguiente episodio</string>
+    <string name="podcast_skip_previous_episode">Saltar al episodio anterior</string>
     <string name="pause_music_when_media_is_muted">Pausar cuando el volumen multimedia esté silenciado</string>
     <string name="pause_music_when_media_is_muted_desc">Pausar la reproducción cuando el volumen multimedia del dispositivo está silenciado. La aplicación reanuda la reproducción cuando se restablece el volumen.</string>
     <string name="no_episode_description">No hay descripción disponible para este episodio.</string>
@@ -2168,6 +2170,8 @@
     <string name="sponsorblock_podcasts_description">Omitir patrocinadores, autopromoción y solicitudes de interacción solo en episodios de pódcast. (https://sponsor.ajay.app)</string>
     <string name="sponsorblock_skipped">Segmento promocional omitido</string>
     <string name="episode_played">Reproducido</string>
+    <string name="mark_as_played">Marcar como reproducido</string>
+    <string name="mark_as_unplayed">Marcar como no reproducido</string>
     <string name="lastfm_service_error">El inicio de sesión en Last.fm no está disponible. Inténtalo de nuevo más tarde.</string>
     <string name="settings_appearance_overview">Tema, fuentes y aspecto del reproductor</string>
     <string name="settings_android_auto_overview">Listas para el coche y destino de adición rápida</string>
@@ -2205,7 +2209,6 @@
     <string name="settings_player_control_summary">Muestra este control en el reproductor expandido</string>
     <string name="settings_mini_player_control_summary">Muestra este control en el minirreproductor</string>
     <string name="settings_mini_player_progress_summary">Muestra el progreso de reproducción alrededor de la imagen del minirreproductor</string>
-    <string name="settings_canvas_playback_summary">Reproduce clips cortos o el vídeo musical completo detrás del reproductor</string>
     <string name="settings_normalization_summary">Equilibra el volumen entre canciones para evitar grandes cambios</string>
     <string name="settings_loudness_target_summary">Establece la sonoridad objetivo cuando la normalización de audio esté activada</string>
     <string name="settings_stop_on_close_summary">Detén la reproducción al quitar Metrolist de las aplicaciones recientes</string>
@@ -2246,9 +2249,6 @@
     <string name="lyrics_youtube_captions">Subtítulos de YouTube</string>
     <string name="sleep_timer_hour">Hora</string>
     <string name="sleep_timer_minute">Minuto</string>
-    <string name="sleep_timer_advanced_options">Opciones avanzadas</string>
-    <string name="sleep_timer_finish_current_song">Al agotarse el temporizador, detener la reproducción al terminar la canción actual</string>
-    <string name="sleep_timer_set_default">Establecer como predeterminado</string>
     <string name="player_canvas_desc">Reproduce vídeos Canvas de Spotify y YouTube detrás del reproductor expandido cuando estén disponibles. Consume más almacenamiento y datos móviles.</string>
     <string name="disable_animated_artwork_on_mobile_data">Desactivar las ilustraciones animadas cuando se utiliza datos móviles</string>
     <string name="disable_animated_artwork_on_mobile_data_desc">Mostrar imágenes estáticas cuando se utiliza datos móviles, incluso cuando las animaciones están almacenadas en la caché</string>
@@ -2474,6 +2474,7 @@
     <string name="playback_reconnecting">Reconectando...</string>
     <string name="keep_paused_on_song_change">Mantener en pausa al cambiar de canción</string>
     <string name="keep_paused_on_song_change_description">Mantener en pausa al saltar o seleccionar otra canción en este dispositivo</string>
+    <string name="play_alongside_other_apps">Reproduce junto con otras apps</string>
     <string name="error_audio_output_unavailable">La salida de audio no está disponible. Comprueba la configuración de audio del sistema y vuelve a intentar reproducir.</string>
     <string name="playlist_removed_from_youtube">Esta lista de reproducción ya no está disponible en YouTube Music y se eliminó de tu biblioteca. Las canciones descargadas siguen disponibles.</string>
     <string name="mini_player_cookie_artwork">Ilustración con forma de galleta</string>
@@ -2618,10 +2619,22 @@
     <string name="learn_more">Más información</string>
     <string name="view_artists">Ver artistas</string>
     <string name="app_icon_metromallow">Metromallow</string>
+    <string name="app_icon_neural_aero">Neural Aero</string>
+    <string name="app_icon_neural_synth">Neural Synth</string>
+    <string name="app_icon_rainbow_aurora">Rainbow Aurora</string>
+    <string name="app_icon_rainbow_spectrum">Rainbow Spectrum</string>
     <string name="app_icon_gradient_dark">Gradiente de negro</string>
     <string name="app_icon_gradient_light">Gradiente de luz</string>
     <string name="app_icon_train_black">Tren Negro</string>
     <string name="app_icon_train_white">Tren blanco</string>
+    <string name="app_icon_palestine">Palestina</string>
+    <string name="app_icon_pink_sass">Pink Sass</string>
+    <string name="app_icon_midnight_blue">Azul Medianoche</string>
+    <string name="app_icon_electric_lime">Lima Eléctrica</string>
+    <string name="app_icon_ember">Ember</string>
+    <string name="app_icon_deep_teal">Verde Azulado Intenso</string>
+    <string name="app_icon_lavender">Lavanda</string>
+    <string name="app_icon_grape">Uva</string>
     <plurals name="days">
         <item quantity="one">%1$d día</item>
         <item quantity="many">%1$d días</item>
@@ -2636,4 +2649,31 @@
     <string name="wrapped_longest_session">Su sesión más larga</string>
     <string name="wrapped_biggest_day">Tu día más grande</string>
     <string name="settings_car_lights_overview">Colores del tema Magico CarLight por Bluetooth</string>
+    <string name="remote_api_title">API remota</string>
+    <string name="settings_remote_api_overview">Deja que los scripts y los asistentes de IA se encarguen de las listas de reproducción y la reproducción</string>
+    <string name="remote_api_enable">Habilitar la API remota</string>
+    <string name="remote_api_summary">Permite que los scripts y los asistentes de IA busquen canciones, creen y editen listas de reproducción y controlen la reproducción a través de HTTP. Cada cliente necesita su propio token de acceso.</string>
+    <string name="remote_api_footer">La API funciona mientras Metrolist está abierto. Por defecto, solo las aplicaciones de este dispositivo pueden conectarse.</string>
+    <string name="remote_api_failed">No se pudo iniciar la API remota</string>
+    <string name="remote_api_mcp">Adaptador MCP</string>
+    <string name="remote_api_mcp_summary">También sirve el Protocolo de Contexto del Modelo para asistentes de IA. Utiliza los mismos clientes y permisos que la API.</string>
+    <string name="remote_api_allow_network">Permitir otros dispositivos</string>
+    <string name="remote_api_allow_network_summary">Los clientes envían tokens de acceso en texto claro a través de HTTP. Cualquiera que pueda leer el tráfico puede usar el token. Habilita esto solo en una red o VPN de confianza.</string>
+    <string name="remote_api_port">Puerto</string>
+    <string name="remote_api_port_hint">%1$d a %2$d</string>
+    <string name="remote_api_address">Dirección API</string>
+    <string name="remote_api_mcp_address">Dirección MCP</string>
+    <string name="remote_api_token">Token de acceso</string>
+    <string name="remote_api_clients">Clientes</string>
+    <string name="remote_api_add_client">Añadir cliente</string>
+    <string name="remote_api_add_client_summary">Crear un token de acceso para un script o asistente</string>
+    <string name="remote_api_client_name_hint">Nombre del cliente</string>
+    <string name="remote_api_new_token">Token para %1$s</string>
+    <string name="remote_api_new_token_summary">%1$s\nCópialo ahora. No se muestra de nuevo.</string>
+    <string name="remote_api_new_token_done">Listo.</string>
+    <string name="remote_api_client_last_used">Último uso %1$s</string>
+    <string name="remote_api_client_never_used">Nunca usado</string>
+    <string name="remote_api_local_network_denied">Otros dispositivos no pueden acceder a Metrolist sin el permiso de la red local. Permítelo en la configuración del sistema para activarlo.</string>
+    <string name="remote_api_revoke">Revocar</string>
+    <string name="remote_api_revoke_message">%1$s está desconectado y ya no puede conectarse. Esto no se puede deshacer.</string>
 </resources>

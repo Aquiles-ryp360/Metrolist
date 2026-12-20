@@ -180,12 +180,9 @@
     <string name="apple_music_artist_video_quality_description">ਐਨੀਮੇਟਡ ਕਲਾਕਾਰ ਪ੍ਰੋਫਾਈਲ ਵੀਡੀਓਜ਼ ਲਈ ਅਧਿਕਤਮ ਰੈਜ਼ੋਲਿਊਸ਼ਨ ਚੁਣੋ</string>
     <string name="youtube_canvas_quality">YouTube ਕੈਨਵਸ ਗੁਣਵੱਤਾ</string>
     <string name="youtube_canvas_quality_desc">ਕੈਨਵਸ ਬੈਕਗ੍ਰਾਊਂਡ ਦੇ ਤੌਰ \u0027ਤੇ ਦਿਖਾਏ YouTube ਸੰਗੀਤ ਵੀਡੀਓਜ਼ ਦਾ ਰੈਜ਼ੋਲਿਊਸ਼ਨ</string>
-    <string name="youtube_canvas_mode">YouTube ਕੈਨਵਸ ਪਲੇਬੈਕ</string>
     <string name="youtube_video_canvas">YouTube ਵੀਡੀਓ ਕੈਨਵਸ</string>
     <string name="play_music_videos">ਸੰਗੀਤ ਵੀਡੀਓ ਚਲਾਓ</string>
     <string name="video">ਵੀਡੀਓ</string>
-    <string name="youtube_canvas_mode_short_clips">ਛੋਟੀਆਂ ਕਲਿੱਪਾਂ</string>
-    <string name="youtube_canvas_mode_full_video">ਪੂਰਾ ਸੰਗੀਤ ਵੀਡੀਓ</string>
     <string name="enable_animated_covers">ਐਨੀਮੇਟਡ ਕਵਰ ਨੂੰ ਸਮਰੱਥ ਬਣਾਓ</string>
     <string name="canvas_content_order">ਕੈਨਵਸ ਸਮੱਗਰੀ ਆਰਡਰ</string>
     <string name="canvas_content_order_desc">ਚੁਣੋ ਕਿ ਕਿਹੜਾ ਐਨੀਮੇਟਡ ਆਰਟਵਰਕ ਸਰੋਤ ਪਹਿਲਾਂ ਅਜ਼ਮਾਇਆ ਜਾਵੇ</string>
@@ -244,8 +241,6 @@
     <string name="lyrics_offset_increase">+%1$d ਮਿਲੀਸਕਿੰਟ</string>
     <string name="milliseconds_unit">ਮਿਲੀਸਕਿੰਟ</string>
     <string name="playlist_add_progress">%2$d ਵਿੱਚੋਂ %1$d ਗੀਤਾਂ ਦੀ ਪ੍ਰਕਿਰਿਆ ਪੂਰੀ ਹੋਈ</string>
-    <string name="playlist_add_stopped">%1$d ਗੀਤ ਸ਼ਾਮਲ ਕੀਤੇ ਗਏ ਹਨ ਜਾਂ ਪਹਿਲਾਂ ਹੀ ਮੌਜੂਦ ਹਨ; %2$d ਗੀਤਾਂ ਦੇ ਸ਼ਾਮਲ ਹੋਣ ਦੀ ਪੁਸ਼ਟੀ ਅਜੇ ਬਾਕੀ ਹੈ। ਸ਼ਾਮਲ ਕੀਤੇ ਗੀਤ ਰੱਖੇ ਗਏ ਹਨ।</string>
-    <string name="playlist_add_uncertain">ਪਿਛਲੀ ਬੇਨਤੀ ਸਫਲ ਹੋਈ ਹੋ ਸਕਦੀ ਹੈ। ਦੁਬਾਰਾ ਕੋਸ਼ਿਸ਼ ਕਰਨ ਤੋਂ ਪਹਿਲਾਂ ਪਲੇਲਿਸਟ ਦੀ ਜਾਂਚ ਕਰੋ।</string>
     <string name="upload_sign_in_required">ਗੀਤ ਅੱਪਲੋਡ ਕਰਨ ਤੋਂ ਪਹਿਲਾਂ YouTube Music ਵਿੱਚ ਲਾਗ-ਇਨ ਕਰੋ।</string>
     <string name="upload_unsupported_type">ਇਸ ਫ਼ਾਈਲ ਕਿਸਮ ਦਾ ਸਮਰਥਨ ਨਹੀਂ ਹੈ। mp3, m4a, wma, flac ਜਾਂ ogg ਵਰਤੋ।</string>
     <string name="upload_empty_file">ਚੁਣੀ ਗਈ ਫ਼ਾਈਲ ਖਾਲੀ ਹੈ ਜਾਂ ਇਸ ਦਾ ਆਕਾਰ ਉਪਲਬਧ ਨਹੀਂ ਹੈ।</string>

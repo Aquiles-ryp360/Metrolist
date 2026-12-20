@@ -206,12 +206,9 @@
     <string name="apple_music_artist_video_quality_description">Επιλέξτε τη μέγιστη ανάλυση για κινούμενα βίντεο προφίλ καλλιτέχνη</string>
     <string name="youtube_canvas_quality">Ποιότητα καμβά YouTube</string>
     <string name="youtube_canvas_quality_desc">Ανάλυση των μουσικών βίντεο YouTube που εμφανίζονται ως φόντο καμβά</string>
-    <string name="youtube_canvas_mode">Αναπαραγωγή καμβά YouTube</string>
     <string name="youtube_video_canvas">Καμβάς βίντεο YouTube</string>
     <string name="play_music_videos">Αναπαραγωγή μουσικών βίντεο</string>
     <string name="video">Βίντεο</string>
-    <string name="youtube_canvas_mode_short_clips">Σύντομα κλιπ</string>
-    <string name="youtube_canvas_mode_full_video">Πλήρες μουσικό βίντεο</string>
     <string name="enable_animated_covers">Ενεργοποίηση κινούμενων εξώφυλλων</string>
     <string name="canvas_content_order">Σειρά περιεχομένου καμβά</string>
     <string name="canvas_content_order_desc">Επιλέξτε ποια πηγή κινούμενων έργων τέχνης θα δοκιμαστεί πρώτα.</string>
@@ -272,8 +269,6 @@
     <string name="lyrics_offset_increase">+%1$d ms</string>
     <string name="milliseconds_unit">ms</string>
     <string name="playlist_add_progress">Έγινε επεξεργασία %1$d από %2$d τραγούδια</string>
-    <string name="playlist_add_stopped">%1$d τραγούδια προστέθηκαν ή υπήρχαν ήδη· η προσθήκη %2$d τραγουδιών παραμένει ανεπιβεβαίωτη. Τα τραγούδια που προστέθηκαν διατηρήθηκαν.</string>
-    <string name="playlist_add_uncertain">Το τελευταίο αίτημα μπορεί να πέτυχε. Ελέγξτε τη λίστα πριν δοκιμάσετε ξανά.</string>
     <string name="upload_sign_in_required">Συνδεθείτε στο YouTube Music πριν ανεβάσετε τραγούδια.</string>
     <string name="upload_unsupported_type">Μη υποστηριζόμενος τύπος αρχείου. Χρησιμοποιήστε mp3, m4a, wma, flac ή ogg.</string>
     <string name="upload_empty_file">Το επιλεγμένο αρχείο είναι κενό ή το μέγεθός του δεν είναι διαθέσιμο.</string>
@@ -470,7 +465,6 @@
     <string name="settings_player_control_summary">Εμφάνιση αυτού του χειριστηρίου στον ανεπτυγμένο αναπαραγωγέα</string>
     <string name="settings_mini_player_control_summary">Εμφάνιση αυτού του χειριστηρίου στον μικρό αναπαραγωγέα</string>
     <string name="settings_mini_player_progress_summary">Εμφάνιση της προόδου αναπαραγωγής γύρω από το εξώφυλλο του μικρού αναπαραγωγέα</string>
-    <string name="settings_canvas_playback_summary">Αναπαραγωγή σύντομων κλιπ ή ολόκληρου του μουσικού βίντεο πίσω από τον αναπαραγωγέα</string>
     <string name="settings_normalization_summary">Εξισορρόπηση της έντασης μεταξύ τραγουδιών για αποφυγή μεγάλων διαφορών</string>
     <string name="settings_loudness_target_summary">Ορίστε την επιθυμητή ένταση όταν είναι ενεργή η κανονικοποίηση ήχου</string>
     <string name="settings_stop_on_close_summary">Διακοπή αναπαραγωγής όταν το Metrolist αφαιρείται από τις πρόσφατες εφαρμογές</string>

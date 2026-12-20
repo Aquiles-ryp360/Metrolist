@@ -130,6 +130,7 @@ data class LayoutState(
     val onSearchChange: (String) -> Unit,
     val isSearchFocused: Boolean,
     val onSearchFocusChange: (Boolean) -> Unit,
+    val requestBackgroundFocus: () -> Unit,
     val selectedNavIndex: Int,
 )
 
@@ -408,6 +409,7 @@ private fun DesktopWindowScope.AdaptiveDesktopLayout(
                 isSearchFocused = it
                 UiState.isSearchFocused = it
             },
+            requestBackgroundFocus = requestBackgroundFocus,
             selectedNavIndex = currentNavIndex,
         )
 
@@ -583,7 +585,7 @@ private fun ColumnScope.MainLayoutContent(
                     Modifier
                         .fillMaxSize()
                         .background(colorScheme.surfaceContainer)
-                        .padding(MainContentPadding),
+                        .padding(start = MainContentPadding, end = MainContentPadding, bottom = MainContentPadding),
             ) {
                 StandardContentSurface(
                     route = route,
@@ -708,6 +710,7 @@ private fun StandardContentSurface(
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             AppContentHost(
+                requestBackgroundFocus = layoutState.requestBackgroundFocus,
                 route = route,
                 onSearchChange = layoutState.onSearchChange,
                 colorScheme = colorScheme,

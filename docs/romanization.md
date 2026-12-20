@@ -4,7 +4,9 @@ Metrolist uses [glyphmind 0.2.0](https://github.com/nyxiereal/glyphmind) for com
 
 ## Display and timing
 
-`lyricsRomanizationEnabled` remains the generation and display gate. The Larger text setting, original-script toggle, enabled language list and `cyrillicByLine` retain their behavior. Provider romanization remains authoritative. Glyphmind aligns generated text with the original word boundaries; the adapter preserves all timestamps, background flags and spacing flags.
+`lyricsRomanizationEnabled` remains the generation and display gate. The Larger text setting, original-script toggle, enabled language list and `cyrillicByLine` retain their behavior. Provider romanization remains authoritative.
+
+For word-synced lyrics, Metrolist sends lead and backing vocals to Glyphmind separately so syllables stay with their singer. It puts the romanized words back in their original order and preserves timestamps, background flags and spacing flags.
 
 Japanese uses the NORMAL-mode Kuromoji 0.9.0 lattice algorithm ported to Kotlin. Kana rules and sokuon splitting retain Metrolist's output. Mandarin uses the former JVM MPY1 table on every platform. Arabic, Thai, Hangul, Devanagari, Gurmukhi and Cyrillic use the downloaded core tables.
 
@@ -38,8 +40,8 @@ Completed cached translations survive detector-policy changes when source, targe
 
 ```bash
 ./gradlew --max-workers=2 :shared:desktopTest :shared:testAndroidHostTest
-./gradlew --max-workers=2 :androidApp:assembleDebug :desktopApp:build
-./gradlew --max-workers=2 :androidApp:dependencyInsight --configuration debugRuntimeClasspath --dependency glyphmind
+./gradlew --max-workers=2 :androidApp:assembleStandardDebug :desktopApp:build
+./gradlew --max-workers=2 :androidApp:dependencyInsight --configuration standardDebugRuntimeClasspath --dependency glyphmind
 ```
 
 Run shared iOS compilation and simulator tests on macOS because Metrolist's other native interop dependencies require Apple SDKs. Glyphmind itself publishes all Apple klibs on Linux. Its repository owns the tokenizer oracle, romanizer regression tests, pack installation failure tests and held-out model check.

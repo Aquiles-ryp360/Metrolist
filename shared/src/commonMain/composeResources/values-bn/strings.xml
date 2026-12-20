@@ -123,7 +123,6 @@
     <string name="lyrics_not_found">গানের লিরিক পাওয়া যায়নি</string>
     <string name="sleep_timer">স্লীপ টাইমার</string>
     <string name="sleep_timer_end_current_song">বর্তমান গানের শেষে</string>
-    <string name="sleep_timer_fade_out">অডিও ফেড আউট</string>
     <string name="sleep_timer_fade_out_enabled">শেষ ১ মিনিটে অডিও ফেড আউট হবে।</string>
     <string name="sleep_timer_remaining">বাকি: %1$s</string>
     <string name="sleep_timer_cancel">টাইমার বাতিল করুন</string>
@@ -246,12 +245,9 @@
     <string name="apple_music_artist_video_quality_description">অ্যানিমেটেড আর্টিস্ট প্রোফাইল ভিডিওর জন্য সর্বোচ্চ রেজোলিউশন বেছে নিন</string>
     <string name="youtube_canvas_quality">ইউটিউব ক্যানভাসের গুণমান</string>
     <string name="youtube_canvas_quality_desc">ক্যানভাস ব্যাকগ্রাউন্ডে দেখানো YouTube মিউজিক ভিডিওর রেজোলিউশন</string>
-    <string name="youtube_canvas_mode">YouTube ক্যানভাস প্লেব্যাক</string>
     <string name="youtube_video_canvas">YouTube ভিডিও ক্যানভাস</string>
     <string name="play_music_videos">মিউজিক ভিডিও চালান</string>
     <string name="video">ভিডিও</string>
-    <string name="youtube_canvas_mode_short_clips">ছোট ক্লিপ</string>
-    <string name="youtube_canvas_mode_full_video">সম্পূর্ণ মিউজিক ভিডিও</string>
     <string name="enable_animated_covers">অ্যানিমেটেড কভার সক্ষম করুন</string>
     <string name="canvas_content_order">ক্যানভাস কন্টেন্ট অর্ডার</string>
     <string name="canvas_content_order_desc">কোন অ্যানিমেটেড আর্টওয়ার্ক উৎসটি আগে ব্যবহার করা হবে তা বেছে নিন</string>
@@ -321,8 +317,6 @@
     <string name="lyrics_offset_increase">+%1$d মিলিসেকেন্ড</string>
     <string name="milliseconds_unit">মিলিসেকেন্ড</string>
     <string name="playlist_add_progress">%2$dটি গানের মধ্যে %1$dটি প্রক্রিয়া করা হয়েছে</string>
-    <string name="playlist_add_stopped">%1$dটি গান যোগ করা হয়েছে বা আগে থেকেই আছে; %2$dটি গান যোগ হয়েছে কি না তা এখনও নিশ্চিত নয়। যোগ করা গানগুলো রাখা হয়েছে।</string>
-    <string name="playlist_add_uncertain">শেষ অনুরোধটি সফল হয়ে থাকতে পারে। আবার চেষ্টা করার আগে প্লেলিস্টটি দেখে নিন।</string>
     <string name="upload_sign_in_required">গান আপলোড করার আগে YouTube Music-এ লগ ইন করুন।</string>
     <string name="upload_unsupported_type">এই ধরনের ফাইল সমর্থিত নয়। mp3, m4a, wma, flac অথবা ogg ব্যবহার করুন।</string>
     <string name="upload_empty_file">নির্বাচিত ফাইলটি খালি অথবা এর আকার জানা যাচ্ছে না।</string>

@@ -2,7 +2,9 @@ package com.metrolist.shared.api
 
 import com.metrolist.shared.api.YouTubeResponseParser.asArray
 import com.metrolist.shared.api.YouTubeResponseParser.asObject
+import com.metrolist.shared.api.YouTubeResponseParser.feedbackToken
 import com.metrolist.shared.api.YouTubeResponseParser.findFirstObject
+import com.metrolist.shared.api.YouTubeResponseParser.isMetadataSeparator
 import com.metrolist.shared.api.YouTubeResponseParser.parseUploadedSongRenderer
 import com.metrolist.shared.api.YouTubeResponseParser.textContent
 import com.metrolist.shared.model.AlbumItem
@@ -22,6 +24,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
@@ -181,6 +184,7 @@ internal object YouTubeItemParser {
         val flags = item.rendererFlags()
         return if (flags.podcastEpisode) {
             val (views, date, textDuration) = episodeStats(item)
+            val playedMenu = item.episodePlayedMenu()
             EpisodeItem(
                 videoId,
                 title,
@@ -196,6 +200,9 @@ internal object YouTubeItemParser {
                 durationText = durationDisplayText,
                 playbackProgressPercent = playbackProgress?.get("playbackProgressPercentage")?.jsonPrimitive?.intOrNull,
                 playbackPositionMs = watchEndpoint["startTimeSeconds"]?.jsonPrimitive?.longOrNull?.times(1000L),
+                markPlayedToken = playedMenu?.markPlayedToken,
+                markUnplayedToken = playedMenu?.markUnplayedToken,
+                markedPlayed = playedMenu?.markedPlayed == true,
                 isUnavailable = isUnavailable(item, title, duration ?: textDuration ?: metadata.duration),
             )
         } else {
@@ -381,6 +388,7 @@ internal object YouTubeItemParser {
     ): YTItem {
         val flags = renderer.rendererFlags()
         if (flags.podcastEpisode) {
+            val playedMenu = renderer.episodePlayedMenu()
             return EpisodeItem(
                 videoId,
                 title,
@@ -405,6 +413,9 @@ internal object YouTubeItemParser {
                         ?.get("playbackProgressPercentage")
                         ?.jsonPrimitive
                         ?.intOrNull,
+                markPlayedToken = playedMenu?.markPlayedToken,
+                markUnplayedToken = playedMenu?.markUnplayedToken,
+                markedPlayed = playedMenu?.markedPlayed == true,
             )
         }
         val isExplicit = flags.explicit
@@ -591,7 +602,7 @@ internal object YouTubeItemParser {
         runs?.forEach { element ->
             val run = element.jsonObject
             val text = run.string("text")?.trim().orEmpty()
-            if (text.isBlank() || text in setOf("•", "&", ",")) return@forEach
+            if (text.isMetadataSeparator()) return@forEach
             val endpoint = run["navigationEndpoint"]?.jsonObject
             if (endpoint.browseId() == null && text.isPodcastDateText()) return@forEach
             if (endpoint?.browseId() == null && " • " in text) {
@@ -681,6 +692,37 @@ internal object YouTubeItemParser {
             }
         }
         return largestUrl
+    }
+
+    private data class EpisodePlayedMenu(
+        val markPlayedToken: String,
+        val markUnplayedToken: String,
+        val markedPlayed: Boolean,
+    )
+
+    private fun JsonObject.episodePlayedMenu(): EpisodePlayedMenu? {
+        val items =
+            this["menu"]
+                ?.jsonObject
+                ?.get("menuRenderer")
+                ?.jsonObject
+                ?.get("items")
+                ?.jsonArray
+                ?: return null
+        for (item in items) {
+            val renderer = item.jsonObject["toggleMenuServiceItemRenderer"]?.jsonObject ?: continue
+            val defaultIcon = renderer["defaultIcon"]?.jsonObject.string("iconType")
+            val toggledIcon = renderer["toggledIcon"]?.jsonObject.string("iconType")
+            if (defaultIcon != "CHECK" || toggledIcon != "ARROW_UNDO") continue
+            val markPlayedToken = renderer["defaultServiceEndpoint"]?.jsonObject.feedbackToken() ?: continue
+            val markUnplayedToken = renderer["toggledServiceEndpoint"]?.jsonObject.feedbackToken() ?: continue
+            return EpisodePlayedMenu(
+                markPlayedToken = markPlayedToken,
+                markUnplayedToken = markUnplayedToken,
+                markedPlayed = renderer["isToggled"]?.jsonPrimitive?.booleanOrNull == true,
+            )
+        }
+        return null
     }
 
     private fun JsonObject?.watchEndpoint(): JsonObject? {

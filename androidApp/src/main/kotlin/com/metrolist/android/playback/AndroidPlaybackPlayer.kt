@@ -26,6 +26,9 @@ interface AndroidPlaybackPlayer {
     val isPlaying: StateFlow<Boolean>
     val wantsPlayback: Boolean
     val wantsPlaybackState: StateFlow<Boolean>
+
+    /** Media3's suppression reason for the current player, such as a transient audio focus loss. */
+    val playbackSuppressionReason: StateFlow<Int>
     val volume: StateFlow<Float>
     val playbackSpeed: StateFlow<Float>
     val playbackPitch: StateFlow<Float>
@@ -53,6 +56,7 @@ interface AndroidPlaybackPlayer {
     val currentPlaybackResource: StateFlow<PlaybackResource?>
     val playbackStateFlow: StateFlow<Int>
     val playbackTransitionPending: StateFlow<Boolean>
+    val queueRequestPending: StateFlow<Boolean>
     val songQueue: StateFlow<List<SongItem>>
     val queueSnapshots: StateFlow<MusicQueueSnapshot>
     val queueState: StateFlow<MusicQueueState>
@@ -116,13 +120,10 @@ interface AndroidPlaybackPlayer {
 
     fun setNextVolume(level: Float)
 
-    fun setCrossfadeVolumes(
-        outgoingLevel: Float,
-        incomingLevel: Float,
-    ) {
-        setTransitionVolume(outgoingLevel)
-        setNextVolume(incomingLevel)
-    }
+    fun setCrossfadeProgress(
+        progress: Float,
+        durationMs: Long,
+    )
 
     fun startNextPlayback(): Boolean
 
@@ -184,6 +185,7 @@ interface AndroidPlaybackPlayer {
         startPositionMs: Long = 0L,
         preparePlayback: Boolean = startPlaying,
         recommendationsSongsOnly: Boolean = false,
+        castAutoplay: Boolean? = null,
     )
 
     fun insertQueueItems(

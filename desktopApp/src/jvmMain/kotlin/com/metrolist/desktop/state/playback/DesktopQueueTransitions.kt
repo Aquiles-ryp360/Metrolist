@@ -257,6 +257,7 @@ internal class DesktopQueueTransitions(
         targetKey = target.key
         targetSongId = target.song.id
         val videoId = player.currentPlaybackResource.value?.videoId ?: player.currentSong.value?.id
+        val crossfades = !gapless && (Settings.shared.crossfadeEnabled || Settings.shared.djModeEnabled) && fadeDurationMs > 0L
         preloadInstanceId = instanceId
         preloadJob =
             scope.launch {
@@ -273,6 +274,7 @@ internal class DesktopQueueTransitions(
                             startPaused = true,
                             shouldCommit = { context.isActive },
                             song = next,
+                            continuous = !crossfades,
                         )
                     } ?: return@launch
                 if (!allowed() || !hasCurrentTarget() || player.currentPlaybackInstanceId != instanceId) {
@@ -291,8 +293,10 @@ internal class DesktopQueueTransitions(
                 // TEST MODE mid-song cut: a cut point set by the caller, independent of the brain's plan, so the
                 // blend fires here (mid-track) rather than only near the natural end.
                 djForcedCutAtMs = forcedCutAtMs
-                if (!gapless && (Settings.shared.crossfadeEnabled || Settings.shared.djModeEnabled) && fadeDurationMs > 0L) {
+                if (crossfades) {
                     crossfadeJob = launch { crossfade(next, resource, token, fadeDurationMs) }
+                } else {
+                    player.allowContinuousTransition(token)
                 }
                 if (Settings.shared.djModeEnabled) {
                     // Measure tempo off the critical path: the blend is already armed above, so this

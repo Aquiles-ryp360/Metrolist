@@ -201,12 +201,9 @@
     <string name="apple_music_artist_video_quality_description">அனிமேஷன் கலைஞர் சுயவிவர வீடியோக்களுக்கான அதிகபட்ச தெளிவுத்திறனைத் தேர்வுசெய்யவும்</string>
     <string name="youtube_canvas_quality">YouTube கேன்வாஸ் தரம்</string>
     <string name="youtube_canvas_quality_desc">கேன்வாஸ் பின்னணியாகக் காட்டப்படும் YouTube இசை வீடியோக்களின் தீர்மானம்</string>
-    <string name="youtube_canvas_mode">YouTube கேன்வாஸ் பிளேபேக்</string>
     <string name="youtube_video_canvas">YouTube வீடியோ கேன்வாஸ்</string>
     <string name="play_music_videos">இசை வீடியோக்களை இயக்கு</string>
     <string name="video">வீடியோ</string>
-    <string name="youtube_canvas_mode_short_clips">குறுகிய கிளிப்புகள்</string>
-    <string name="youtube_canvas_mode_full_video">முழு இசை வீடியோ</string>
     <string name="enable_animated_covers">அனிமேஷன் அட்டைகளை இயக்கு</string>
     <string name="canvas_content_order">கேன்வாஸ் உள்ளடக்க வரிசை</string>
     <string name="canvas_content_order_desc">எந்த அனிமேஷன் கலைப்படைப்பு மூலத்தை முதலில் முயற்சிக்க வேண்டும் என்பதைத் தேர்வுசெய்யவும்</string>
@@ -266,8 +263,6 @@
     <string name="lyrics_offset_increase">+%1$d மி.வி.</string>
     <string name="milliseconds_unit">மி.வி.</string>
     <string name="playlist_add_progress">%2$d பாடல்களில் %1$d பாடல்கள் செயலாக்கப்பட்டன</string>
-    <string name="playlist_add_stopped">%1$d பாடல்கள் சேர்க்கப்பட்டன அல்லது ஏற்கனவே உள்ளன; %2$d பாடல்கள் சேர்க்கப்பட்டதா என்பது இன்னும் உறுதிப்படுத்தப்படவில்லை. சேர்க்கப்பட்ட பாடல்கள் தக்கவைக்கப்பட்டுள்ளன.</string>
-    <string name="playlist_add_uncertain">கடைசிக் கோரிக்கை வெற்றியடைந்திருக்கலாம். மீண்டும் முயற்சிக்கும் முன் பிளேலிச்ட்டைச் சரிபார்க்கவும்.</string>
     <string name="upload_sign_in_required">பாடல்களைப் பதிவேற்றுவதற்கு முன் YouTube Music இல் புகுபதிவு செய்யவும்.</string>
     <string name="upload_unsupported_type">ஆதரிக்கப்படாத கோப்பு வகை. mp3, m4a, wma, flac அல்லது ogg ஐப் பயன்படுத்தவும்.</string>
     <string name="upload_empty_file">தேர்ந்தெடுக்கப்பட்ட கோப்பு காலியாக உள்ளது அல்லது அதன் அளவு கிடைக்கவில்லை.</string>

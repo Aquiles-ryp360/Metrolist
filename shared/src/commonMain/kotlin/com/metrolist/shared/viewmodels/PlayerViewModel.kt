@@ -64,11 +64,12 @@ import com.metrolist.shared.settings.MusicVideoQuality
 import com.metrolist.shared.settings.PlayerBackgroundStyle
 import com.metrolist.shared.settings.PlayerThumbnailStyle
 import com.metrolist.shared.settings.Settings
-import com.metrolist.shared.settings.YouTubeCanvasMode
 import com.metrolist.shared.settings.targetHeight
 import com.metrolist.shared.state.GlobalYouTubeRepository
 import com.metrolist.shared.state.SongLikeState
 import com.metrolist.shared.state.SongMetadataState
+import com.metrolist.shared.ui.components.clearLiquidBackgroundArtCache
+import com.metrolist.shared.ui.player.clearFullscreenArtworkBleedCache
 import com.metrolist.shared.ui.theme.DefaultThemeColor
 import com.metrolist.shared.utils.Logger
 import com.metrolist.shared.utils.ShareUrls
@@ -147,14 +148,12 @@ interface PlayerPlatformServices {
 
     suspend fun cachedMusicVideoCanvas(
         songId: String,
-        mode: YouTubeCanvasMode,
         quality: MusicVideoQuality,
     ): PlayerViewModel.MusicVideoCanvas? = null
 
     suspend fun prepareMusicVideoCanvas(
         songId: String,
         canvas: PlayerViewModel.MusicVideoCanvas,
-        mode: YouTubeCanvasMode,
         quality: MusicVideoQuality,
         preload: Boolean,
     ): PlayerViewModel.MusicVideoCanvas = canvas
@@ -198,6 +197,14 @@ class PlayerViewModel(
     val currentPosition: StateFlow<Long> = playerConnection.currentPosition
     val bufferedPosition: StateFlow<Long> = playerConnection.bufferedPosition
     val playbackSpeed: StateFlow<Float> = playerConnection.playbackSpeedFlow
+    val currentTrackOccurrenceId: StateFlow<String?> =
+        combine(playerConnection.queueState, playerConnection.currentSong) { queueState, song ->
+            queueState.entries
+                .getOrNull(queueState.currentIndex)
+                ?.takeIf { it.song.id == song?.id }
+                ?.key
+                ?.toString()
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
     val isPlaybackLoading: StateFlow<Boolean> = playerConnection.isPlaybackLoading
     val wantsPlaybackState: StateFlow<Boolean> = playerConnection.wantsPlaybackState
     val progress: StateFlow<Float> = playerConnection.progress
@@ -224,6 +231,8 @@ class PlayerViewModel(
         platform.onMemoryPressure {
             gradientColorsCache.clear()
             canvasPreloader.clear()
+            clearFullscreenArtworkBleedCache()
+            clearLiquidBackgroundArtCache()
         }
         combine(playerConnection.currentSong, SongMetadataState.revision) { song, _ ->
             song?.let(SongMetadataState::apply)
@@ -481,7 +490,6 @@ class PlayerViewModel(
                         Settings.shared.enableAnimatedCovers,
                         Settings.shared.canvasEnabledSources,
                         Settings.shared.musicVideoPlaybackEnabled,
-                        Settings.shared.youtubeCanvasMode,
                         Settings.shared.youtubeCanvasQuality,
                         Settings.shared.animatedCoverResolution,
                         Settings.shared.playerThumbnailStyle == PlayerThumbnailStyle.FULLSCREEN,
@@ -626,7 +634,7 @@ class PlayerViewModel(
                 }
             }.launchIn(viewModelScope)
 
-        snapshotFlow { Settings.shared.youtubeCanvasQuality to Settings.shared.youtubeCanvasMode }
+        snapshotFlow { Settings.shared.youtubeCanvasQuality }
             .distinctUntilChanged()
             .onEach {
                 val current = _uiState.value.currentSong ?: return@onEach
@@ -795,9 +803,8 @@ class PlayerViewModel(
             return null
         }
         val songId = song.id
-        val mode = Settings.shared.youtubeCanvasMode
         val quality = Settings.shared.youtubeCanvasQuality
-        val cached = if (refresh) null else withContext(Dispatchers.IO) { platform.cachedMusicVideoCanvas(songId, mode, quality) }
+        val cached = if (refresh) null else withContext(Dispatchers.IO) { platform.cachedMusicVideoCanvas(songId, quality) }
         if (cached != null) return cached
         val resolved =
             withContext(Dispatchers.IO) {
@@ -823,7 +830,6 @@ class PlayerViewModel(
                 mapOf(
                     "queueSongId" to songId,
                     "counterpartPositionMap" to (resolved.positionMap != null).toString(),
-                    "canvasMode" to mode.name,
                     "refresh" to refresh.toString(),
                     "preload" to preload.toString(),
                 ),
@@ -847,9 +853,8 @@ class PlayerViewModel(
                     songId,
                     MusicVideoCanvas(
                         resource,
-                        youtubeCanvasPlaybackClips(mode, resource),
+                        youtubeCanvasPlaybackClips(resource),
                     ),
-                    mode,
                     quality,
                     preload,
                 )
@@ -1122,6 +1127,14 @@ class PlayerViewModel(
 
     fun previous() {
         playerConnection.skipToPrevious()
+    }
+
+    fun nextTrack() {
+        playerConnection.skipToNextTrack()
+    }
+
+    fun previousTrack() {
+        playerConnection.skipToPreviousTrack()
     }
 
     fun playQueueEntry(entryKey: Long) {
@@ -2203,6 +2216,7 @@ class PlayerViewModel(
         val isSuggested: Boolean = false,
         val thumbnailAspectRatio: Float = 1f,
         val musicVideoType: String? = null,
+        val checkAiLabel: Boolean = false,
     )
 
     private suspend fun SongItem.toQueueItemUiModel(isSuggested: Boolean): QueueItemUiModel =
@@ -2219,6 +2233,7 @@ class PlayerViewModel(
                 isSuggested = isSuggested,
                 thumbnailAspectRatio = previewAspectRatio,
                 musicVideoType = musicVideoType,
+                checkAiLabel = !isLocal && !isUploaded && !isPodcast && !isUnavailable,
             )
         }
 

@@ -151,7 +151,6 @@
     <string name="lyrics_not_found">لم يتم العثور على كلمات</string>
     <string name="sleep_timer">مؤقت النوم</string>
     <string name="sleep_timer_end_current_song">نهايه الأغنية الحالية</string>
-    <string name="sleep_timer_fade_out">تخفيت الصوت تدريجياً</string>
     <string name="sleep_timer_fade_out_enabled">سيتم تخفيت الصوت في الدقيقة الأخيرة</string>
     <string name="sleep_timer_remaining">تبقى: %1$s</string>
     <string name="sleep_timer_cancel">إلغاء مؤقِت النوم</string>
@@ -302,12 +301,9 @@
     <string name="apple_music_artist_video_quality_description">اختر الحد الأقصى لدقة فيديوهات الملف الشخصي المتحركه للفنانين</string>
     <string name="youtube_canvas_quality">جودة خلفية YouTube</string>
     <string name="youtube_canvas_quality_desc">دقة فيديوهات YouTube music المعروضة كخلفية (Canvas)</string>
-    <string name="youtube_canvas_mode">تشغيل Canvas على YouTube</string>
     <string name="youtube_video_canvas">لوحة فيديو YouTube</string>
     <string name="play_music_videos">تشغيل مقاطع الفيديو الموسيقية</string>
     <string name="video">فيديو</string>
-    <string name="youtube_canvas_mode_short_clips">مقاطع قصيرة</string>
-    <string name="youtube_canvas_mode_full_video">الفيديو الموسيقي بالكامل</string>
     <string name="canvas_content_order">ترتيب محتوى Canvas</string>
     <string name="canvas_content_order_desc">اختر مصدر الأعمال الفنية المتحركة الذي تريد تجربته أولاً</string>
     <string name="canvas_source_youtube_music_video">فيديو موسيقي من YouTube</string>
@@ -382,9 +378,14 @@
     <string name="lyrics_offset_decrease">−%1$d مللي ثانية</string>
     <string name="lyrics_offset_increase">+%1$d مللي ثانية</string>
     <string name="milliseconds_unit">مللي ثانية</string>
+    <string name="skip_all">تخطي الكل</string>
+    <string name="copy_error">نسخ الخطأ</string>
+    <string name="playlist_save_stopped">تم إيقاف الإضافة إلى %1$s. أعد المحاولة للإكمال.</string>
+    <string name="playlist_cache_failed">تم الحفظ في %1$s على YouTube. أعد المحاولة لتحديث هذا الجهاز.</string>
+    <string name="playlist_save_failed">تعذّرت الإضافة إلى %1$s</string>
+    <string name="playlist_save_pending">تم الحفظ في %1$s. ستتم المزامنة عند الاتصال بالإنترنت.</string>
+    <string name="playlist_save_skipped">تم تخطي المكرّر في %1$s</string>
     <string name="playlist_add_progress">تمت معالجة %1$d من أصل %2$d أغنية</string>
-    <string name="playlist_add_stopped">تمت إضافة %1$d أغنية أو كانت موجودة بالفعل؛ لا تزال إضافة %2$d أغنية غير مؤكدة. تم الاحتفاظ بالأغاني التي أُضيفت.</string>
-    <string name="playlist_add_uncertain">قد يكون الطلب الأخير قد نجح. تحقّق من قائمة الأغاني قبل إعادة المحاولة.</string>
     <string name="upload_sign_in_required">سجّل الدخول إلى YouTube Music قبل رفع الأغاني.</string>
     <string name="upload_unsupported_type">نوع الملف غير مدعوم. استخدم mp3 أو m4a أو wma أو flac أو ogg.</string>
     <string name="upload_empty_file">الملف المحدد فارغ أو لا يمكن معرفة حجمه.</string>
@@ -616,7 +617,6 @@
     <string name="settings_player_control_summary">أظهر عنصر التحكم هذا في المشغل الموسع</string>
     <string name="settings_mini_player_control_summary">أظهر عنصر التحكم هذا في المشغل المصغر</string>
     <string name="settings_mini_player_progress_summary">أظهر تقدم التشغيل حول غلاف المشغل المصغر</string>
-    <string name="settings_canvas_playback_summary">شغّل مقاطع قصيرة أو الفيديو الموسيقي كاملًا خلف المشغل</string>
     <string name="settings_normalization_summary">وازن مستوى الصوت بين الأغاني لتجنب الفروق الكبيرة</string>
     <string name="settings_loudness_target_summary">حدد مستوى الصوت المستهدف عند تفعيل تسوية الصوت</string>
     <string name="settings_stop_on_close_summary">أوقف التشغيل عند إزالة Metrolist من التطبيقات الأخيرة</string>

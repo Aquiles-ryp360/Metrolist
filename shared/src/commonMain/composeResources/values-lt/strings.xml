@@ -32,12 +32,9 @@
     <string name="apple_music_artist_video_quality_description">Pasirinkite maksimalią animuotų atlikėjų profilio vaizdo įrašų skyrą</string>
     <string name="youtube_canvas_quality">„YouTube“ drobės kokybė</string>
     <string name="youtube_canvas_quality_desc">„YouTube“ muzikinių vaizdo įrašų, rodomų kaip drobės fonas, skiriamoji geba</string>
-    <string name="youtube_canvas_mode">„YouTube“ drobės atkūrimas</string>
     <string name="youtube_video_canvas">„YouTube“ vaizdo drobė</string>
     <string name="play_music_videos">Leisti muzikinius vaizdo įrašus</string>
     <string name="video">Vaizdo įrašas</string>
-    <string name="youtube_canvas_mode_short_clips">Trumpi klipai</string>
-    <string name="youtube_canvas_mode_full_video">Pilnas muzikinis klipas</string>
     <string name="enable_animated_covers">Įgalinti animuotus viršelius</string>
     <string name="canvas_content_order">Drobės turinio tvarka</string>
     <string name="canvas_content_order_desc">Pasirinkite, kurį animuotų vaizdų šaltinį išbandyti pirmiausia</string>
@@ -103,8 +100,6 @@
     <string name="lyrics_offset_increase">+%1$d ms</string>
     <string name="milliseconds_unit">ms</string>
     <string name="playlist_add_progress">Apdorota %1$d iš %2$d dainų</string>
-    <string name="playlist_add_stopped">Pridėta arba jau yra %1$d dainų; %2$d dainų pridėjimas dar nepatvirtintas. Sėkmingai pridėtos dainos išsaugotos.</string>
-    <string name="playlist_add_uncertain">Paskutinė užklausa galėjo būti sėkminga. Prieš bandydami dar kartą, patikrinkite grojaraštį.</string>
     <string name="upload_sign_in_required">Prieš įkeldami dainas, prisijunkite prie „YouTube Music“.</string>
     <string name="upload_unsupported_type">Nepalaikomas failo tipas. Naudokite mp3, m4a, wma, flac arba ogg.</string>
     <string name="upload_empty_file">Pasirinktas failas tuščias arba jo dydis nežinomas.</string>

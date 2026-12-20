@@ -28,13 +28,23 @@ Client-health persistence is optional on every platform. Writes run in a process
 
 On Android, the audio extractor reads local files, completed captures, SABR audio and HTTP range chunks through an 8 KiB buffer. This groups small WebM header reads without changing HTTP range sizes. Each open discards unread bytes so seeks start at the requested position.
 
-Android checks the AudioTrack playback head once per second throughout offload sleep and switches to PCM after two seconds without observed progress. The 12-second playback watchdog remains the fallback for other output stalls.
+Android checks the AudioTrack playback head once per second throughout offload sleep and switches to PCM after two seconds without observed progress. If an offloaded track starts playing but its position never advances, Media3 reports a stuck player after 10 seconds, before offload sleep begins, and Android disables offload and recovers on PCM. The 12-second playback watchdog remains the fallback for other output stalls.
 
 Linux desktop prefers native PipeWire output. An unavailable library or daemon, a disconnected stream, or five seconds without consuming a full PCM ring selects Java Sound for the session and triggers one in-app notice. Output replacement retains unplayed PCM. Creation failures after fallback and drain failures use the existing audio-output error handling. See [Linux audio setup](desktop.md#linux-audio-setup) for routing and sandbox requirements.
 
+## SoundProof on Android
+
+Turn on **Skip AI music with SoundProof** in Content settings to check the queue against the [SoundProof artist database](https://github.com/NuclearBlox/SoundProof-Dumps). The switch starts off. Metrolist downloads the list from GitHub once a day and keeps the last successful list in the device cache for offline use. It sends no song or artist names to SoundProof or GitHub.
+
+Metrolist follows [SoundProof's default skip rules](https://github.com/NuclearBlox/SoundProof-extension/blob/main/Utils/processCurrentSong.js). It skips verified AI artists and artists with at least three votes when the AI vote margin rounds to 50% or more of all votes. It compares displayed and original artist names without regard to case. Artists who share a name can match the same entry. Local files, uploads and podcasts are exempt.
+
+Metrolist removes matches before choosing the next track for crossfade or gapless playback. If a list update flags a prepared track, the player discards that preload and prepares the next eligible track. The update leaves queues controlled by another device or a Listen Together host alone.
+
+The filtered list uses data from NuclearBlox's SoundProof under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) and [Soul0verAI by xoundbyte](https://github.com/xoundbyte/soul-over-ai) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
 ## Android track transitions
 
-When crossfade is disabled, or same-album gapless is enabled for consecutive tracks on one album, Android adds the resolved next audio source to the active ExoPlayer playlist before the current track ends. ExoPlayer handles the boundary without replacing the player or its audio session. Output volume applies user, sleep timer, crossfade and normalization attenuation gains, while `NormalizationAudioProcessor` handles boost on PCM. Offload requires gapless support only for queued same-album gapless transitions and stays disabled when either queued track needs normalization boost.
+When crossfade is disabled, or same-album gapless is enabled for consecutive tracks on one album, Android adds the resolved next audio source to the active ExoPlayer playlist before the current track ends. ExoPlayer handles the boundary without replacing the player or its audio session. Output volume applies user, sleep timer and normalization attenuation gains, while `NormalizationAudioProcessor` handles boost on PCM. Android applies [shared-session crossfades](audio-processing.md#equalizer-and-gain) to each player's PCM samples. Offload requires gapless support only for queued same-album gapless transitions and stays disabled when either queued track needs normalization boost.
 
 After a native handover, Android removes finished playlist items before queue promotion. The active player holds only the current source and, while preloading, the next source.
 
@@ -43,6 +53,14 @@ Cancellation after a native handover commits the playing track's identity, resou
 Other crossfades keep separate players and their gain ramps. All platforms use equal-power gains, so two unrelated songs keep constant loudness through the fade. On Android, the incoming song becomes current as soon as its player starts rendering. Next advances past it. If the outgoing player buffers, the new song returns to full gain. Video mode and fades involving podcast episodes keep the original handoff at the end of the fade. On that path, Next shortens the remaining fade to 300 ms and keeps the incoming position. Same-album gapless transitions use the playlist path and do not ramp, even when crossfade is enabled. Video, live streams and tracks restored at a nonzero position keep the separate-player preload path. Queue edits, repeat-one and end-of-song sleep timers cancel the queued source.
 
 On Android, `MusicService.seekTo` cancels an active crossfade and leaves an unstarted preload queued. A ready preload is discarded before EOF or crossfade handoff if its requested audio/video mode no longer matches the current settings.
+
+On iOS, the audio players turn off external playback, so over AirPlay the phone renders the sound instead of handing the stream to the receiver. CarPlay and AirPlay routes render only the newest `AVPlayer`, so two players cannot overlap there. CarPlay also ignores player volume. On these routes `MusicPlayer` renders the next song to a temporary 32-bit float PCM file whose start holds the outgoing song's tail, mixed with the same equal-power gains (`IosCrossfadeBridge.kt`), and queues the file behind the current item in the same `AVQueuePlayer`. `forwardPlaybackEndTime` ends the current item where the fade starts. Moving that end on a playing item stalls the audio, so the player sets it before the item starts, on a seek and on a route change. A fade with no planned end, such as crossfade switched on during the song, moves the end while the item plays and accepts one short stall. AirPlay buffers far ahead and goes silent for a moment at a song change that was queued too late, so on that route the file is rendered as soon as the next song is prepared instead of one minute before the fade. A suggested song joins the queue for this about 15 seconds into the current song, and a song the user adds still plays before it until 10 seconds before the fade. AirPlay applies player volume, so the tail is also mixed for the difference between the two songs' normalization attenuation. On AirPlay, audio taps apply attenuation before the equalizer limits the samples on both the stream and the mixed file. Each item applies its own normalization boost or attenuation because the queue can advance before the player sees the song change. If a required tap is unavailable, the song plays through without a fade. After a seek to within a minute of the fade with no file queued, the end is set only when the file is queued, which moves the stall ahead of the fade. If no file is queued 1.5 seconds before the early end, the player removes the end and the song plays through, or moves it when a file is still rendering for a later switch. A pause, a seek inside the mixed start, turning crossfade off or anything else that cancels a pending song change, such as the end-of-song sleep timer, reloads the song's own stream, which drops the outgoing tail like a cancelled two-player fade and ends the outgoing song's play at that point. If the stream fails to load, the file plays again with the gain it was mixed for, but its tail no longer counts toward the outgoing song. The float samples keep the mix's headroom, so an equalizer preamp in the audio tap can lower it without clipping. Until the mixed start ends or is dropped, listening history and scrobbling count the outgoing song as playing, SponsorBlock and silence skips wait, and the player keeps the normalization gain the file was mixed for, even if the setting changes. A normalization change before the switch updates the queued tap gain and renders the file again only if the mix changes. The fade ends at least one second before the next song does. The song changes without a fade when the next song is longer than ten minutes, when less than 512 MB would stay free, or when the file is not ready in time. Other iOS routes keep the two-player fade.
+
+## Desktop track transitions
+
+When crossfade is disabled, or same-album gapless applies to consecutive tracks on one album, desktop prepares the next track paused about 30 seconds before the current one ends. The prepared player decodes at the current output's sample rate and channel count, so FFmpeg resamples a 44.1 kHz track that follows a 48 kHz one. When the current player writes its last PCM, it hands its open output line to the prepared player, which queues its first frame directly behind the current track's last one in the same device buffer. The current track's tail plays out of that buffer, so the boundary has no drain wait, no new output stream and no gap. The incoming position reads zero until the device reaches its first frame. Normalization and volume for the incoming track apply from that frame through the usual 10 ms gain ramp.
+
+The handover requires a prepared player that has finished prebuffering, is registered with the queue, has not started, and has the same queue entry and playback instance it was prepared for. Crossfades, repeat-one, the end-of-song sleep timer, Device Connect control and cut-off cached audio keep the separate end-of-stream path. A pause during the tail pauses the shared output. Once the handover happens the old track has ended: a seek before the queue promotes the next track is ignored, and a later seek moves within the next track and drops the old track's remaining audio. The resampler is flushed at the end of each converted stream, so resampling does not trim a track's last samples.
 
 ## Bluetooth resume
 
@@ -72,13 +90,17 @@ The shared observer sends a four-character SHA-256 prefix to the [SponsorBlock A
 
 ## Sleep timer
 
-The shared dialog accepts one minute through 23 hours and 59 minutes. Saved defaults include duration, finish-current-song and fade. Reset uses those defaults or 15 minutes with both options off. Closing the dialog keeps an active timer running; canceling stops it and restores gain.
+The shared dialog uses the Material 3 `ScrollField` wheels to pick a duration from one minute through 23 hours and 59 minutes. Selecting End of song or End of playlist dims the wheels and takes priority over them; turning a wheel or selecting the same button again returns to a duration. The dialog opens at the duration, finish-current-song and fade values stored by earlier versions, or at 15 minutes with both options off. Reset returns the wheels to that duration and clears the End of song or End of playlist choice. Closing the dialog keeps an active timer running; canceling stops it and restores gain.
+
+End of playlist waits until the current song is the last queue entry that is not an autoplay recommendation and no playlist pages remain to load, then arms the end-of-song stop. Songs added or moved after the current one put it back to waiting. Starting it on the last song or a queue edit that makes the current song last cancels a prepared next track; advancing to the last song lets a running crossfade into it finish.
 
 Finish current song arms an end-of-song stop when the countdown expires and cancels crossfade. Fade applies to the final song. Android samples an active end-of-song fade every 500 ms while playing, independently of background progress publishing. Unknown duration keeps full gain until a duration or end event is available. Desktop uses a wall-clock countdown, including suspension time.
 
 ## Network monitoring and casting
 
 Desktop samples interface addresses, JVM proxy properties and the playback host every two seconds while the main window is shown or network playback is requested. These samples do no DNS lookup or route probing. A changed sample triggers a full DNS and UDP route snapshot; otherwise it runs after 20 seconds. Interface and explicit JVM proxy switches trigger a probe on the next sample. Routing-only VPN changes reach a full probe within 22 seconds plus snapshot execution time. DNS resolution retains the JVM cache policy.
+
+When the current media host has no usable route, desktop checks the YouTube Music API host before marking the network offline. This lets playback request a fresh stream URL after a CDN DNS failure. Explicit JVM proxies still determine connectivity through their own hosts.
 
 Hidden, idle windows sample and probe every 60 seconds. Leaving the hidden, idle state triggers a full snapshot. Android keeps its connectivity callbacks.
 
@@ -90,11 +112,7 @@ DLNA and Sonos load media with full DIDL-Lite metadata, then minimal metadata, t
 
 Desktop cast discovery runs only while the device picker and its window are visible, including workspace and minimized state. Hiding or closing the picker stops discovery; showing it again starts a fresh pass. Explicit discovery calls remain available. Android's picker retains its lifecycle-based discovery control.
 
-## Verification
-
-Run affected [platform checks](checks.md#platform-checks). Check both error-setting values, repeat modes, pause, local audio, synchronized playback and retry. For timers, check cancellation, unknown duration, crossfade and background/suspend behavior on each affected platform.
-
-For network monitoring, switch Wi-Fi, VPN routes and JVM proxies during playback and while hidden and idle. On Google Cast and DLNA/Sonos receivers, pause and resume with the TV remote, change volume locally and externally, seek, skip tracks, reach EOF and disconnect the receiver while playing and paused. Confirm playback position advances between Cast status messages. Keep the desktop picker open while hiding, minimizing and restoring its window; discovery must stop and restart without interrupting playback.
+## Receivers and radio
 
 FCast v3 subscribes to media-end events and matches their media URL to the loaded item before advancing the queue. Older receivers retain playback-update completion detection. Stop keeps late playback updates from reactivating the item; Play reloads stopped media at the latest requested seek position. Verify end-to-next, Stop then Play, and seeking before replay on a receiver.
 
@@ -102,4 +120,4 @@ The Android and desktop cast proxy checks upstream byte offsets and total size b
 
 Desktop Radio retains the initial page continuation and its recommendation mode for autoplay. Android persists explicit chip selection separately from the default selected chip, so restoring a queue keeps the chosen feed.
 
-A seek during FCast startup updates the pending position used to accept receiver reports. This also applies when replay starts after Stop or an end event.
+A seek during FCast startup updates the pending position used to accept receiver reports. This also applies when replay starts after Stop or an end event. If a v3 receiver omits the position, listening history waits for a playback report generated at or after the receiver's PlayUpdate for the loaded URL.

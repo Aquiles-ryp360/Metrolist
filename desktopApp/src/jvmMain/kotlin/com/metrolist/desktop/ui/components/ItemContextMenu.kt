@@ -157,6 +157,7 @@ import com.metrolist.shared.model.presentCollectionWithPlayCounts
 import com.metrolist.shared.model.previewThumbnailUrl
 import com.metrolist.shared.model.speedDialItemId
 import com.metrolist.shared.model.toSongItem
+import com.metrolist.shared.playback.fromPlaylist
 import com.metrolist.shared.settings.BlockedContent
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.state.GlobalYouTubeRepository
@@ -285,6 +286,7 @@ fun SongContextMenu(
     onHideFromLibrary: (() -> Unit)? = null,
     additionalActions: List<PlayerMenuAction> = emptyList(),
     onPlaybackAction: () -> Unit = {},
+    queuePlaylistId: String? = null,
     onDismiss: () -> Unit,
 ) {
     var showDetails by remember(song.id) { mutableStateOf(false) }
@@ -314,6 +316,7 @@ fun SongContextMenu(
         val isGuest = PlayerState.isListenTogetherGuest()
         val downloadState = mediaDownloadState(song.id)
         val isPinned = song.id in HomeState.uiState.speedDialPinnedIds
+        val queueSong = song.fromPlaylist(queuePlaylistId)
         songMediaMenuModel(
             song = song,
             deleteUploadAction = deleteUploadAction,
@@ -328,7 +331,7 @@ fun SongContextMenu(
                 sharedMenuPlayState.cancel()
                 sharedMenuQueueAdditions.cancel()
                 onPlaybackAction()
-                playback.play(song)
+                playback.play(queueSong)
             },
             onLike = {
                 PlayerState.toggleLike(song)
@@ -347,8 +350,9 @@ fun SongContextMenu(
             },
             onShare = { shareSong(song) },
             onSuggestToHost = { suggestToHost(song) },
-            onPlayNext = { sharedMenuQueueAdditions.enqueue(song, listOf(song), playback) { playNext() } },
-            onAddToQueue = { sharedMenuQueueAdditions.enqueue(song, listOf(song), playback) { addToQueue() } },
+            onPlayNext = { sharedMenuQueueAdditions.enqueue(song, listOf(queueSong), playback) { playNext() } },
+            onAddToQueue = { sharedMenuQueueAdditions.enqueue(song, listOf(queueSong), playback) { addToQueue() } },
+            pinMoves = HomeState.speedDialPinMoves(song.id),
             onTogglePin = {
                 if (isPinned) HomeState.unpinSpeedDialItem(song.id) else HomeState.pinSpeedDialItem(song)
             },
@@ -420,6 +424,7 @@ fun AlbumContextMenu(
             onPlayNext = playbackActions::playNext,
             onAddToQueue = playbackActions::addToQueue,
             onAddToPlaylist = { withMediaSongs(album, songs) { PlayerState.showAddToPlaylistSongs = it } },
+            pinMoves = HomeState.speedDialPinMoves(album.id),
             onTogglePin = {
                 if (isPinned) HomeState.unpinSpeedDialItem(album.id) else HomeState.pinSpeedDialItem(album)
             },
@@ -464,6 +469,7 @@ fun ArtistContextMenu(
             onShare = { AppState.copyToClipboard(ShareUrls.artist(artist.id)) },
             onPlayNext = playbackActions::playNext,
             onAddToQueue = playbackActions::addToQueue,
+            pinMoves = HomeState.speedDialPinMoves(artist.id),
             onTogglePin = {
                 if (isPinned) HomeState.unpinSpeedDialItem(artist.id) else HomeState.pinSpeedDialItem(artist)
             },
@@ -515,6 +521,7 @@ fun PlaylistContextMenu(
                 playlist = playlist,
                 onDismiss = onDismiss,
                 isPinned = isPinned,
+                pinMoves = HomeState.speedDialPinMoves(playlist.id),
                 onTogglePin = {
                     if (isPinned) HomeState.unpinSpeedDialItem(playlist.id) else HomeState.pinSpeedDialItem(playlist)
                 },
@@ -600,6 +607,7 @@ fun PlaylistContextMenu(
             onAddToQueue = {
                 launchTrackedMenuQueueAction(playlist, songs, playback, MediaMenuPlaybackActions::addToQueue)
             },
+            pinMoves = HomeState.speedDialPinMoves(playlist.id),
             onTogglePin = {
                 if (isPinned) HomeState.unpinSpeedDialItem(playlist.id) else HomeState.pinSpeedDialItem(playlist)
             },
@@ -741,6 +749,7 @@ fun PodcastContextMenu(
             onShare = { AppState.copyToClipboard(ShareUrls.podcast(podcast.id)) },
             onPlayNext = playbackActions::playNext,
             onAddToQueue = playbackActions::addToQueue,
+            pinMoves = HomeState.speedDialPinMoves(podcast.id),
             onTogglePin = {
                 if (isPinned) HomeState.unpinSpeedDialItem(podcast.id) else HomeState.pinSpeedDialItem(podcast)
             },

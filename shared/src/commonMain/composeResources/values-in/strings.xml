@@ -116,7 +116,6 @@
     <string name="lyrics_not_found">Lirik tidak ditemukan</string>
     <string name="sleep_timer">Waktu tidur</string>
     <string name="sleep_timer_end_current_song">Akhir lagu saat ini</string>
-    <string name="sleep_timer_fade_out">Fade out di menit terakhir</string>
     <string name="sleep_timer_fade_out_enabled">Audio akan pudar selama menit terakhir.</string>
     <string name="sleep_timer_remaining">Tersisa: %1$s</string>
     <string name="sleep_timer_cancel">Batalkan timer</string>
@@ -598,7 +597,6 @@
     <string name="export_format_csv_description">Daftar lagu untuk spreadsheets</string>
     <string name="export_saved">Ekspor disimpan</string>
     <string name="full_screen">Layar penuh</string>
-    <string name="enter_pip" tools:ignore="MissingTranslation">Masuk picture-in-picture</string>
     <string name="enter_fullscreen" tools:ignore="MissingTranslation">Masuk ke layar penuh</string>
     <string name="hidden_item_fallback" translatable="false">%1$s - %2$s</string>
     <string name="hidden_item_type_auto">Playlist otomatis</string>
@@ -945,7 +943,6 @@
     <string name="import_error_local_files_require_local_playlist">File audio lokal hanya dapat diimpor ke playlist lokal.</string>
     <string name="import_error_file_read_failed">File playlist tidak dapat dibaca. Pilih lagi dan berikan akses file.</string>
     <string name="settings_lyrics_description">Pengambilan dan penerjemahan lirik</string>
-    <string name="appearance_app_icon_credit">Ikon alternatif dari Kayé (@thy_k di Discord)</string>
     <string name="lyrics_show_on_player_desc">Tampilkan baris lirik saat ini di pemutar</string>
     <string name="discord_rich_presence">Rich presence</string>
     <string name="theme_palette_vibrant">Cerah (Vibrant)</string>
@@ -1091,11 +1088,8 @@
     <string name="apple_music_artist_video_quality_description">Pilih resolusi maksimum untuk video profil artis animasi</string>
     <string name="youtube_canvas_quality">Kualitas kanvas YouTube</string>
     <string name="youtube_canvas_quality_desc">Resolusi video musik YouTube yang digunakan sebagai latar kanvas</string>
-    <string name="youtube_canvas_mode">Pemutaran kanvas YouTube</string>
     <string name="youtube_video_canvas">Kanvas video YouTube</string>
     <string name="play_music_videos">Putar video musik</string>
-    <string name="youtube_canvas_mode_short_clips">Klip pendek</string>
-    <string name="youtube_canvas_mode_full_video">Video musik lengkap</string>
     <string name="canvas_content_order">Urutan konten kanvas</string>
     <string name="canvas_content_order_desc">Pilih sumber artwork animasi mana yang aplikasi coba terlebih dahulu</string>
     <string name="logout">Keluar</string>
@@ -1147,7 +1141,6 @@
     <string name="select_to_cancel">Pilih untuk membatalkan</string>
     <string name="show_interval_indicator">Indikator interval</string>
     <string name="show_lyrics">Tampilkan lirik</string>
-    <string name="details_desc">Lihat informasi lagu</string>
     <string name="password">Sandi</string>
     <string name="episodes_for_later">Episode untuk nanti</string>
     <string name="downloaded_episodes">Unduh episode</string>
@@ -1410,7 +1403,6 @@
     <string name="lyrics_respect_agent_positioning_desc">Gunakan peran penyanyi untuk menyelaraskan baris lirik, termasuk vokal latar</string>
     <string name="lyrics_behavior">Perilaku lirik</string>
     <string name="android_auto_pinned_playlists">Playlist berkendara yang disematkan</string>
-    <string name="android_auto_pinned_playlists_desc">Pilih hingga enam playlist untuk ditampilkan pertama kali di layar beranda mobil untuk pemutaran satu ketuk. Urutan pilihannya dipertahankan.</string>
     <string name="android_auto_choose_pinned_playlists">Pilih playlist berkendara</string>
     <string name="android_auto_pinned_playlist_mode_desc">Pilih cara playlist berkendara yang disematkan dimulai</string>
     <string name="voice_search_setting_desc">Gunakan tombol mikrofon untuk mencari dengan suara. Tahan item navigasi Pencarian untuk mengenali musik yang sedang terdengar di sekitar.</string>
@@ -1537,8 +1529,6 @@
     <string name="lyrics_offset_increase">+%1$d md</string>
     <string name="milliseconds_unit">md</string>
     <string name="playlist_add_progress">%1$d dari %2$d lagu telah diproses</string>
-    <string name="playlist_add_stopped">%1$d lagu telah ditambahkan atau sudah ada; penambahan %2$d lagu belum dikonfirmasi. Lagu yang berhasil ditambahkan tetap disimpan.</string>
-    <string name="playlist_add_uncertain">Permintaan terakhir mungkin berhasil. Periksa playlist sebelum mencoba lagi.</string>
     <string name="upload_sign_in_required">Masuk ke YouTube Music sebelum mengunggah lagu.</string>
     <string name="upload_unsupported_type">YouTube Music tidak mendukung format ini. Ubah ke MP3, M4A, WMA, FLAC, atau OGG sebelum mengunggah. File Ogg Opus (.opus) juga didukung.</string>
     <string name="upload_empty_file">File yang dipilih kosong atau ukurannya tidak tersedia.</string>
@@ -1779,7 +1769,6 @@
     <string name="ai_translation_model">Model terjemahan</string>
     <string name="ai_target_language">Target bahasa</string>
     <string name="ai_deepl_formality">Formalitas</string>
-    <string name="add_to_queue_desc">Tambahkan ke bagian bawah antrean Anda</string>
     <string name="recognition_match_found">Kecocokan ditemukan</string>
     <string name="recognition_listening_hint">Tahan ponsel Anda di dekat musik</string>
     <string name="no_recognized_songs_hint">Lagu yang Anda identifikasi akan muncul di sini.</string>
@@ -1819,7 +1808,6 @@
     <string name="integration_on">Aktif</string>
     <string name="device_connect_direct_title">Hubungkan melalui alamat IP</string>
     <string name="advanced">Lanjutan</string>
-    <string name="token_adv_login_description">Ini adalah metode login lanjutan. Sebagai alternatif portal web, Anda bisa langsung memasukkan atau memperbarui token login di sini.\nCara ini dapat mempercepat proses login di beberapa perangkat.\nPerlu dipahami, aplikasi tidak akan menerima token dengan format tidak valid atau token yang gagal diproses.\n\nJangan bagikan token ini.</string>
     <string name="credits_multiplatform_developer">Pengembang Multiplatform</string>
     <string name="lyrics_offset">Offset lirik</string>
     <string name="lyrics_offset_earlier">%1$d ms lebih awal</string>
@@ -2004,7 +1992,6 @@
     <string name="cast_playback_failed">Perangkat Cast gagal menjalankan tindakan pemutaran tersebut.</string>
     <string name="lyrics_romanization_syllable_description">Tampilkan romanisasi di bawah setiap kata dalam lirik yang disinkronkan kata-per-kata. (gaya Apple Music)</string>
     <string name="username">Username</string>
-    <string name="play_next_desc">Tambahkan ke bagian atas antrean Anda</string>
     <string name="refetch_desc">Ambil metadata terbaru dari YouTube Music</string>
     <string name="cache_size_warning_title">Kurang batas cache?</string>
     <string name="cache_size_warning_message">Limit cache yang baru lebih kecil dari yang sekarang (%1$s). App mungkin menghapus beberapa file dari %2$s untuk menerapkan limit baru. Lanjutkan?</string>
@@ -2135,9 +2122,6 @@
     <string name="linear">Linier</string>
     <string name="sleep_timer_hour">Jam</string>
     <string name="sleep_timer_minute">Menit</string>
-    <string name="sleep_timer_advanced_options">Opsi lanjutan</string>
-    <string name="sleep_timer_finish_current_song">Stop timer di akhir lagu ketika timer habis</string>
-    <string name="sleep_timer_set_default">Atur sebagai default</string>
     <string name="genre">Genre</string>
     <string name="recognize">Kenali</string>
     <string name="select">Pilih</string>
@@ -2359,7 +2343,6 @@
     <string name="settings_player_control_summary">Tampilkan kontrol ini di pemutar yang diperluas</string>
     <string name="settings_mini_player_control_summary">Tampilkan kontrol ini di pemutar mini</string>
     <string name="settings_mini_player_progress_summary">Tampilkan kemajuan pemutaran di sekeliling sampul pemutar mini</string>
-    <string name="settings_canvas_playback_summary">Putar klip pendek atau seluruh video musik di belakang pemutar</string>
     <string name="settings_normalization_summary">Seimbangkan volume antar lagu agar tidak berbeda jauh</string>
     <string name="settings_loudness_target_summary">Atur volume sasaran saat normalisasi audio aktif</string>
     <string name="settings_stop_on_close_summary">Hentikan pemutaran saat Metrolist disingkirkan dari aplikasi terbaru</string>

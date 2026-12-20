@@ -122,7 +122,6 @@
     <string name="lyrics_not_found">متن‌ترانه پیدا نشد</string>
     <string name="sleep_timer">تایمر خواب</string>
     <string name="sleep_timer_end_current_song">پایان این ترانه</string>
-    <string name="sleep_timer_fade_out">محو صدا</string>
     <string name="sleep_timer_fade_out_enabled">صدا در دقیقه آخر محو خواهد شد.</string>
     <string name="sleep_timer_remaining">مانده: %1$s</string>
     <string name="sleep_timer_cancel">لغو تایمر</string>
@@ -236,12 +235,9 @@
     <string name="apple_music_artist_video_quality_description">حداکثر وضوح را برای ویدیوهای نمایه هنرمند متحرک انتخاب کنید</string>
     <string name="youtube_canvas_quality">کیفیت بوم یوتیوب</string>
     <string name="youtube_canvas_quality_desc">وضوح ویدیوهای موسیقی YouTube که پس‌زمینه بوم هستند</string>
-    <string name="youtube_canvas_mode">پخش بوم یوتیوب</string>
     <string name="youtube_video_canvas">بوم ویدیویی یوتیوب</string>
     <string name="play_music_videos">پخش ویدیوهای موسیقی</string>
     <string name="video">ویدیو</string>
-    <string name="youtube_canvas_mode_short_clips">کلیپ های کوتاه</string>
-    <string name="youtube_canvas_mode_full_video">موزیک ویدیو کامل</string>
     <string name="enable_animated_covers">فعال کردن جلدهای متحرک</string>
     <string name="canvas_content_order">ترتیب محتوای بوم</string>
     <string name="canvas_content_order_desc">انتخاب کنید کدام منبع اثر هنری متحرک ابتدا امتحان شود</string>
@@ -366,8 +362,6 @@
     <string name="lyrics_offset_increase">+%1$d میلی‌ثانیه</string>
     <string name="milliseconds_unit">میلی‌ثانیه</string>
     <string name="playlist_add_progress">%1$d آهنگ از %2$d آهنگ پردازش شد</string>
-    <string name="playlist_add_stopped">%1$d آهنگ اضافه شده یا از قبل موجود است؛ اضافه‌شدن %2$d آهنگ هنوز تأیید نشده است. آهنگ‌های اضافه‌شده حفظ شدند.</string>
-    <string name="playlist_add_uncertain">ممکن است آخرین درخواست موفق بوده باشد. پیش از تلاش دوباره، فهرست‌پخش را بررسی کنید.</string>
     <string name="upload_sign_in_required">پیش از بارگذاری آهنگ‌ها، وارد حساب خود در YouTube Music شوید.</string>
     <string name="upload_unsupported_type">نوع فایل پشتیبانی نمی‌شود. از mp3، m4a، wma، flac یا ogg استفاده کنید.</string>
     <string name="upload_empty_file">فایل انتخاب‌شده خالی است یا اندازهٔ آن در دسترس نیست.</string>
@@ -527,7 +521,6 @@
     <string name="lastfm_service_error">ورود به Last.fm در دسترس نیست. لطفاً بعداً دوباره تلاش کنید.</string>
     <string name="song_cache_location_custom">پوشه سفارشی</string>
     <string name="song_cache_location_custom_desc">پوشه سفارشی انتخاب‌شده از طریق Storage Access Framework</string>
-
     <string name="settings_appearance_overview">پوسته، قلم‌ها و ظاهر پخش‌کننده</string>
     <string name="settings_android_auto_overview">فهرست‌های پخش خودرو و مقصد افزودن سریع</string>
     <string name="settings_about_overview">مشارکت‌کنندگان، پیوندهای انجمن و مجوزها</string>
@@ -564,7 +557,6 @@
     <string name="settings_player_control_summary">نمایش این کنترل در پخش‌کنندهٔ بازشده</string>
     <string name="settings_mini_player_control_summary">نمایش این کنترل در پخش‌کنندهٔ کوچک</string>
     <string name="settings_mini_player_progress_summary">نمایش پیشرفت پخش دور جلد پخش‌کنندهٔ کوچک</string>
-    <string name="settings_canvas_playback_summary">پخش کلیپ‌های کوتاه یا کل موزیک‌ویدیو پشت پخش‌کننده</string>
     <string name="settings_normalization_summary">متعادل کردن بلندی صدا میان آهنگ‌ها برای جلوگیری از اختلاف زیاد</string>
     <string name="settings_loudness_target_summary">تنظیم بلندی صدای هدف هنگام فعال بودن یکسان‌سازی صدا</string>
     <string name="settings_stop_on_close_summary">توقف پخش هنگام کنار زدن Metrolist از برنامه‌های اخیر</string>

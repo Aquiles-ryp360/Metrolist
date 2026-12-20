@@ -201,12 +201,9 @@
     <string name="apple_music_artist_video_quality_description">Vel den høgaste oppløysinga for animerte artistprofilvideoar</string>
     <string name="youtube_canvas_quality">Kvalitet på YouTube-lerret</string>
     <string name="youtube_canvas_quality_desc">Oppløysinga for YouTube-musikkvideoar viste som lerretsbakgrunn</string>
-    <string name="youtube_canvas_mode">YouTube-lerretavspeling</string>
     <string name="youtube_video_canvas">YouTube-videolerret</string>
     <string name="play_music_videos">Spel av musikkvideoar</string>
     <string name="video">Video</string>
-    <string name="youtube_canvas_mode_short_clips">Korte klipp</string>
-    <string name="youtube_canvas_mode_full_video">Heil musikkvideo</string>
     <string name="enable_animated_covers">Slå på animerte cover</string>
     <string name="canvas_content_order">Rekkjefølgje på Canvas-innhald</string>
     <string name="canvas_content_order_desc">Vel kva kjelde for animert grafikk som skal prøvast først.</string>
@@ -267,8 +264,6 @@
     <string name="lyrics_offset_increase">+%1$d ms</string>
     <string name="milliseconds_unit">ms</string>
     <string name="playlist_add_progress">Handsama %1$d av %2$d songar</string>
-    <string name="playlist_add_stopped">%1$d songar er lagde til eller finst frå før; det er enno ikkje stadfesta om %2$d songar er lagde til. Songane som vart lagde til, er tekne vare på.</string>
-    <string name="playlist_add_uncertain">Den siste førespurnaden kan ha lukkast. Sjekk spelelista før du prøver på nytt.</string>
     <string name="upload_sign_in_required">Logg inn på YouTube Music før du lastar opp songar.</string>
     <string name="upload_unsupported_type">Filtypen er ikkje støtta. Bruk mp3, m4a, wma, flac eller ogg.</string>
     <string name="upload_empty_file">Den valde fila er tom, eller storleiken er ikkje tilgjengeleg.</string>

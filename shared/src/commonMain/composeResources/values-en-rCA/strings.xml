@@ -37,12 +37,9 @@
     <string name="apple_music_artist_video_quality_description">Choose the maximum resolution for animated artist profile videos</string>
     <string name="youtube_canvas_quality">YouTube canvas quality</string>
     <string name="youtube_canvas_quality_desc">Resolution for YouTube music videos used as canvas backgrounds</string>
-    <string name="youtube_canvas_mode">YouTube canvas playback</string>
     <string name="youtube_video_canvas">YouTube video canvas</string>
     <string name="play_music_videos">Play music videos</string>
     <string name="video">Video</string>
-    <string name="youtube_canvas_mode_short_clips">Short clips</string>
-    <string name="youtube_canvas_mode_full_video">Full music video</string>
     <string name="enable_animated_covers">Enable animated covers</string>
     <string name="enable_animated_covers_desc">Show animated covers from Spotify and Apple Music when available. Uses more storage and mobile data.</string>
     <string name="canvas_content_order">Canvas content order</string>
@@ -93,8 +90,6 @@
     <string name="partial_song_count">≥ %1$s</string>
     <string name="http_status_code">HTTP %1$d</string>
     <string name="playlist_add_progress">Processed %1$d of %2$d tracks</string>
-    <string name="playlist_add_stopped">%1$d tracks completed or already present; %2$d tracks remain unconfirmed. Completed additions were kept.</string>
-    <string name="playlist_add_uncertain">The last request may have succeeded. Check the playlist before retrying.</string>
     <string name="upload_sign_in_required">Sign in to YouTube Music before uploading songs.</string>
     <string name="upload_unsupported_type">Unsupported file type. Use mp3, m4a, wma, flac, or ogg.</string>
     <string name="upload_empty_file">The selected file is empty or its size is unavailable.</string>
@@ -302,7 +297,6 @@
     <string name="settings_player_control_summary">Show this control in the expanded player</string>
     <string name="settings_mini_player_control_summary">Show this control in the mini player</string>
     <string name="settings_mini_player_progress_summary">Show playback progress around the mini player's artwork</string>
-    <string name="settings_canvas_playback_summary">Play short clips or the full music video behind the player</string>
     <string name="settings_normalization_summary">Balance volume between songs to avoid large changes</string>
     <string name="settings_loudness_target_summary">Set the target loudness when audio normalization is on</string>
     <string name="settings_stop_on_close_summary">Stop playback when Metrolist is swiped out of recent apps</string>

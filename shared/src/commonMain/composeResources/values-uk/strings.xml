@@ -215,12 +215,9 @@
     <string name="apple_music_artist_video_quality_description">Виберіть максимальну роздільну здатність для анімованих відео профілю виконавця</string>
     <string name="youtube_canvas_quality">Якість полотна YouTube</string>
     <string name="youtube_canvas_quality_desc">Роздільна здатність музичних відео YouTube, що відображаються як фонове полотно</string>
-    <string name="youtube_canvas_mode">Відтворення полотна YouTube</string>
     <string name="youtube_video_canvas">Відеополотно YouTube</string>
     <string name="play_music_videos">Відтворювати музичні відео</string>
     <string name="video">Відео</string>
-    <string name="youtube_canvas_mode_short_clips">Короткі кліпи</string>
-    <string name="youtube_canvas_mode_full_video">Повне музичне відео</string>
     <string name="enable_animated_covers">Увімкнути анімовані обкладинки</string>
     <string name="canvas_content_order">Порядок вмісту Canvas</string>
     <string name="canvas_content_order_desc">Виберіть, яке джерело анімованих зображень перевіряти першим</string>
@@ -289,9 +286,9 @@
     <string name="lyrics_offset_decrease">−%1$d мс</string>
     <string name="lyrics_offset_increase">+%1$d мс</string>
     <string name="milliseconds_unit">мс</string>
+    <string name="skip_all">Пропустити всі</string>
+    <string name="copy_error">Скопіювати помилку</string>
     <string name="playlist_add_progress">Оброблено %1$d з %2$d композицій</string>
-    <string name="playlist_add_stopped">Додано або вже наявні: %1$d композицій; додавання %2$d композицій залишається непідтвердженим. Додані композиції збережено.</string>
-    <string name="playlist_add_uncertain">Останній запит міг завершитися успішно. Перевірте плейлист перед повторною спробою.</string>
     <string name="upload_sign_in_required">Увійдіть у YouTube Music, перш ніж завантажувати музику.</string>
     <string name="upload_unsupported_type">Непідтримуваний тип файлу. Використовуйте mp3, m4a, wma, flac або ogg.</string>
     <string name="upload_empty_file">Вибраний файл порожній або його розмір недоступний.</string>
@@ -489,7 +486,6 @@
     <string name="settings_player_control_summary">Показувати цей елемент керування в розгорнутому плеєрі</string>
     <string name="settings_mini_player_control_summary">Показувати цей елемент керування в мініплеєрі</string>
     <string name="settings_mini_player_progress_summary">Показувати перебіг відтворення навколо обкладинки мініплеєра</string>
-    <string name="settings_canvas_playback_summary">Відтворювати короткі фрагменти або повний кліп позаду плеєра</string>
     <string name="settings_normalization_summary">Вирівнювати гучність пісень, щоб уникнути різких перепадів</string>
     <string name="settings_loudness_target_summary">Задайте цільову гучність, коли нормалізацію звуку ввімкнено</string>
     <string name="settings_stop_on_close_summary">Зупиняти відтворення після вилучення Metrolist з недавніх застосунків</string>

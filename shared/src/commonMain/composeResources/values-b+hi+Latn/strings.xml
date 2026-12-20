@@ -123,7 +123,6 @@
     <string name="lyrics_not_found">Lyrics nahi mile</string>
     <string name="sleep_timer">Sone ki timer</string>
     <string name="sleep_timer_end_current_song">Chal rahe gaane ka ant</string>
-    <string name="sleep_timer_fade_out">Audio dheere-dheere kam hona</string>
     <string name="sleep_timer_fade_out_enabled">Audio ant ke minute me dheere-dheere kam hoga.</string>
     <string name="sleep_timer_remaining">Bache hue: %1$s</string>
     <string name="sleep_timer_cancel">Timer chhod de</string>
@@ -306,7 +305,6 @@
     <string name="appearance_theme">Theme</string>
     <string name="appearance_style">Shaili</string>
     <string name="appearance_app_icon">App ki chinh</string>
-    <string name="appearance_app_icon_credit">Kayé (Discord par @thy_k) ke dwara dusre chinh</string>
     <string name="material_you" translatable="false">Material You</string>
     <string name="material_you_description">Apne aap banayi gayi roop yojna istmaal kare</string>
     <string name="song_artwork_colors">Gaane ki kala se liye gaye rang</string>
@@ -413,7 +411,6 @@
         <item quantity="other">%1$d kalakar roke gaye</item>
     </plurals>
     <string name="android_auto_pinned_playlists">Gaadi chalane ke liye pin ki gayi geet suchiya</string>
-    <string name="android_auto_pinned_playlists_desc">Car ki mukhya pristha me dabane par geet chalane ke liye cheh geet suchiyo tak chune. Inki chuni hui kram bani rahegi.</string>
     <string name="android_auto_pinned_playlists_count">%2$d me se %1$d pin ki gayi</string>
     <string name="android_auto_choose_pinned_playlists">Gaadi chalane ke liye geet suchiya chune</string>
     <string name="android_auto_pinned_playlist_mode">Geet suchi ki geet chalan</string>
@@ -633,12 +630,9 @@
     <string name="apple_music_artist_video_quality_description">Animated artist profile videos ke liye maximum resolution chunein</string>
     <string name="youtube_canvas_quality">YouTube Canvas ki quality</string>
     <string name="youtube_canvas_quality_desc">Canvas backgrounds ke roop mein dikhaye gaye YouTube music videos ka resolution</string>
-    <string name="youtube_canvas_mode">YouTube Canvas ka playback</string>
     <string name="youtube_video_canvas">YouTube video ka canvas</string>
     <string name="play_music_videos">Music video chalaen</string>
     <string name="video">Video</string>
-    <string name="youtube_canvas_mode_short_clips">Chhote clips</string>
-    <string name="youtube_canvas_mode_full_video">Pura music video</string>
     <string name="canvas_content_order">Canvas content ka kram</string>
     <string name="canvas_content_order_desc">Chunein ki animated artwork ka kaunsa source pehle aazmaya jaye</string>
     <string name="canvas_source_youtube_music_video">YouTube music video</string>
@@ -694,8 +688,6 @@
     <string name="lyrics_offset_increase">+%1$d millisecond</string>
     <string name="milliseconds_unit">Millisecond</string>
     <string name="playlist_add_progress">%2$d mein se %1$d gaanon par kaam ho gaya</string>
-    <string name="playlist_add_stopped">%1$d gaane jod diye gaye ya pehle se maujood hain; %2$d gaanon ke judne ki pushti abhi baaki hai. Jode gaye gaane rakhe gaye hain.</string>
-    <string name="playlist_add_uncertain">Pichhla anurodh safal ho sakta hai. Dobara koshish karne se pehle geet suchi jaanch lein.</string>
     <string name="upload_sign_in_required">Gaane bhejne se pehle YouTube Music mein login karein.</string>
     <string name="upload_unsupported_type">Is tarah ki file samarthit nahi hai. mp3, m4a, wma, flac ya ogg ka istemal karein.</string>
     <string name="upload_empty_file">Chuni gayi file khaali hai ya uska aakar uplabdh nahi hai.</string>
@@ -887,7 +879,6 @@
     <string name="settings_player_control_summary">Yeh control bade player me dikhaye</string>
     <string name="settings_mini_player_control_summary">Yeh control mini player me dikhaye</string>
     <string name="settings_mini_player_progress_summary">Mini player ke cover ke charo taraf playback ki pragati dikhaye</string>
-    <string name="settings_canvas_playback_summary">Player ke peeche chhote clips ya poora music video chalaye</string>
     <string name="settings_normalization_summary">Gaano ki aawaz barabar kare taaki bada antar na ho</string>
     <string name="settings_loudness_target_summary">Audio normalization chalu hone par aawaz ka lakshya star tay kare</string>
     <string name="settings_stop_on_close_summary">Haal ke apps se Metrolist hatane par playback roke</string>
