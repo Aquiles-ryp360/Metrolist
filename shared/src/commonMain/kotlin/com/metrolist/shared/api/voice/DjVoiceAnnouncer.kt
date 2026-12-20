@@ -25,7 +25,4 @@ interface DjVoiceAnnouncer {
 
     /** End-to-end self-test: lists voices, speaks [sampleText] with the first one, and plays it. */
     suspend fun test(sampleText: String): DjVoiceTestResult
-
-    /** Why the announcer will not speak now (for example the voice account ran out of credits), or null. */
-    fun unavailableReason(): String? = null
 }
