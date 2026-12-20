@@ -10,6 +10,7 @@ import com.metrolist.shared.api.ScrobbleApiException
 import com.metrolist.shared.api.ScrobbleFailureDisposition
 import com.metrolist.shared.api.lastfm.LastFM
 import com.metrolist.shared.api.listenbrainz.ListenBrainz
+import com.metrolist.shared.api.teal.TealFm
 import com.metrolist.shared.deviceconnect.DcScrobbleSession
 import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.model.isLive
@@ -18,6 +19,8 @@ import com.metrolist.shared.state.GlobalInnerTube
 import com.metrolist.shared.utils.Logger
 import com.metrolist.shared.utils.getCurrentTimeMillis
 import com.metrolist.shared.youtube.playback.PlaybackNetworkStateStore
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -77,6 +80,9 @@ class ScrobbleManager internal constructor(
 
     private val submissionMutex = Mutex()
 
+    // Device Connect toggles reporting off the player's thread, so the toggle and the fading-out session take turns.
+    private val fadingOutLock = SynchronizedObject()
+
     private val retryChanges = Channel<Unit>(Channel.CONFLATED)
 
     init {
@@ -87,7 +93,9 @@ class ScrobbleManager internal constructor(
                     snapshotFlow { currentAccounts() to currentAccounts(nowPlaying = true) },
                     ScrobbleSessions.lastFmAccount,
                     ScrobbleSessions.listenBrainzAccount,
-                ) { _, _, _ -> currentAccounts() to currentAccounts(nowPlaying = true) }.collect { accounts ->
+                    ScrobbleSessions.sonosphereAccount,
+                    ScrobbleSessions.tealAccount,
+                ) { _, _, _, _, _ -> currentAccounts() to currentAccounts(nowPlaying = true) }.collect { accounts ->
                     if (accounts != previousAccounts) {
                         previousAccounts = accounts
                         retryChanges.trySend(Unit)
@@ -115,6 +123,12 @@ class ScrobbleManager internal constructor(
                             lastFmEnabled,
                             lastFmActivityEnabled,
                             listenBrainzEnabled,
+                            sonosphereUsername,
+                            sonosphereToken,
+                            sonosphereEnabled,
+                            tealHandle,
+                            tealAppPassword,
+                            tealEnabled,
                         )
                     }
                 }.collect { retryChanges.trySend(Unit) }
@@ -187,6 +201,13 @@ class ScrobbleManager internal constructor(
         song: SongItem?,
         playing: Boolean,
         session: DcScrobbleSession? = null,
+    ) = synchronized(fadingOutLock) { applyReportingEnabled(enabled, song, playing, session) }
+
+    private fun applyReportingEnabled(
+        enabled: Boolean,
+        song: SongItem?,
+        playing: Boolean,
+        session: DcScrobbleSession?,
     ) {
         if (!enabled ||
             !reportingEnabled
@@ -194,6 +215,8 @@ class ScrobbleManager internal constructor(
             session?.takeIf { it.songId == song?.id }?.let { imported -> song?.let { importSession(it, imported) } }
         }
         if (reportingEnabled == enabled) return
+        // A handoff transfers only the current song, so a fading-out song is settled while this device still reports.
+        if (!enabled) finishFadingOutSession()
 
         reportingEnabled = enabled
         reportingGeneration++
@@ -239,6 +262,83 @@ class ScrobbleManager internal constructor(
         lastUpdateMs = null
     }
 
+    // The outgoing song's session while it fades out under the next song.
+    private class FadingOutScrobble(
+        val song: SongItem,
+        val startedAtTimestamp: Long,
+        var playedMs: Long,
+        // The occurrence's generation, so an enqueue still running at detachment reports back here.
+        val generation: Long,
+        var settled: Boolean,
+        var inFlight: Boolean,
+        // The fading-out player's running total of audio played, read at detachment and before submission.
+        val played: () -> Long,
+    ) {
+        private var lastPlayedMs = played()
+
+        fun drainPlayed() {
+            val totalMs = played()
+            playedMs += (totalMs - lastPlayedMs).coerceAtLeast(0L)
+            lastPlayedMs = maxOf(lastPlayedMs, totalMs)
+        }
+    }
+
+    private var fadingOut: FadingOutScrobble? = null
+
+    /**
+     * Moves [songId]'s session aside while it fades out, so its remaining audible time can still count. The
+     * session leaves the current slot, so starting the next song cannot stop and submit it a second time.
+     * [playedMs] is the fading-out player's running total of audio played; only its later increase is added.
+     */
+    fun detachFadingOutSession(
+        songId: String,
+        playedMs: () -> Long,
+    ) {
+        synchronized(fadingOutLock) {
+            val song = currentSong?.takeIf { it.id == songId } ?: return
+            finishFadingOutSession()
+            updatePlayedTime()
+            if (reportingEnabled) checkScrobble()
+            fadingOut =
+                FadingOutScrobble(
+                    song = song,
+                    startedAtTimestamp = songStartedAtTimestamp,
+                    playedMs = totalPlayedMs,
+                    generation = songGeneration,
+                    settled = isScrobbled || hasInheritedScrobblePending,
+                    inFlight = isScrobbleInFlight,
+                    played = playedMs,
+                )
+            songGeneration++
+            scrobbleJob?.cancel()
+            scrobbleJob = null
+            currentSong = null
+            lastUpdateMs = null
+        }
+    }
+
+    /** Ends the detached session and scrobbles it if its time, including the fade-out, reaches the threshold. */
+    fun finishFadingOutSession() {
+        synchronized(fadingOutLock) {
+            val tail = fadingOut ?: return
+            // Read up to this moment, so a tail cut short by a handoff or pause keeps its last unsampled interval.
+            tail.drainPlayed()
+            fadingOut = null
+            // An enqueue still running keeps its own result, as it would if the song had stopped normally.
+            if (tail.inFlight) return
+            scrobbleSessionIfThresholdReached(
+                tail.song,
+                DcScrobbleSession(
+                    songId = tail.song.id,
+                    startedAtTimestamp = tail.startedAtTimestamp,
+                    accumulatedPlayedMs = tail.playedMs,
+                    completed = tail.settled,
+                    pending = false,
+                ),
+            )
+        }
+    }
+
     fun onSongStart(song: SongItem?) {
         if (song == null || currentSong?.id == song.id) return
         startPlaybackInstance(song)
@@ -272,7 +372,11 @@ class ScrobbleManager internal constructor(
         updatePlayedTime()
         currentSong = if (song.isLive) song else song.copy(duration = song.duration?.takeIf { it > 0L } ?: currentSong?.duration)
         lastUpdateMs = monotonicClock()
-        if (reportingEnabled) startTicker()
+        if (reportingEnabled) {
+            // teal.fm statuses carry an absolute expiry, so a pause can outlast the one sent at the start.
+            updateNowPlaying(currentSong ?: song, ScrobbleProvider.TEAL)
+            startTicker()
+        }
     }
 
     fun onSongPause() {
@@ -337,9 +441,17 @@ class ScrobbleManager internal constructor(
         val generation = songGeneration
         val timestamp = songStartedAtTimestamp
         launchScrobble(song, timestamp, "$timestamp:$generation:${clock()}", accounts) { completed ->
-            if (generation == songGeneration) {
-                if (completed) isScrobbled = true
-                isScrobbleInFlight = false
+            synchronized(fadingOutLock) {
+                if (generation == songGeneration) {
+                    if (completed) isScrobbled = true
+                    isScrobbleInFlight = false
+                } else {
+                    // A failed enqueue for a song now fading out stays eligible, so the tail can submit it again.
+                    fadingOut?.takeIf { it.generation == generation }?.let { tail ->
+                        if (completed) tail.settled = true
+                        tail.inFlight = false
+                    }
+                }
             }
         }
     }
@@ -426,14 +538,19 @@ class ScrobbleManager internal constructor(
 
     private fun canReport(generation: Long): Boolean = reportingEnabled && generation == reportingGeneration
 
-    private fun updateNowPlaying(song: SongItem) {
+    private fun updateNowPlaying(
+        song: SongItem,
+        onlyProvider: ScrobbleProvider? = null,
+    ) {
         val artist =
             song.artists
                 .firstOrNull()
                 ?.name
                 .orEmpty()
         val reportingGeneration = reportingGeneration
-        currentAccounts(nowPlaying = true).forEach { account ->
+        val generation = songGeneration
+        val playedSeconds = totalPlayedMs / 1000
+        currentAccounts(nowPlaying = true).filter { onlyProvider == null || it.provider == onlyProvider }.forEach { account ->
             scope.launch {
                 if (!canReport(reportingGeneration)) return@launch
                 Logger.i(REPORTING_TAG, "now-playing attempt provider=${account.provider} generation=$reportingGeneration")
@@ -459,6 +576,37 @@ class ScrobbleManager internal constructor(
                                 song.title,
                                 song.album?.name,
                                 song.duration,
+                            )
+                        }
+
+                        ScrobbleProvider.SONOSPHERE -> {
+                            ListenBrainz.updateNowPlaying(
+                                GlobalInnerTube.client,
+                                account.credential,
+                                artist,
+                                song.title,
+                                song.album?.name,
+                                song.duration,
+                                ListenBrainz.SONOSPHERE_API_ROOT,
+                            )
+                        }
+
+                        ScrobbleProvider.TEAL -> {
+                            val session = account.tealSession ?: return@launch
+                            TealFm.updateNowPlaying(
+                                GlobalInnerTube.client,
+                                session,
+                                account.credential,
+                                artist,
+                                song.title,
+                                song.album?.name,
+                                song.duration,
+                                song.duration?.minus(playedSeconds),
+                                isCurrent = {
+                                    canReport(reportingGeneration) &&
+                                        generation == songGeneration &&
+                                        account in currentAccounts(nowPlaying = true)
+                                },
                             )
                         }
                     }
@@ -504,6 +652,25 @@ class ScrobbleManager internal constructor(
                     album,
                     duration,
                 )
+            }
+
+            ScrobbleProvider.SONOSPHERE -> {
+                ListenBrainz.scrobble(
+                    GlobalInnerTube.client,
+                    account.credential,
+                    artist,
+                    track,
+                    timestamp,
+                    album,
+                    duration,
+                    ListenBrainz.SONOSPHERE_API_ROOT,
+                )
+            }
+
+            ScrobbleProvider.TEAL -> {
+                account.tealSession?.let { session ->
+                    TealFm.scrobble(GlobalInnerTube.client, session, account.credential, artist, track, timestamp, album, duration)
+                } ?: Result.failure<Unit>(ScrobbleApiException("teal.fm account is incomplete", ScrobbleFailureDisposition.AUTHENTICATION))
             }
         }
 
@@ -608,6 +775,12 @@ class ScrobbleManager internal constructor(
             }
             if (Settings.shared.listenBrainzEnabled && (!nowPlaying || Settings.shared.listenBrainzUseNowPlaying)) {
                 ScrobbleSessions.current(ScrobbleProvider.LISTEN_BRAINZ)?.let(::add)
+            }
+            if (Settings.shared.sonosphereEnabled && (!nowPlaying || Settings.shared.sonosphereUseNowPlaying)) {
+                ScrobbleSessions.current(ScrobbleProvider.SONOSPHERE)?.let(::add)
+            }
+            if (Settings.shared.tealEnabled && (!nowPlaying || Settings.shared.tealUseNowPlaying)) {
+                ScrobbleSessions.current(ScrobbleProvider.TEAL)?.let(::add)
             }
         }
 

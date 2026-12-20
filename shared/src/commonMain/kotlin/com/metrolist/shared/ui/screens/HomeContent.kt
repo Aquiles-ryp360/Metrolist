@@ -23,11 +23,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyListDefaults
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PageSize
@@ -69,6 +71,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -126,6 +129,7 @@ import com.metrolist.shared.utils.isDesktop
 import com.metrolist.shared.viewmodels.HomePaginationTrigger
 import com.metrolist.shared.viewmodels.HomeViewModel.HomeUiState
 import org.jetbrains.compose.resources.stringResource
+import kotlin.math.abs
 
 enum class HomeShelfStyle {
     CAROUSEL,
@@ -227,7 +231,7 @@ fun HomeContent(
             derivedStateOf { currentSongId.value.takeUnless { Settings.shared.uiEnhancements } }
         }
     val localShelfCache = remember { HomeShelfCache() }
-    val paginationScrollConnection = rememberHomePagination(uiState, listState, onLoadMore)
+    val scrollConnection = rememberHomePagination(uiState, listState, onLoadMore)
     BoxWithConstraints(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         val isWide = maxWidth.widthBreakpoint >= AdaptiveWidthBreakpoint.EXPANDED
         val horizontalShelves = prefersHorizontalShelves(maxWidth, maxHeight)
@@ -236,7 +240,8 @@ fun HomeContent(
 
         DragScrollableColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize().nestedScroll(paginationScrollConnection).desktopArrowScroll(listState),
+            cacheWindow = if (isDesktop) LazyListDefaults.cacheWindow(listState) else scrollConnection,
+            modifier = Modifier.fillMaxSize().nestedScroll(scrollConnection).desktopArrowScroll(listState),
             contentPadding = contentPadding,
             verticalArrangement = Arrangement.spacedBy(if (isWide) 16.dp else 8.dp),
         ) {
@@ -292,27 +297,71 @@ fun HomeContent(
     }
 }
 
+private class HomeScrollConnection(
+    private val listState: LazyListState,
+    private val onForwardScroll: () -> Unit,
+) : NestedScrollConnection,
+    LazyLayoutCacheWindow {
+    private var distance = 0f
+    private var returnDistance = 0f
+    private var lastIndex = 0
+    private var lastOffset = 0
+    override val isNonScrollCachingEnabled = false
+
+    override fun onPreScroll(
+        available: Offset,
+        source: NestedScrollSource,
+    ): Offset {
+        if (available.y < 0f) onForwardScroll()
+        // A programmatic jump bypasses nested scrolling and clears the list's cache.
+        if (listState.firstVisibleItemIndex != lastIndex || listState.firstVisibleItemScrollOffset != lastOffset) {
+            distance = 0f
+        }
+        returnDistance = if (available.y * distance < 0f) abs(distance) else 0f
+        return Offset.Zero
+    }
+
+    override fun onPostScroll(
+        consumed: Offset,
+        available: Offset,
+        source: NestedScrollSource,
+    ): Offset {
+        distance = if (consumed.y * distance < 0f) consumed.y else distance + consumed.y
+        lastIndex = listState.firstVisibleItemIndex
+        lastOffset = listState.firstVisibleItemScrollOffset
+        return Offset.Zero
+    }
+
+    // On reversal, retain only the shelves we crossed. Avoid building new carousels during a fling.
+    override fun Density.calculateAheadWindow(viewport: Int): Int = minOf(returnDistance.toInt(), calculateBehindWindow(viewport))
+
+    override fun Density.calculateBehindWindow(viewport: Int): Int {
+        // Keep one fling for a quick reversal, then release those shelves as the scroll continues.
+        val window = viewport * 4
+        return (window * 2 - abs(distance).toInt()).coerceIn(0, window)
+    }
+}
+
 @Composable
 private fun rememberHomePagination(
     uiState: HomeUiState,
     listState: LazyListState,
     onLoadMore: (() -> Unit)?,
-): NestedScrollConnection {
+): HomeScrollConnection {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val currentState by rememberUpdatedState(uiState)
     val loadMore by rememberUpdatedState(onLoadMore)
     var scrollRevision by remember(listState) { mutableLongStateOf(0L) }
     val connection =
-        remember(listState) {
-            object : NestedScrollConnection {
-                override fun onPreScroll(
-                    available: Offset,
-                    source: NestedScrollSource,
-                ): Offset {
-                    if (available.y < 0f) scrollRevision++
-                    return Offset.Zero
-                }
-            }
+        remember(
+            listState,
+            uiState.selectedChip,
+            uiState.sessionKey,
+            uiState.contentLocaleSignature,
+            uiState.chipFeedGeneration,
+            uiState.isRefreshing || uiState.isRevalidating,
+        ) {
+            HomeScrollConnection(listState) { scrollRevision++ }
         }
 
     // Desktop mouse dragging and arrow keys scroll the list directly, without nested scroll events.
@@ -694,7 +743,11 @@ private fun HomeShelfHeader(
     isWide: Boolean,
     onPlaySongs: ((List<SongItem>) -> Unit)?,
 ) {
-    val songs = shelf.items.filterIsInstance<SongItem>().filter(isItemEnabled)
+    val songs =
+        when (shelf.headerAction) {
+            HomeShelfHeaderAction.PLAY_ALL, HomeShelfHeaderAction.SHUFFLE -> shelf.items.filterIsInstance<SongItem>().filter(isItemEnabled)
+            else -> emptyList()
+        }
     val isLibraryAlbums = shelf.headerAction == HomeShelfHeaderAction.LIBRARY && shelf.browseId?.startsWith("FEmusic_library") == true
     SectionTitle(
         title = shelf.headerTitle ?: shelf.title,

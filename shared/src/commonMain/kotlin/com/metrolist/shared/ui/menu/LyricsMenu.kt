@@ -53,6 +53,7 @@ import com.metrolist.shared.generated.resources.lyrics_romanize_title
 import com.metrolist.shared.generated.resources.lyrics_show_translations
 import com.metrolist.shared.generated.resources.no_provider_results_found
 import com.metrolist.shared.generated.resources.offset_ms
+import com.metrolist.shared.generated.resources.open_lyrics_settings
 import com.metrolist.shared.generated.resources.refetch
 import com.metrolist.shared.generated.resources.save
 import com.metrolist.shared.generated.resources.sources
@@ -92,6 +93,7 @@ fun LyricsMenu(
     onWebSearch: ((String) -> Boolean)? = null,
     onNewAiTranslation: (() -> Unit)? = null,
     onCopied: (() -> Unit)? = null,
+    onOpenLyricsSettings: () -> Unit = {},
 ) {
     val clipboard = LocalClipboard.current
     val coroutineScope = rememberCoroutineScope()
@@ -249,19 +251,24 @@ fun LyricsMenu(
                         } else {
                             null
                         },
-                        onNewAiTranslation?.takeIf { manualAiTranslationChecked }?.let { translate ->
-                            Material3MenuItemData(
-                                title = { Text(stringResource(Res.string.ai_translation_new_title)) },
-                                description = { Text(stringResource(Res.string.ai_translation_new_desc)) },
-                                icon = {
-                                    Icon(
-                                        imageVector = MetrolistIcons.Outlined.Cached,
-                                        contentDescription = null,
-                                    )
-                                },
-                                onClick = translate,
-                            )
-                        },
+                        onNewAiTranslation
+                            ?.takeIf { Settings.shared.lyricsAiTranslationEnabled && manualAiTranslationChecked }
+                            ?.let { translate ->
+                                Material3MenuItemData(
+                                    title = { Text(stringResource(Res.string.ai_translation_new_title)) },
+                                    description = { Text(stringResource(Res.string.ai_translation_new_desc)) },
+                                    icon = {
+                                        Icon(
+                                            imageVector = MetrolistIcons.Outlined.Cached,
+                                            contentDescription = null,
+                                        )
+                                    },
+                                    onClick = {
+                                        translate()
+                                        onDismiss()
+                                    },
+                                )
+                            },
                         if (lyricsUiState.lyrics.any {
                                 !it.translatedText.isNullOrBlank() || !it.backgroundTranslatedText.isNullOrBlank()
                             }
@@ -375,6 +382,19 @@ fun LyricsMenu(
                                         snackbarHostState.showSnackbar(copiedMessage)
                                     }
                                 }
+                            },
+                        ),
+                        Material3MenuItemData(
+                            title = { Text(stringResource(Res.string.open_lyrics_settings)) },
+                            icon = {
+                                Icon(
+                                    imageVector = MetrolistIcons.Outlined.Settings,
+                                    contentDescription = null,
+                                )
+                            },
+                            onClick = {
+                                onDismiss()
+                                onOpenLyricsSettings()
                             },
                         ),
                     ),

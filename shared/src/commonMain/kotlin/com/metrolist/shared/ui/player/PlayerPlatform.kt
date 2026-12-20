@@ -69,6 +69,7 @@ interface PlayerPlatform {
         useSurfaceView: Boolean,
         onFullscreenClick: (() -> Unit)?,
         onPiPClick: (() -> Unit)?,
+        showPlaceholder: Boolean = true,
     )
 
     @Composable
@@ -111,6 +112,7 @@ interface PlayerPlatform {
         viewModel: PlayerViewModel,
         onDismiss: () -> Unit,
         onShowLyricsOffset: () -> Unit,
+        onOpenLyricsSettings: () -> Unit,
     )
 
     @Composable

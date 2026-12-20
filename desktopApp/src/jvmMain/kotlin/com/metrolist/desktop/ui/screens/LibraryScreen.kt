@@ -164,6 +164,10 @@ fun LibraryScreen(
                     LibraryFilterType.ALBUMS -> LibraryFilter.ALBUMS
 
                     LibraryFilterType.PODCASTS -> LibraryFilter.PODCASTS
+
+                    LibraryFilterType.DOWNLOADED -> LibraryFilter.DOWNLOADED
+
+                    LibraryFilterType.LIKED -> LibraryFilter.LIKED
                 },
             )
         }
@@ -201,6 +205,9 @@ fun LibraryScreen(
                 text = libraryContentText(),
                 items = items,
                 albumItems = LibraryContentState.libraryAlbums,
+                downloadedItems = LibraryContentState.downloadedSongs,
+                downloadedAlbums = LibraryContentState.downloadedAlbums,
+                downloadedAlbumSongIds = LibraryContentState.downloadedAlbumSongIds,
                 autoPlaylists = autoPlaylists,
                 hiddenItemKeys = hiddenItemKeys,
                 isLoading = LibraryContentState.isLibraryLoading,
@@ -221,6 +228,8 @@ fun LibraryScreen(
                             LibraryFilter.ARTISTS -> LibraryFilterType.ARTISTS
                             LibraryFilter.ALBUMS -> LibraryFilterType.ALBUMS
                             LibraryFilter.PODCASTS -> LibraryFilterType.PODCASTS
+                            LibraryFilter.DOWNLOADED -> LibraryFilterType.DOWNLOADED
+                            LibraryFilter.LIKED -> LibraryFilterType.LIKED
                         }
                 },
                 onGridViewChange = {

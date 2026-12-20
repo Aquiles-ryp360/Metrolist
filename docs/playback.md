@@ -10,7 +10,7 @@ Room guests and Device Connect followers do not change the host queue after a lo
 
 Android and desktop begin bounded SABR recovery when the producer fails, while buffered audio can still play. Replacements warm up muted and follow the current position before handoff. SABR can continue with pending attestation while media arrives within InnerTubeX's protection retry limits. A terminal attestation failure excludes that profile through the same recovery policy.
 
-When a SABR video bootstrap has no token, resolution reuses its audio token or waits up to ten seconds for one before player preparation and attaches it to both bootstraps. If minting times out or fails, resolution returns the extracted stream with its audio late-token path intact. Video cannot attach a token after its stream has started.
+When a SABR video bootstrap has no token, it reuses its audio token if present or starts immediately and attaches a late token from the shared supplier while streaming, matching SABR audio. If attestation still fails after a token is supplied, the recovery policy handles the failure.
 
 Android's token service returns its Binder before creating a WebView. Attestation refresh can unbind and recreate the service without terminating its process during a replacement binding. WebViews are destroyed when their sessions close; Android reclaims the idle Chromium process. The application event log distinguishes binding and mint-reply timeouts and reports the failed mint stage without token or account data.
 
@@ -26,6 +26,8 @@ Android video-mode switches use bounded recovery when replacement preparation fa
 
 Client-health persistence is optional on every platform. Writes run in a process-owned IO scope and are serialized. Trackers using the same settings share the latest bounded snapshot until the setter completes off the main thread, where Android waits for blob storage. A failed write logs the storage error and retains the snapshot; later health updates retry it. A completed older write cannot clear a newer update, reset or forgiveness. Cancellation propagates within the writer without cancelling future writes. Health is excluded from backup export and restore.
 
+On Android, the audio extractor reads local files, completed captures, SABR audio and HTTP range chunks through an 8 KiB buffer. This groups small WebM header reads without changing HTTP range sizes. Each open discards unread bytes so seeks start at the requested position.
+
 Android checks the AudioTrack playback head once per second throughout offload sleep and switches to PCM after two seconds without observed progress. The 12-second playback watchdog remains the fallback for other output stalls.
 
 Linux desktop prefers native PipeWire output. An unavailable library or daemon, a disconnected stream, or five seconds without consuming a full PCM ring selects Java Sound for the session and triggers one in-app notice. Output replacement retains unplayed PCM. Creation failures after fallback and drain failures use the existing audio-output error handling. See [Linux audio setup](desktop.md#linux-audio-setup) for routing and sandbox requirements.
@@ -38,9 +40,17 @@ After a native handover, Android removes finished playlist items before queue pr
 
 Cancellation after a native handover commits the playing track's identity, resource, reporter and queue occurrence together. Both normal promotion and cancellation preserve current queue title and artist edits. If that occurrence is no longer the intended next item, Android restores the previous track.
 
-Other crossfades keep separate players and their gain ramps. Same-album gapless transitions use the playlist path and do not ramp, even when crossfade is enabled. Video, live streams and tracks restored at a nonzero position keep the separate-player preload path. Queue edits, repeat-one and end-of-song sleep timers cancel the queued source.
+Other crossfades keep separate players and their gain ramps. All platforms use equal-power gains, so two unrelated songs keep constant loudness through the fade. On Android, the incoming song becomes current as soon as its player starts rendering. Next advances past it. If the outgoing player buffers, the new song returns to full gain. Video mode and fades involving podcast episodes keep the original handoff at the end of the fade. On that path, Next shortens the remaining fade to 300 ms and keeps the incoming position. Same-album gapless transitions use the playlist path and do not ramp, even when crossfade is enabled. Video, live streams and tracks restored at a nonzero position keep the separate-player preload path. Queue edits, repeat-one and end-of-song sleep timers cancel the queued source.
 
 On Android, `MusicService.seekTo` cancels an active crossfade and leaves an unstarted preload queued. A ready preload is discarded before EOF or crossfade handoff if its requested audio/video mode no longer matches the current settings.
+
+## Bluetooth resume
+
+Android and iOS share the disabled-by-default **Resume on Bluetooth connect** preference. On iOS, a new Bluetooth A2DP, HFP or LE output must become the active audio route while a prepared local queue is paused. Existing outputs at player startup, wired headphones, speakers, input-only devices and route overrides do not trigger playback. Detection reads the current route without activating the audio session or selecting an output.
+
+An interruption, route change, queue change, playback command or resource replacement cancels a queued resume. Unprepared, failed and ended items, pending playback or video requests, Listen Together guests and remote playback owners cannot resume through this setting. The iOS controller's `isLocalPlaybackOwner` check must include pending and active Cast or Device Connect ownership when those integrations are bound.
+
+On a real iPhone or iPad, verify the preference off and on with a paused prepared queue. Connect, disconnect and reconnect Bluetooth audio, start the app with it already connected, and switch between Bluetooth, wired headphones and speakers. Repeat during an interruption and while issuing Pause, changing tracks or leaving a Listen Together room. A restored queue without a prepared item must remain paused. Verify remote ownership with Cast and Device Connect after integration.
 
 ## Seek diagnostics
 
@@ -56,6 +66,8 @@ Seek-bar release requires a changed value and the same song and duration as the 
 
 ## SponsorBlock
 
+Android, desktop and iOS can skip promotional segments in podcast episodes when enabled in Playback settings. iOS schedules AVPlayer boundaries at segment starts so short segments can also be skipped in the background. Turning the setting off, changing the podcast or closing the playback scope cancels observation and clears those boundaries. Listen Together guests do not skip independently; hosts send their skip position to the room. Skip notices use the app's selected language.
+
 The shared observer sends a four-character SHA-256 prefix to the [SponsorBlock API](https://wiki.sponsor.ajay.app/w/API_Docs#GET_/api/skipSegments/:sha256HashPrefix) and matches video IDs locally. Invalid ranges and non-skip actions are ignored. Network failure does not interrupt playback. [SponsorBlock data](https://sponsor.ajay.app/) uses [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/).
 
 ## Sleep timer
@@ -70,9 +82,11 @@ Desktop samples interface addresses, JVM proxy properties and the playback host 
 
 Hidden, idle windows sample and probe every 60 seconds. Leaving the hidden, idle state triggers a full snapshot. Android keeps its connectivity callbacks.
 
-Google Cast uses [receiver-pushed media status](https://developers.google.com/cast/docs/media/messages) and receiver volume status, with media and receiver status requests every 15 seconds as a fallback. Local position estimates update once per second only while playing without buffering; they never mark playback ended. Socket EOF and the existing 30-second read timeout still detect connection loss. Missing pushed state changes are recovered by the next fallback request.
+Google Cast uses [receiver-pushed media status](https://developers.google.com/cast/docs/media/messages) and receiver volume status, with media and receiver status requests every 15 seconds as a fallback. Status requests pause while a LOAD is pending, and LOAD waits up to 25 seconds. The sender pings the receiver every five seconds, so idle background connections stay open and socket EOF or the 30-second read timeout still detect connection loss. Local position estimates update once per second only while playing without buffering; they never mark playback ended. Missing pushed state changes are recovered by the next fallback request. If the Default Media Receiver app stops between tracks, the next track relaunches it; if it stops during playback, the session ends.
 
-DLNA and Sonos poll position and transport every second while playing or transitioning, and every five seconds while paused or stopped. External pause, resume and stop are reflected on the next poll, within five seconds plus request time. Volume is fetched every 15 seconds and immediately after a local volume command. Five consecutive failed state polls still disconnect the session, so idle failure detection takes longer than during playback. FCast continues to use receiver events.
+Cast resolution first reuses the current, cached or downloaded file when the receiver can decode it (staging Android `content://` and `legacy-audio:` files into the app cast cache), then asks for a direct googlevideo stream with SABR and HLS disabled. When YouTube offers only SABR, the track is buffered to a temporary file in the app cache and served from disk; the proxy deletes it when the media is replaced or the session ends. DLNA and Sonos receive AAC (`audio/mp4`), MP3, FLAC or WAV only, never WebM/Opus. Proxy URLs end in the file extension for the content type, because DLNA TVs and older Sonos players check it.
+
+DLNA and Sonos load media with full DIDL-Lite metadata, then minimal metadata, then none, until the renderer accepts one. Many renderers reject Seek while stopped (UPnP 701), so a handoff seek that fails before Play is retried after the renderer reports `PLAYING` (or saved until Play starts on a paused handoff); if that also fails, playback continues from the start. SOAP failures include the UPnP error code and description. DLNA and Sonos poll position and transport every second while playing or transitioning, and every five seconds while paused or stopped. External pause, resume and stop are reflected on the next poll, within five seconds plus request time. Volume is fetched every 15 seconds and immediately after a local volume command. Five consecutive failed state polls still disconnect the session, so idle failure detection takes longer than during playback. FCast continues to use receiver events.
 
 Desktop cast discovery runs only while the device picker and its window are visible, including workspace and minimized state. Hiding or closing the picker stops discovery; showing it again starts a fresh pass. Explicit discovery calls remain available. Android's picker retains its lifecycle-based discovery control.
 
@@ -84,7 +98,7 @@ For network monitoring, switch Wi-Fi, VPN routes and JVM proxies during playback
 
 FCast v3 subscribes to media-end events and matches their media URL to the loaded item before advancing the queue. Older receivers retain playback-update completion detection. Stop keeps late playback updates from reactivating the item; Play reloads stopped media at the latest requested seek position. Verify end-to-next, Stop then Play, and seeking before replay on a receiver.
 
-The Android and desktop cast proxy checks upstream byte offsets, total size and declared body length before sending success headers. Invalid or missing range metadata and unknown or mismatched lengths return HTTP 502. A complete HTTP 200 response is accepted only for requests starting at byte zero and must match the media's total size; the proxy forwards only the requested prefix.
+The Android and desktop cast proxy checks upstream byte offsets and total size before sending success headers. A shorter 206 range, a chunked body or an interrupted read continues with a new request from the next byte. Rejected ranges, 5xx responses and connection errors are retried three times; a 401, 403 or 410 first resolves a fresh URL for the same rendition and size. If no byte arrives, the receiver gets HTTP 502. A complete HTTP 200 response is accepted only for requests starting at byte zero; the proxy forwards only the requested prefix.
 
 Desktop Radio retains the initial page continuation and its recommendation mode for autoplay. Android persists explicit chip selection separately from the default selected chip, so restoring a queue keeps the chosen feed.
 

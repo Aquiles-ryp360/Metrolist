@@ -79,6 +79,7 @@ import com.metrolist.shared.model.lyricsCuratorUrl
 import com.metrolist.shared.model.lyricsProviderUrl
 import com.metrolist.shared.repository.isLocalLyricsProvider
 import com.metrolist.shared.settings.PlayerBackgroundStyle
+import com.metrolist.shared.settings.PlayerType
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.ui.components.lyrics.LyricsOffsetEditor
 import com.metrolist.shared.ui.components.lyrics.LyricsSelectionState
@@ -103,6 +104,8 @@ fun FullscreenContentLayout(
     isWide: Boolean,
     toggleWindowFullscreen: () -> Unit,
     closeExpandedPlayer: () -> Unit,
+    iconTint: Color,
+    closeButtonContainerColor: Color,
 ) {
     if (isWide) {
         WidePlayerLayout(currentTrack, isPlaying, toggleWindowFullscreen)
@@ -129,12 +132,13 @@ fun FullscreenContentLayout(
                         .align(Alignment.End)
                         .padding(end = 24.dp)
                         .size(48.dp),
+                colors = IconButtonDefaults.iconButtonColors(containerColor = closeButtonContainerColor),
                 shapes = IconButtonDefaults.shapes(),
             ) {
                 Icon(
                     imageVector = MetrolistIcons.Default.Close,
                     contentDescription = stringResource(Res.string.close_fullscreen_player),
-                    tint = Color.White.copy(alpha = 0.8f),
+                    tint = iconTint,
                     modifier = Modifier.size(24.dp),
                 )
             }
@@ -278,16 +282,24 @@ private fun WidePlayerControls(
     dialogs: PlayerDialogState,
     toggleWindowFullscreen: () -> Unit,
 ) {
+    val isClassic = Settings.shared.playerType == PlayerType.CLASSIC
+    val isListenTogetherGuest = ListenTogetherState.isListenTogetherGuest()
     Column(Modifier.fillMaxWidth()) {
         PlayerTrackHeader(
             currentTrack = currentTrack,
             textColor = textColor,
             titleStyle = MaterialTheme.typography.headlineMedium,
             artistStyle = MaterialTheme.typography.titleMedium,
+            actions =
+                if (isClassic && !isListenTogetherGuest) {
+                    { ClassicPlayerHeaderActions(playerMenu, dialogs) }
+                } else {
+                    null
+                },
         )
         Spacer(Modifier.height(16.dp))
         PlayerProgressSection()
-        if (!ListenTogetherState.isListenTogetherGuest()) {
+        if (!isListenTogetherGuest) {
             Spacer(Modifier.height(16.dp))
             PlayerTransportControls(
                 isPlaying = isPlaying,
@@ -307,8 +319,9 @@ private fun WidePlayerControls(
                 modifier = Modifier.weight(1f),
                 sectioned = false,
             )
-            PlayerMoreMenu(playerMenu, dialogs)
+            if (!isClassic || isListenTogetherGuest) PlayerMoreMenu(playerMenu, dialogs)
         }
+        if (isClassic) ClassicPlayerBottomBar(dialogs)
     }
 }
 

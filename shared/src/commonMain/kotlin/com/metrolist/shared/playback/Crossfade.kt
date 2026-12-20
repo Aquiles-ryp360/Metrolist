@@ -62,6 +62,27 @@ class PlaybackCrossfadeController<T> {
     }
 }
 
+const val PLAYBACK_CROSSFADE_SKIP_MS = 300L
+
+/** Finishes an audible fade over [PLAYBACK_CROSSFADE_SKIP_MS] of playing time after the user skips to the incoming track; only time ticked while [progress] reports playing counts. */
+class PlaybackCrossfadeSkip(
+    private val fromProgress: Float,
+    private var lastTickMs: Long,
+) {
+    private var playingMs = 0L
+
+    fun progress(
+        nowMs: Long,
+        playing: Boolean,
+        clockSpeed: Float = 1f,
+    ): Float {
+        // A media-time clock runs at the playback speed, so each step is converted back to playing time.
+        if (playing) playingMs += ((nowMs - lastTickMs).coerceAtLeast(0L) / clockSpeed).toLong()
+        lastTickMs = nowMs
+        return fromProgress + (1f - fromProgress) * (playingMs.toFloat() / PLAYBACK_CROSSFADE_SKIP_MS).coerceIn(0f, 1f)
+    }
+}
+
 internal fun playbackInstanceIdForCurrentPlayer(
     playbackInstanceId: Long,
     crossfadeOutgoingInstanceId: Long?,
@@ -111,32 +132,12 @@ fun playbackCrossfadeDurationMs(
     return minOf(configuredDurationMs.coerceIn(0L, 15_000L), outgoingDurationMs.coerceAtLeast(0L), incomingDurationMs.coerceAtLeast(0L))
 }
 
-// How the outgoing and incoming gains are shaped across a transition.
-// SMOOTH is the stock complementary smootherstep fade. EQUAL_POWER keeps the
-// combined acoustic power roughly constant through the blend, as a DJ crossfader
-// does, so the mix does not dip in the middle. DJ mode selects EQUAL_POWER.
-enum class CrossfadeCurve {
-    SMOOTH,
-    EQUAL_POWER,
-}
-
-fun playbackCrossfadeGains(
-    progress: Float,
-    curve: CrossfadeCurve = CrossfadeCurve.SMOOTH,
-): Pair<Float, Float> {
+fun playbackCrossfadeGains(progress: Float): Pair<Float, Float> {
     if (!progress.isFinite() || progress <= 0f) return 1f to 0f
     if (progress >= 1f) return 0f to 1f
-    val t = progress.coerceIn(0f, 1f)
-    return when (curve) {
-        CrossfadeCurve.SMOOTH -> {
-            val shaped = t * t * t * (t * (t * 6f - 15f) + 10f)
-            (1f - shaped).coerceAtLeast(0f) to shaped.coerceAtMost(1f.nextDown())
-        }
-        CrossfadeCurve.EQUAL_POWER -> {
-            val angle = t * (PI.toFloat() / 2f)
-            cos(angle).coerceIn(0f, 1f) to sin(angle).coerceIn(0f, 1f.nextDown())
-        }
-    }
+    // Equal-power gains keep the summed loudness of two unrelated songs constant; amplitude-linear gains dip 3 dB mid-fade.
+    val angle = progress * (PI.toFloat() / 2f)
+    return cos(angle).coerceIn(0f, 1f) to sin(angle).coerceIn(0f, 1f.nextDown())
 }
 
 // DJ bass swap: the outgoing track keeps its low end through the first part of the

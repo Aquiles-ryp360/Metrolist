@@ -25,7 +25,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -89,6 +88,7 @@ import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.model.SortDirection
 import com.metrolist.shared.model.TopPlaylistPeriod
 import com.metrolist.shared.model.YTItem
+import com.metrolist.shared.model.canEdit
 import com.metrolist.shared.model.defaultDirection
 import com.metrolist.shared.model.filterForPlaylistSearch
 import com.metrolist.shared.model.indexOfPlaylistOccurrence
@@ -116,6 +116,7 @@ import com.metrolist.shared.ui.components.AddSongSheetContent
 import com.metrolist.shared.ui.components.AlertDialog
 import com.metrolist.shared.ui.components.CollectionFilterBar
 import com.metrolist.shared.ui.components.DownloadPlaylistFilterBar
+import com.metrolist.shared.ui.components.DropdownMenuPopup
 import com.metrolist.shared.ui.components.LibraryItemContainer
 import com.metrolist.shared.ui.components.LoadingScreen
 import com.metrolist.shared.ui.components.ModalBottomSheet
@@ -237,6 +238,14 @@ internal fun MobileLibrary(
                 LibraryFilterType.PODCASTS -> {
                     LibraryFilter.PODCASTS
                 }
+
+                LibraryFilterType.DOWNLOADED -> {
+                    LibraryFilter.DOWNLOADED
+                }
+
+                LibraryFilterType.LIKED -> {
+                    LibraryFilter.LIKED
+                }
             },
         )
     }
@@ -284,6 +293,9 @@ internal fun MobileLibrary(
                 text = libraryContentText(),
                 items = uiState.items,
                 albumItems = uiState.albums,
+                downloadedItems = uiState.downloadedSongs,
+                downloadedAlbums = uiState.downloadedAlbums,
+                downloadedAlbumSongIds = uiState.downloadedAlbumSongIds,
                 searchQuery = searchQuery,
                 isSearchOpen = isSearchOpen,
                 onSearchQueryChange = { searchQuery = it },
@@ -313,6 +325,8 @@ internal fun MobileLibrary(
                             LibraryFilter.ARTISTS -> LibraryFilterType.ARTISTS
                             LibraryFilter.ALBUMS -> LibraryFilterType.ALBUMS
                             LibraryFilter.PODCASTS -> LibraryFilterType.PODCASTS
+                            LibraryFilter.DOWNLOADED -> LibraryFilterType.DOWNLOADED
+                            LibraryFilter.LIKED -> LibraryFilterType.LIKED
                         }
                 },
                 onGridViewChange = {
@@ -814,8 +828,24 @@ internal fun MobileSongCollectionScreen(
             }
             PlaylistContent(
                 isTrackSelected = { selection.isSelected(key(it)) },
-                trackContainer = { song, _, content ->
-                    SongSwipeActions(song, onSwipeFeedback, enabled = !playlistReorderMode, content = content)
+                trackContainer = { song, isSuggestion, content ->
+                    val mapping = playlistEntries.firstOrNull { it.second.id == song.playlistLocalMappingId }?.second
+                    SongSwipeActions(
+                        song,
+                        onSwipeFeedback,
+                        enabled = !playlistReorderMode && !selection.active,
+                        onRemoveFromPlaylist =
+                            if (!isSuggestion && playlist.canEdit && mapping != null) {
+                                {
+                                    scope.launch {
+                                        removeSongFromLocalPlaylist(database, mapping).onFailure { onSwipeFeedback(errorText) }
+                                    }
+                                }
+                            } else {
+                                null
+                            },
+                        content = content,
+                    )
                 },
                 playlist = playlist,
                 songs = displayedSongs,

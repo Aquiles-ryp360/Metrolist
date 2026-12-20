@@ -78,6 +78,12 @@ object LibraryContentState {
         private set
     var libraryAlbums by mutableStateOf<List<AlbumItem>>(emptyList())
         private set
+    var downloadedSongs by mutableStateOf<List<SongItem>>(emptyList())
+        private set
+    var downloadedAlbums by mutableStateOf<List<AlbumItem>>(emptyList())
+        private set
+    var downloadedAlbumSongIds by mutableStateOf<Map<String, List<String>>>(emptyMap())
+        private set
     var userPlaylists by mutableStateOf<List<UserPlaylist>>(emptyList())
         private set
     var libraryError by mutableStateOf(false)
@@ -100,6 +106,9 @@ object LibraryContentState {
             libraryViewModel.uiState.collect { state ->
                 unfilteredLibraryItems = state.items
                 unfilteredLibraryAlbums = state.albums
+                downloadedSongs = state.downloadedSongs
+                downloadedAlbums = state.downloadedAlbums
+                downloadedAlbumSongIds = state.downloadedAlbumSongIds
                 applyBlockedContentFilter()
                 isLibraryLoading = state.isLoading || state.isRefreshing
                 libraryError = state.error
