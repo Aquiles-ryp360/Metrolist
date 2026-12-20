@@ -39,7 +39,7 @@ class AndroidDjVoiceAnnouncer(
         if (key.isBlank()) return DjVoiceTestResult.MISSING_KEY
         val voices = voiceClient.listVoices(key)
         if (voices.isEmpty()) return DjVoiceTestResult.NO_VOICES
-        val bytes = voiceClient.synthesize(key, voices.first().id, sampleText) ?: return DjVoiceTestResult.SYNTH_FAILED
+        val bytes = voiceClient.synthesize(key, voices.first().id, sampleText, reuse = false) ?: return DjVoiceTestResult.SYNTH_FAILED
         return if (playBytes(bytes)) DjVoiceTestResult.OK else DjVoiceTestResult.PLAYBACK_FAILED
     }
 
