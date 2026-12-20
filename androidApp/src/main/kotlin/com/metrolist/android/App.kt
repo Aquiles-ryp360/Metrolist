@@ -73,6 +73,7 @@ import com.metrolist.shared.discord.DiscordTokenStore
 import com.metrolist.shared.discord.observeDiscordInitialization
 import com.metrolist.shared.equalizer.EqualizerProfiles
 import com.metrolist.shared.listentogether.network.isAllowedListenTogetherServerUrl
+import com.metrolist.shared.playback.DjDiagnostics
 import com.metrolist.shared.playlist.PendingPlaylistAdds
 import com.metrolist.shared.settings.BlockedContent
 import com.metrolist.shared.settings.ResumeOnOpenMode
@@ -313,6 +314,7 @@ class App :
 
         if (BuildConfig.DEBUG) {
             Timber.plant(Timber.DebugTree())
+            DjDiagnostics.sink = { message -> Log.d(DjDiagnostics.TAG, message) }
         }
 
         val koinStart = SystemClock.elapsedRealtime()

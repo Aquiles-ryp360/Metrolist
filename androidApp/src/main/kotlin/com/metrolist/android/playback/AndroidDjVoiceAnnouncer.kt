@@ -5,6 +5,7 @@ import com.metrolist.shared.api.voice.DjVoice
 import com.metrolist.shared.api.voice.DjVoiceAnnouncer
 import com.metrolist.shared.api.voice.DjVoiceClient
 import com.metrolist.shared.api.voice.DjVoiceTestResult
+import com.metrolist.shared.playback.DjDiagnostics
 import com.metrolist.shared.settings.Settings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -43,7 +44,11 @@ class AndroidDjVoiceAnnouncer(
     }
 
     private suspend fun playBytes(bytes: ByteArray): Boolean {
-        val player = DjVoiceover.player ?: return false
+        val player =
+            DjVoiceover.player ?: run {
+                DjDiagnostics.log { "voice playback skipped: no voiceover player" }
+                return false
+            }
         val file =
             withContext(Dispatchers.IO) {
                 runCatching {
@@ -51,7 +56,7 @@ class AndroidDjVoiceAnnouncer(
                 }.getOrNull()
             } ?: return false
         return try {
-            player.speakVoiceover(file.absolutePath)
+            player.speakVoiceover(file.absolutePath).also { played -> DjDiagnostics.log { "voice playback played=$played" } }
         } finally {
             withContext(Dispatchers.IO) { runCatching { file.delete() } }
         }

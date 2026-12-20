@@ -19,6 +19,7 @@ import com.metrolist.shared.model.isVideoSong
 import com.metrolist.shared.playback.DjAiCredentials
 import com.metrolist.shared.playback.DjAiSetOracle
 import com.metrolist.shared.playback.DjCandidate
+import com.metrolist.shared.playback.DjDiagnostics
 import com.metrolist.shared.playback.DjEffect
 import com.metrolist.shared.playback.DjMixPlan
 import com.metrolist.shared.playback.DjNarration
@@ -75,6 +76,7 @@ import java.time.LocalDateTime
 import java.time.format.TextStyle
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.milliseconds
 
 internal class AndroidQueueTransitions(
@@ -132,6 +134,9 @@ internal class AndroidQueueTransitions(
         // Phase Voz: after this many transitions in a row without a line, the next one is forced to speak,
         // so the voice comes back at least every (DJ_MAX_SILENT_TRANSITIONS + 1) tracks.
         private const val DJ_MAX_SILENT_TRANSITIONS = 2
+
+        // Diagnostics: start logging the blend decision this long before the blend window opens.
+        private const val DJ_LOG_APPROACH_LEAD_MS = 10_000L
 
         // DJ mode (Phase Voz): how much of the incoming song's lyrics to hand the announcer as theme context,
         // and the pattern that strips LRC timing/metadata tags like [00:12.34] or [ar:...] to plain words.
@@ -315,6 +320,9 @@ internal class AndroidQueueTransitions(
                         outgoingDurationMs = duration,
                         incomingDurationMs = next.duration?.times(1_000L) ?: duration,
                     )
+                if (djMode && duration > 0L && duration - position in 1L..(crossfadeDurationMs + DJ_LOG_APPROACH_LEAD_MS)) {
+                    logDjApproach(current?.id, crossfadeDurationMs, isPlaying, isGapless, sleepTimer.isStopAfterCurrentSong)
+                }
                 if (
                     shouldStartAndroidCrossfade(
                         playbackPositionMs = position,
@@ -614,6 +622,7 @@ internal class AndroidQueueTransitions(
                 nextTrackPreloadSourceSong = sourceSong
                 nextTrackPreloadExpectedInstanceId = trigger.currentPlaybackInstanceId
                 nextTrackPreloadAudioQuality = preloadAudioQuality.takeIf { it == Settings.shared.audioQuality }
+                if (Settings.shared.djModeEnabled) DjDiagnostics.log { "preload ready: ${playbackSong.id}" }
                 scheduleDjPhaseMeasurement(player.currentPlaybackResource.value, resource, player.duration.value)
                 scheduleDjNarration(playbackSong)
             }
@@ -694,8 +703,16 @@ internal class AndroidQueueTransitions(
         djNarration = null
         djNarrationSongId = null
         if (incoming == null) return
-        if (!Settings.shared.djModeEnabled || !Settings.shared.djVoiceEnabled || Settings.shared.djVoiceApiKey.isBlank()) return
-        val credentials = Settings.shared.djAiCredentials() ?: return
+        if (!Settings.shared.djModeEnabled || !Settings.shared.djVoiceEnabled) return
+        if (Settings.shared.djVoiceApiKey.isBlank()) {
+            DjDiagnostics.log { "voice line skipped: no ElevenLabs key" }
+            return
+        }
+        val credentials =
+            Settings.shared.djAiCredentials() ?: run {
+                DjDiagnostics.log { "voice line skipped: no usable AI provider or key (the AI writes the line)" }
+                return
+            }
         djNarrationJob =
             scope.launch {
                 val lyricsExcerpt = fetchLyricsExcerpt(incoming)
@@ -773,6 +790,10 @@ internal class AndroidQueueTransitions(
                 djIncomingStartPhase = incDeferred.await()
                 djOutgoingKey = outKeyDeferred.await()
                 djIncomingKey = incKeyDeferred.await()
+                DjDiagnostics.log {
+                    "analysis out=${describeTempo(djOutgoingEndPhase)} key ${describeKey(djOutgoingKey)} | " +
+                        "in=${describeTempo(djIncomingStartPhase)} key ${describeKey(djIncomingKey)}"
+                }
                 computeDjTransitionPlan()
             }
     }
@@ -846,28 +867,44 @@ internal class AndroidQueueTransitions(
     }
 
     fun startAndroidCrossfade() {
+        val djMode = Settings.shared.djModeEnabled
         if (AndroidDeviceConnect.manager.remote.isActive || AndroidListenTogetherManager.isGuestPlaybackLocked) {
+            if (djMode) DjDiagnostics.log { "transition skipped: remote playback or Listen Together guest" }
             return
         }
         val token =
             nextTrackPreloadToken ?: run {
+                if (djMode) DjDiagnostics.log { "transition skipped: next track not preloaded" }
                 return
             }
         val resource =
             nextTrackPreloadResource ?: run {
+                if (djMode) DjDiagnostics.log { "transition skipped: next track has no resource" }
                 return
             }
         val expectedInstanceId = nextTrackPreloadExpectedInstanceId
         if (player.currentSong.value == null) return
         val nextSong = nextTrackPreloadSong ?: player.songQueue.value.firstOrNull { it.id == token.queueSongId } ?: return
         if (expectedInstanceId != player.currentPlaybackInstanceId) {
+            if (djMode) DjDiagnostics.log { "transition skipped: preload belongs to another playback instance" }
             return
         }
         if (!isPreloadedPlaybackModeCurrent()) {
+            if (djMode) DjDiagnostics.log { "transition skipped: playback mode changed since preload" }
             cancelNextTrackPreload()
             return
         }
         isCrossfading = true
+        if (djMode) {
+            DjDiagnostics.log {
+                val plan = djTransitionPlan
+                "transition start: ${player.currentSong.value?.id} -> ${nextSong.id} " +
+                    (
+                        plan?.let { "plan blend=${it.blendSeconds}s beatmatch=${it.beatmatch} effects=${it.effects} cut=${it.cutEarly}" }
+                            ?: "no AI plan"
+                    )
+            }
+        }
         if (Settings.shared.djModeEnabled) {
             startDjBeatmatch()
             // Phase Voz: speak the planned line over the incoming intro, but only when it was written for this
@@ -878,6 +915,16 @@ internal class AndroidQueueTransitions(
             val willSpeak = narration != null && djNarrationSongId == nextSong.id && !djVoiceSpeaking
             if (Settings.shared.djVoiceEnabled) {
                 djSilentTransitions = if (willSpeak) 0 else djSilentTransitions + 1
+                DjDiagnostics.log {
+                    val why =
+                        when {
+                            willSpeak -> "speaking ${narration?.text?.length ?: 0} chars"
+                            narration == null -> "no line ready"
+                            djNarrationSongId != nextSong.id -> "line was written for another track"
+                            else -> "previous line still speaking"
+                        }
+                    "voice decision: $why, silent streak=$djSilentTransitions"
+                }
             }
             if (willSpeak && narration != null) {
                 djVoiceSpeaking = true
@@ -941,6 +988,9 @@ internal class AndroidQueueTransitions(
                         endPositionMs
                     }
                 var progress = if (crossfadeCompletionGuard.hasConsumedCompletion) 1f else 0f
+                if (Settings.shared.djModeEnabled) {
+                    DjDiagnostics.log { "blend running ${blendEndPositionMs - startPositionMs}ms from ${startPositionMs}ms" }
+                }
                 // The incoming song becomes current once it is audible; the outgoing player only fades out.
                 // Podcast SponsorBlock skips seek the current episode, which would cut the fade short, so a fade from or into
                 // an episode keeps the swap at the fade's end. DJ mode also keeps the swap at the end, because its bass swap,
@@ -1059,12 +1109,14 @@ internal class AndroidQueueTransitions(
                     nextTrackPreloadSourceSong = null
                     nextTrackPreloadExpectedInstanceId = 0L
                     nextTrackPreloadAttempt = null
+                    if (Settings.shared.djModeEnabled) DjDiagnostics.log { "transition done: incoming promoted" }
                     // The promoted track inherited the incoming's beatmatched rate; ease it back to normal.
                     djAppliedBeatmatchSpeed?.let { glideBeatmatchBack(it) }
                 } else {
                     crossfadeController.cancel()
                     advanceAfterAbort = crossfadeCompletionGuard.takeConsumedCompletion()
                     cancelNextTrackPreload(resetAttempt = false)
+                    if (Settings.shared.djModeEnabled) DjDiagnostics.log { "transition failed: incoming not promoted, skipping ahead" }
                     djAppliedBeatmatchSpeed = null
                     if (!advanceAfterAbort && expectedInstanceId == player.currentPlaybackInstanceId) player.skipToNext()
                 }
@@ -1082,6 +1134,7 @@ internal class AndroidQueueTransitions(
         djBeatmatchJob?.cancel()
         djAppliedBeatmatchSpeed = null
         if (djTransitionPlan?.beatmatch == false) {
+            DjDiagnostics.log { "beatmatch skipped: the AI plan vetoed it" }
             return
         }
         djBeatmatchJob =
@@ -1089,22 +1142,27 @@ internal class AndroidQueueTransitions(
                 djPhaseJob?.let { if (it.isActive) withTimeoutOrNull(DJ_ALIGN_WAIT_TIMEOUT_MS) { it.join() } }
                 val out =
                     djOutgoingEndPhase ?: run {
+                        DjDiagnostics.log { "beatmatch skipped: outgoing tempo not measured" }
                         return@launch
                     }
                 val inc =
                     djIncomingStartPhase ?: run {
+                        DjDiagnostics.log { "beatmatch skipped: incoming tempo not measured" }
                         return@launch
                     }
                 if (out.confidence < DJ_BEAT_CONFIDENCE || inc.confidence < DJ_BEAT_CONFIDENCE) {
+                    DjDiagnostics.log { "beatmatch skipped: beat confidence out=${out.confidence} in=${inc.confidence}" }
                     return@launch
                 }
                 val speed =
                     beatmatchSpeed(out.bpm, inc.bpm) ?: run {
+                        DjDiagnostics.log { "beatmatch skipped: tempos too far apart (${out.bpm} vs ${inc.bpm} BPM)" }
                         return@launch
                     }
                 if (!isCrossfading) return@launch
                 player.setNextPlaybackBeatmatch(speed)
                 djAppliedBeatmatchSpeed = speed
+                DjDiagnostics.log { "beatmatch applied: incoming speed x$speed (${out.bpm} vs ${inc.bpm} BPM)" }
             }
     }
 
@@ -1130,6 +1188,7 @@ internal class AndroidQueueTransitions(
                 periodMs = periodMs,
             )
         if (alignMs != null && alignMs.isFinite() && alignMs >= 1f && alignMs < periodMs) {
+            DjDiagnostics.log { "downbeat align: holding incoming ${alignMs.toLong()}ms" }
             delay(alignMs.toLong())
         }
     }
@@ -1208,6 +1267,7 @@ internal class AndroidQueueTransitions(
             }
         }
         if (bestSongId != null && bestDistance <= DJ_TEMPO_MIX_TOLERANCE) {
+            DjDiagnostics.log { "set order: moved $bestSongId next by tempo (current $currentBpm BPM, distance $bestDistance)" }
             moveToNextSlot(bestSongId)
         } else {
             Settings.shared.djAiCredentials()?.let { credentials ->
@@ -1232,6 +1292,7 @@ internal class AndroidQueueTransitions(
                         )
                     }
                 val chosenId = withContext(Dispatchers.IO) { djAiSetOracle.chooseNextTrack(current, candidates, credentials) }
+                DjDiagnostics.log { "set order: AI picked ${chosenId ?: "nothing"} among ${candidates.size}" }
                 if (chosenId != null) {
                     moveToNextSlot(chosenId)
                 }
@@ -1276,8 +1337,15 @@ internal class AndroidQueueTransitions(
     // gate the effects.
     private suspend fun computeDjTransitionPlan() {
         djTransitionPlan = null
-        if (!Settings.shared.djAiEnabled) return
-        val credentials = Settings.shared.djAiCredentials() ?: return
+        if (!Settings.shared.djAiEnabled) {
+            DjDiagnostics.log { "AI plan skipped: AI brain is off" }
+            return
+        }
+        val credentials =
+            Settings.shared.djAiCredentials() ?: run {
+                DjDiagnostics.log { "AI plan skipped: no usable AI provider or key" }
+                return
+            }
         val out = djOutgoingEndPhase
         val inc = djIncomingStartPhase
         val currentSong = player.currentSong.value
@@ -1317,6 +1385,12 @@ internal class AndroidQueueTransitions(
                 djAiSetOracle.planTransition(outHands, inHands, compat, maxBlend, credentials, bold = bold)
             }
         djTransitionPlan = plan
+        DjDiagnostics.log {
+            plan?.let {
+                "AI plan: blend=${it.blendSeconds}s beatmatch=${it.beatmatch} key=${it.matchKey} effects=${it.effects} " +
+                    "cut=${it.cutEarly}@${it.cutAtSeconds}s"
+            } ?: "AI plan: none, DSP defaults apply"
+        }
     }
 
     // DJ mode (Phase Voz): write the short spoken line for the upcoming track, off the critical path during
@@ -1330,7 +1404,11 @@ internal class AndroidQueueTransitions(
     ) {
         val announcer = djVoiceAnnouncer ?: return
         if (djVoices.isEmpty()) djVoices = announcer.availableVoices()
-        if (djVoices.isEmpty()) return
+        if (djVoices.isEmpty()) {
+            DjDiagnostics.log { "voice line skipped: the ElevenLabs account returned no voices" }
+            return
+        }
+        val mustSpeak = djSilentTransitions >= DJ_MAX_SILENT_TRANSITIONS
         val outgoing = player.currentSong.value
         val narration =
             djAiSetOracle.narrateTransition(
@@ -1344,8 +1422,11 @@ internal class AndroidQueueTransitions(
                 lastVoiceId = djLastVoiceId,
                 recentLines = djRecentLines.toList(),
                 lyricsExcerpt = lyricsExcerpt,
-                mustSpeak = djSilentTransitions >= DJ_MAX_SILENT_TRANSITIONS,
-            ) ?: return
+                mustSpeak = mustSpeak,
+            ) ?: run {
+                DjDiagnostics.log { "voice line: AI chose silence or failed (mustSpeak=$mustSpeak) for $incomingSongId" }
+                return
+            }
         // Enforce variety: rotate through all available voices instead of letting the brain settle on a few.
         // If the picked voice was used recently, swap it for one that was not, so the voice clearly changes.
         val recent = djRecentVoiceIds.toSet()
@@ -1357,6 +1438,7 @@ internal class AndroidQueueTransitions(
             }
         djNarration = narration.copy(voiceId = voiceId)
         djNarrationSongId = incomingSongId
+        DjDiagnostics.log { "voice line ready for $incomingSongId: ${narration.text.length} chars, voice=$voiceId, mustSpeak=$mustSpeak" }
         djLastVoiceId = voiceId
         djRecentVoiceIds.addLast(voiceId)
         val recentVoiceCap = (djVoices.size - 1).coerceIn(1, DJ_RECENT_VOICES_MAX)
@@ -1404,6 +1486,32 @@ internal class AndroidQueueTransitions(
         val artist = artists.joinToString(", ") { it.name }.ifBlank { null }
         return if (artist == null) title else "$title by $artist"
     }
+
+    private var djApproachLogKey: String? = null
+
+    // Logs the state that decides whether the DJ blend can start, once per change, while a track nears its end.
+    private fun logDjApproach(
+        songId: String?,
+        crossfadeDurationMs: Long,
+        isPlaying: Boolean,
+        isGapless: Boolean,
+        stopAfterCurrentSong: Boolean,
+    ) {
+        if (DjDiagnostics.sink == null) return
+        val preloaded = nextTrackPreloadToken != null
+        val key = "$songId|$crossfadeDurationMs|$isPlaying|$isGapless|$isCrossfading|$preloaded|$stopAfterCurrentSong"
+        if (key == djApproachLogKey) return
+        djApproachLogKey = key
+        DjDiagnostics.log {
+            "approach song=$songId blendMs=$crossfadeDurationMs playing=$isPlaying gapless=$isGapless " +
+                "crossfading=$isCrossfading preloaded=$preloaded stopAfter=$stopAfterCurrentSong repeat=${queue.repeatMode.value}"
+        }
+    }
+
+    private fun describeTempo(tempo: TempoEstimate?): String =
+        tempo?.let { "${it.bpm.roundToInt()} BPM (${(it.confidence * 100).roundToInt()}%)" } ?: "none"
+
+    private fun describeKey(key: KeyEstimate?): String = key?.let { "${it.camelot} (${(it.confidence * 100).roundToInt()}%)" } ?: "none"
 
     private suspend fun glideBeatmatchBack(fromSpeed: Float) {
         val target = player.playbackSpeed()

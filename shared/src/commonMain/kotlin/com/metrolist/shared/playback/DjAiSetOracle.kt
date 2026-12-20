@@ -20,6 +20,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlin.math.roundToInt
+import kotlin.time.TimeSource
 
 /** DJ mode (Phase Cola): one track as the AI brain sees it — the offline "hands" measurements. */
 data class DjTrackHands(
@@ -137,8 +138,8 @@ class DjAiSetOracle(
                 "Engine compatibility: $compatibilitySummary.\n\n" +
                 "Give the transition plan."
         val content =
-            client
-                .askStructured(
+            ask("plan", credentials) {
+                client.askStructured(
                     provider = credentials.provider,
                     apiKey = credentials.apiKey,
                     baseUrl = credentials.baseUrl,
@@ -148,7 +149,8 @@ class DjAiSetOracle(
                     schemaName = "dj_mix_plan",
                     schema = planSchema(),
                     maxTokens = MAX_TOKENS,
-                ).getOrNull() ?: return null
+                )
+            } ?: return null
         return parse(content, maxBlendSeconds)
     }
 
@@ -196,8 +198,8 @@ class DjAiSetOracle(
                 put("additionalProperties", JsonPrimitive(false))
             }
         val content =
-            client
-                .askStructured(
+            ask("next_track", credentials) {
+                client.askStructured(
                     provider = credentials.provider,
                     apiKey = credentials.apiKey,
                     baseUrl = credentials.baseUrl,
@@ -207,7 +209,8 @@ class DjAiSetOracle(
                     schemaName = "dj_next_track",
                     schema = schema,
                     maxTokens = MAX_TOKENS,
-                ).getOrNull() ?: return null
+                )
+            } ?: return null
         val chosen =
             runCatching {
                 Json
@@ -322,8 +325,8 @@ class DjAiSetOracle(
                 put("additionalProperties", JsonPrimitive(false))
             }
         val content =
-            client
-                .askStructured(
+            ask("narration", credentials) {
+                client.askStructured(
                     provider = credentials.provider,
                     apiKey = credentials.apiKey,
                     baseUrl = credentials.baseUrl,
@@ -333,7 +336,8 @@ class DjAiSetOracle(
                     schemaName = "dj_narration",
                     schema = schema,
                     maxTokens = NARRATION_MAX_TOKENS,
-                ).getOrNull() ?: return null
+                )
+            } ?: return null
         val parsed = runCatching { Json.parseToJsonElement(content).jsonObject }.getOrNull() ?: return null
         // When a line is forced, take any text the model wrote even if it still answered speak=false.
         if (!mustSpeak && parsed["speak"]?.jsonPrimitive?.booleanOrNull != true) return null
@@ -347,6 +351,25 @@ class DjAiSetOracle(
         val requestedVoice = parsed["voiceId"]?.jsonPrimitive?.contentOrNull
         val voiceId = voices.firstOrNull { it.id == requestedVoice }?.id ?: voices.first().id
         return DjNarration(text, voiceId)
+    }
+
+    private suspend fun ask(
+        label: String,
+        credentials: DjAiCredentials,
+        request: suspend () -> Result<String>,
+    ): String? {
+        val started = TimeSource.Monotonic.markNow()
+        val result = request()
+        DjDiagnostics.log {
+            val outcome =
+                result.fold(
+                    { "ok ${it.length} chars" },
+                    { "error ${DjDiagnostics.describeError(it, credentials.apiKey)}" },
+                )
+            "ai $label provider=${credentials.provider} model=${credentials.model} " +
+                "${started.elapsedNow().inWholeMilliseconds}ms $outcome"
+        }
+        return result.getOrNull()
     }
 
     private fun describe(hands: DjTrackHands): String {
