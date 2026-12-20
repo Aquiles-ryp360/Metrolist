@@ -360,7 +360,10 @@ internal class DesktopQueueTransitions(
                 // Phase Voz: write the announcer line in its own light task, independent of the heavy tempo/key
                 // analysis above, so it is ready well before the fade fires — the mid-song cut gives less lead than
                 // the end-of-track flow, and the line only needs the incoming track name, not its DSP analysis.
-                if (Settings.shared.djVoiceEnabled && Settings.shared.djVoiceApiKey.isNotBlank()) {
+                // A voice account without credits cannot speak the line, so the AI is not asked to write one.
+                if (Settings.shared.djVoiceEnabled && Settings.shared.djVoiceApiKey.isNotBlank() &&
+                    djVoiceAnnouncer?.unavailableReason() == null
+                ) {
                     val outgoingForVoice = player.currentSong.value
                     launch {
                         Settings.shared.djAiCredentials()?.let { credentials ->

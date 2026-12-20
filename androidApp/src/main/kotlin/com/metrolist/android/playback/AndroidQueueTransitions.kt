@@ -708,6 +708,11 @@ internal class AndroidQueueTransitions(
             DjDiagnostics.log { "voice line skipped: no ElevenLabs key" }
             return
         }
+        // A voice account without credits cannot speak the line, so the AI is not asked to write one.
+        djVoiceAnnouncer?.unavailableReason()?.let { reason ->
+            DjDiagnostics.log { "voice line skipped: $reason" }
+            return
+        }
         val credentials =
             Settings.shared.djAiCredentials() ?: run {
                 DjDiagnostics.log { "voice line skipped: no usable AI provider or key (the AI writes the line)" }

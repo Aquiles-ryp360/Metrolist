@@ -31,11 +31,15 @@ class DesktopDjVoiceAnnouncer(
     override suspend fun test(sampleText: String): DjVoiceTestResult {
         val key = Settings.shared.djVoiceApiKey
         if (key.isBlank()) return DjVoiceTestResult.MISSING_KEY
+        // An explicit test may follow a recharge on the same key, so it gets one fresh try.
+        voiceClient.clearBlock()
         val voices = voiceClient.listVoices(key)
         if (voices.isEmpty()) return DjVoiceTestResult.NO_VOICES
         val bytes = voiceClient.synthesize(key, voices.first().id, sampleText) ?: return DjVoiceTestResult.SYNTH_FAILED
         return if (playBytes(bytes)) DjVoiceTestResult.OK else DjVoiceTestResult.PLAYBACK_FAILED
     }
+
+    override fun unavailableReason(): String? = voiceClient.blockedReason(Settings.shared.djVoiceApiKey)
 
     private suspend fun playBytes(bytes: ByteArray): Boolean {
         val file = runCatching { File.createTempFile("dj-voice-", ".mp3").apply { writeBytes(bytes) } }.getOrNull() ?: return false
