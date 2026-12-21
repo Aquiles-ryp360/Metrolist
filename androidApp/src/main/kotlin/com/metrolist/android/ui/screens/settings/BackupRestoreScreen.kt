@@ -2,9 +2,11 @@
 
 package com.metrolist.android.ui.screens.settings
 
+import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ContentResolver
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.widget.Toast
@@ -16,7 +18,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -39,7 +40,6 @@ import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -56,10 +56,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.FileProvider
 import androidx.sqlite.driver.AndroidSQLiteDriver
 import com.metrolist.android.R
 import com.metrolist.android.backup.AutomaticBackupWorker
@@ -79,8 +79,9 @@ import com.metrolist.android.spotifyimport.SpotifyLoginScreen
 import com.metrolist.android.spotifyimport.SpotifyPlaylistPickerSheet
 import com.metrolist.android.spotifyimport.SpotifyPlaylistPreviewSheet
 import com.metrolist.android.spotifyimport.androidSpotifyImportManager
-import com.metrolist.android.ui.component.AdaptiveModalBottomSheet
+import com.metrolist.android.ui.component.TaskBottomSheet
 import com.metrolist.android.utils.launchSafely
+import com.metrolist.android.utils.startActivitySafely
 import com.metrolist.shared.amazonmusicimport.AmazonMusicImportManager
 import com.metrolist.shared.backup.AutoBackupFrequency
 import com.metrolist.shared.backup.defaultBackupFilename
@@ -111,6 +112,8 @@ import com.metrolist.shared.generated.resources.backup_restore_import_desc
 import com.metrolist.shared.generated.resources.backup_restore_title
 import com.metrolist.shared.generated.resources.backup_sensitive_message
 import com.metrolist.shared.generated.resources.backup_sensitive_title
+import com.metrolist.shared.generated.resources.backup_share_desc
+import com.metrolist.shared.generated.resources.backup_share_title
 import com.metrolist.shared.generated.resources.close
 import com.metrolist.shared.generated.resources.foreign_import_desc
 import com.metrolist.shared.generated.resources.foreign_import_title
@@ -235,7 +238,6 @@ import java.io.File
 import kotlin.time.Duration.Companion.milliseconds
 import androidx.compose.ui.res.stringResource as androidStringResource
 import com.metrolist.android.ui.component.DensityAwareDialog as Dialog
-import com.metrolist.shared.ui.components.rememberModalSheetState as rememberBottomSheetState
 
 enum class DestinationType {
     LOCAL,
@@ -319,6 +321,7 @@ fun BackupRestoreScreen(onNavigateBack: () -> Unit) {
     var automaticBackupToRestore by remember { mutableStateOf<File?>(null) }
     var restoreError by remember { mutableStateOf<String?>(null) }
     var showBackupWarning by remember { mutableStateOf(false) }
+    var shareBackupAfterWarning by remember { mutableStateOf(false) }
     var warningSeconds by remember { mutableIntStateOf(5) }
 
     var showInputDialog by remember { mutableStateOf(false) }
@@ -399,6 +402,7 @@ fun BackupRestoreScreen(onNavigateBack: () -> Unit) {
     val backupSuccess = stringResource(Res.string.backup_create_success)
     val backupFailed = stringResource(Res.string.backup_create_failed)
     val backupFilenamePrefix = stringResource(Res.string.backup_filename_prefix)
+    val shareBackupTitle = stringResource(Res.string.backup_share_title)
     val fileSource = stringResource(Res.string.import_provider_file)
     val spotifySource = stringResource(Res.string.import_provider_spotify)
     val appleMusicSource = stringResource(Res.string.import_provider_apple_music)
@@ -803,7 +807,17 @@ fun BackupRestoreScreen(onNavigateBack: () -> Unit) {
                     enabled = warningSeconds == 0,
                     onClick = {
                         showBackupWarning = false
-                        createBackupLauncher.launchSafely(context, "${defaultBackupFilename(backupFilenamePrefix)}.zip")
+                        val fileName = "${defaultBackupFilename(backupFilenamePrefix)}.zip"
+                        if (shareBackupAfterWarning) {
+                            scope.launch {
+                                isBusy = true
+                                val shared = context.shareBackup(manager, fileName, shareBackupTitle)
+                                isBusy = false
+                                if (!shared) Toast.makeText(context, backupFailed, Toast.LENGTH_SHORT).show()
+                            }
+                        } else {
+                            createBackupLauncher.launchSafely(context, fileName)
+                        }
                     },
                     shapes = ButtonDefaults.shapes(),
                 ) {
@@ -1141,155 +1155,145 @@ fun BackupRestoreScreen(onNavigateBack: () -> Unit) {
                     returnToInput?.invoke()
                 }
             }
-            AdaptiveModalBottomSheet(
+            TaskBottomSheet(
+                title = pluralStringResource(Res.plurals.import_playlists, data.sourcePlaylistCount),
                 onDismissRequest = onBack,
-                sheetState = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded)),
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                dragHandle = null,
-                gesturesEnabled = false,
+                modifier = Modifier.imePadding(),
             ) {
-                Column(modifier = Modifier.fillMaxWidth().fillMaxHeight().imePadding()) {
-                    Text(
-                        pluralStringResource(Res.plurals.import_playlists, data.sourcePlaylistCount),
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    HorizontalDivider()
-                    LazyColumn(
-                        modifier = Modifier.fillMaxWidth().weight(1f),
-                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        item {
-                            Text(
-                                pluralStringResource(
-                                    Res.plurals.import_playlists_notice,
-                                    data.sourcePlaylistCount,
-                                    pluralStringResource(Res.plurals.n_song, data.tracks.size, data.tracks.size),
-                                    data.sourcePlaylistCount,
-                                ),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                HorizontalDivider()
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    item {
+                        Text(
+                            pluralStringResource(
+                                Res.plurals.import_playlists_notice,
+                                data.sourcePlaylistCount,
+                                pluralStringResource(Res.plurals.n_song, data.tracks.size, data.tracks.size),
+                                data.sourcePlaylistCount,
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    item {
+                        OutlinedTextField(
+                            state =
+                                if (destinationType == DestinationType.FAVORITES) {
+                                    val title = stringResource(Res.string.import_destination_favorites)
+                                    remember(title) { TextFieldState(title) }
+                                } else {
+                                    customPlaylistTitle
+                                },
+                            label = { Text(stringResource(Res.string.playlist_name)) },
+                            enabled = selectedDestinationPlaylist == null && destinationType != DestinationType.FAVORITES,
+                            lineLimits = TextFieldLineLimits.SingleLine,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    item {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ExpressiveFilterChip(
+                                selected = selectedDestinationPlaylist == null && destinationType == DestinationType.LOCAL,
+                                onClick = {
+                                    selectedDestinationPlaylist = null
+                                    destinationType = DestinationType.LOCAL
+                                },
+                                label = { Text(stringResource(Res.string.local_playlist)) },
                             )
-                        }
-                        item {
-                            OutlinedTextField(
-                                state =
-                                    if (destinationType == DestinationType.FAVORITES) {
-                                        val title = stringResource(Res.string.import_destination_favorites)
-                                        remember(title) { TextFieldState(title) }
-                                    } else {
-                                        customPlaylistTitle
-                                    },
-                                label = { Text(stringResource(Res.string.playlist_name)) },
-                                enabled = selectedDestinationPlaylist == null && destinationType != DestinationType.FAVORITES,
-                                lineLimits = TextFieldLineLimits.SingleLine,
-                                modifier = Modifier.fillMaxWidth(),
+                            ExpressiveFilterChip(
+                                selected = selectedDestinationPlaylist == null && destinationType == DestinationType.FAVORITES,
+                                onClick = {
+                                    selectedDestinationPlaylist = null
+                                    destinationType = DestinationType.FAVORITES
+                                },
+                                label = { Text(stringResource(Res.string.import_destination_favorites)) },
                             )
-                        }
-                        item {
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (canManagePlaylists) {
                                 ExpressiveFilterChip(
-                                    selected = selectedDestinationPlaylist == null && destinationType == DestinationType.LOCAL,
+                                    selected = selectedDestinationPlaylist == null && destinationType == DestinationType.SYNCED,
                                     onClick = {
                                         selectedDestinationPlaylist = null
-                                        destinationType = DestinationType.LOCAL
+                                        destinationType = DestinationType.SYNCED
                                     },
-                                    label = { Text(stringResource(Res.string.local_playlist)) },
+                                    label = { Text(stringResource(Res.string.youtube_music)) },
                                 )
-                                ExpressiveFilterChip(
-                                    selected = selectedDestinationPlaylist == null && destinationType == DestinationType.FAVORITES,
-                                    onClick = {
-                                        selectedDestinationPlaylist = null
-                                        destinationType = DestinationType.FAVORITES
-                                    },
-                                    label = { Text(stringResource(Res.string.import_destination_favorites)) },
-                                )
-                                if (canManagePlaylists) {
-                                    ExpressiveFilterChip(
-                                        selected = selectedDestinationPlaylist == null && destinationType == DestinationType.SYNCED,
-                                        onClick = {
-                                            selectedDestinationPlaylist = null
-                                            destinationType = DestinationType.SYNCED
-                                        },
-                                        label = { Text(stringResource(Res.string.youtube_music)) },
-                                    )
-                                }
-                            }
-                        }
-                        if (editablePlaylists.isNotEmpty()) {
-                            item {
-                                Text(
-                                    stringResource(Res.string.or_choose_existing_playlist),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            items(editablePlaylists) { playlist ->
-                                Row(
-                                    modifier =
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .selectable(
-                                                selected = selectedDestinationPlaylist?.id == playlist.id,
-                                                onClick = { selectedDestinationPlaylist = playlist },
-                                                role = Role.RadioButton,
-                                            ),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    RadioButton(
-                                        selected = selectedDestinationPlaylist?.id == playlist.id,
-                                        onClick = null,
-                                    )
-                                    Text(playlist.name, modifier = Modifier.padding(start = 8.dp))
-                                }
                             }
                         }
                     }
-                    HorizontalDivider()
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        TextButton(onClick = onBack, modifier = Modifier.tvFocusHighlight(CircleShape), shapes = ButtonDefaults.shapes()) {
-                            Text(stringResource(Res.string.back))
+                    if (editablePlaylists.isNotEmpty()) {
+                        item {
+                            Text(
+                                stringResource(Res.string.or_choose_existing_playlist),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
-                        Spacer(Modifier.weight(1f))
-                        Button(
-                            modifier = Modifier.tvFocusHighlight(CircleShape),
-                            enabled =
+                        items(editablePlaylists) { playlist ->
+                            Row(
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .selectable(
+                                            selected = selectedDestinationPlaylist?.id == playlist.id,
+                                            onClick = { selectedDestinationPlaylist = playlist },
+                                            role = Role.RadioButton,
+                                        ),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                RadioButton(
+                                    selected = selectedDestinationPlaylist?.id == playlist.id,
+                                    onClick = null,
+                                )
+                                Text(playlist.name, modifier = Modifier.padding(start = 8.dp))
+                            }
+                        }
+                    }
+                }
+                HorizontalDivider()
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    TextButton(onClick = onBack, modifier = Modifier.tvFocusHighlight(CircleShape), shapes = ButtonDefaults.shapes()) {
+                        Text(stringResource(Res.string.back))
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Button(
+                        modifier = Modifier.tvFocusHighlight(CircleShape),
+                        enabled =
 
-                                selectedDestinationPlaylist != null ||
-                                    destinationType == DestinationType.FAVORITES ||
-                                    customPlaylistTitle.text.isNotBlank(),
-                            onClick = {
-                                val destination =
-                                    when {
-                                        selectedDestinationPlaylist != null -> {
-                                            PlaylistImportManager.Destination.EXISTING(selectedDestinationPlaylist!!)
-                                        }
-
-                                        destinationType == DestinationType.FAVORITES -> {
-                                            PlaylistImportManager.Destination.Favorites
-                                        }
-
-                                        destinationType == DestinationType.SYNCED -> {
-                                            PlaylistImportManager.Destination.NewSynced
-                                        }
-
-                                        else -> {
-                                            PlaylistImportManager.Destination.NewLocal
-                                        }
+                            selectedDestinationPlaylist != null ||
+                                destinationType == DestinationType.FAVORITES ||
+                                customPlaylistTitle.text.isNotBlank(),
+                        onClick = {
+                            val destination =
+                                when {
+                                    selectedDestinationPlaylist != null -> {
+                                        PlaylistImportManager.Destination.EXISTING(selectedDestinationPlaylist!!)
                                     }
-                                showDestinationPicker = false
-                                startUnifiedImport(data, destination)
-                            },
-                            shapes = ButtonDefaults.shapes(),
-                        ) {
-                            Text(stringResource(Res.string.import_action_start))
-                        }
+
+                                    destinationType == DestinationType.FAVORITES -> {
+                                        PlaylistImportManager.Destination.Favorites
+                                    }
+
+                                    destinationType == DestinationType.SYNCED -> {
+                                        PlaylistImportManager.Destination.NewSynced
+                                    }
+
+                                    else -> {
+                                        PlaylistImportManager.Destination.NewLocal
+                                    }
+                                }
+                            showDestinationPicker = false
+                            startUnifiedImport(data, destination)
+                        },
+                        shapes = ButtonDefaults.shapes(),
+                    ) {
+                        Text(stringResource(Res.string.import_action_start))
                     }
                 }
             }
@@ -1904,7 +1908,24 @@ fun BackupRestoreScreen(onNavigateBack: () -> Unit) {
                                 stringResource(Res.string.backup_restore_export_desc)
                             },
                         enabled = controlsEnabled,
-                        onClick = { showBackupWarning = true },
+                        onClick = {
+                            shareBackupAfterWarning = false
+                            showBackupWarning = true
+                        },
+                    ),
+                    SettingsSubScreenItem(
+                        title = shareBackupTitle,
+                        description =
+                            if (isBusy) {
+                                stringResource(Res.string.backup_restore_busy)
+                            } else {
+                                stringResource(Res.string.backup_share_desc)
+                            },
+                        enabled = controlsEnabled,
+                        onClick = {
+                            shareBackupAfterWarning = true
+                            showBackupWarning = true
+                        },
                     ),
                     SettingsSubScreenItem(
                         title = stringResource(Res.string.action_restore),
@@ -2082,6 +2103,29 @@ private val BackupRestoreManager.RestoreStage.descriptionResource: StringResourc
             BackupRestoreManager.RestoreStage.APPLYING_SETTINGS -> Res.string.restore_stage_applying_settings
             BackupRestoreManager.RestoreStage.RESTARTING_APP -> Res.string.restore_stage_restarting_app
         }
+
+/** Writes a backup into the FileProvider cache directory and opens the share sheet. Returns false when the backup fails. */
+private suspend fun Context.shareBackup(
+    manager: BackupRestoreManager,
+    fileName: String,
+    chooserTitle: String,
+): Boolean {
+    val directory = File(cacheDir, "shared_backups")
+    // Earlier shares may still be read by the receiving app, so they are removed only when a new share starts.
+    withContext(Dispatchers.IO) { directory.listFiles()?.forEach(File::delete) }
+    val file = File(directory, fileName)
+    if (manager.backup(file).isFailure) return false
+    val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+    val intent =
+        Intent(Intent.ACTION_SEND).apply {
+            type = "application/zip"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            clipData = ClipData.newUri(contentResolver, fileName, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    startActivitySafely(Intent.createChooser(intent, chooserTitle))
+    return true
+}
 
 private suspend fun Context.displayNameOf(uri: Uri): String? =
     withContext(Dispatchers.IO) {

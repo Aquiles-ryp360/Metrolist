@@ -9,6 +9,7 @@
     <!-- Bottom navigation -->
     <!-- Translators: Label for app name in the multiple app screens. -->
     <string name="app_name" translatable="false">Metrolist</string>
+    <string name="app_name_debug" translatable="false">Metrolist Debug</string>
     <string name="account_menu_license" translatable="false">GPL-3.0 MetrolistGroup</string>
     <!-- Translators: Apple mobile platform name displayed in application information. -->
     <!-- Translators: Navigation label for home in the multiple app screens. -->
@@ -73,6 +74,10 @@
     <string name="this_week">This week</string>
     <!-- Translators: Label for last week in the listening history. -->
     <string name="last_week">Last week</string>
+    <!-- Translators: Song menu action in the listening history that edits the title, artists or album saved for one play. -->
+    <string name="edit_history_entry">Edit history entry</string>
+    <!-- Translators: Song menu action in the listening history that deletes one play from the history. -->
+    <string name="remove_from_history">Remove from history</string>
 
     <!-- Translators: Label for most viewed videos in the Home and browse screens. -->
     <string name="most_viewed_videos">Most viewed music videos</string>
@@ -186,6 +191,9 @@
     <string name="remove_all_downloads">Remove all downloads</string>
     <!-- Translators: Imperative action label for add to playlist in the multiple app screens. -->
     <string name="add_to_playlist">Add to playlist</string>
+    <!-- Translators: Include the space after the comma if your language uses one between artist names. -->
+    <string name="artist_list_separator">, </string>
+    <string name="artist_list_ellipsis" translatable="false">…</string>
     <!-- Translators: Imperative action label for view artist in the multiple app screens. -->
     <string name="view_artist">View artist</string>
     <!-- Translators: Imperative action label that opens the artist list for a song with several artists. -->
@@ -334,8 +342,6 @@
     <string name="sleep_timer">Sleep timer</string>
     <!-- Translators: Label for end current song in the sleep timer. -->
     <string name="sleep_timer_end_current_song">End of current song</string>
-    <!-- Translators: Label for fade out in the sleep timer. -->
-    <string name="sleep_timer_fade_out">Fade out in final minute</string>
     <!-- Translators: Message explaining fade out enabled in the sleep timer. -->
     <string name="sleep_timer_fade_out_enabled">Audio will fade during the final minute</string>
     <!-- Translators: Label for remaining in the sleep timer. %1$s is the formatted time remaining. -->
@@ -345,8 +351,20 @@
     <string name="sleep_timer_separator" translatable="false">:</string>
     <string name="sleep_timer_hour">Hour</string>
     <string name="sleep_timer_minute">Minute</string>
-    <string name="sleep_timer_finish_current_song">Stop timer at end of current song when timer ends</string>
-    <string name="sleep_timer_set_default">Set as default</string>
+    <!-- Translators: Sleep timer chip that pauses playback after the last song of the playlist or queue the user started. -->
+    <string name="sleep_timer_end_of_playlist">End of playlist</string>
+    <!-- Translators: Sleep timer option that lets the playing song end after the time runs out. -->
+    <string name="sleep_timer_finish_song">Finish current song</string>
+    <!-- Translators: Description of the sleep timer option "Finish current song". -->
+    <string name="sleep_timer_finish_song_description">Keep playing until the final song ends</string>
+    <!-- Translators: Sleep timer option that lowers the volume before playback stops. -->
+    <string name="sleep_timer_fade">Fade out</string>
+    <!-- Translators: Description of the sleep timer option "Fade out". -->
+    <string name="sleep_timer_fade_description">Lower the volume over the last minute</string>
+    <!-- Translators: Content description of the sleep timer button while the timer stops at the end of the playlist. -->
+    <string name="sleep_timer_end_of_playlist_description">Sleep timer: end of playlist</string>
+    <!-- Translators: Label in the player menu while the sleep timer stops at the end of the playlist. -->
+    <string name="stopping_at_end_of_playlist">Stopping at end of playlist</string>
     <!-- Translators: Error message about unknown in the multiple app screens. -->
     <string name="error_unknown">Unknown error</string>
     <string name="external_activity_unavailable">No available app can open this action, or access was denied.</string>
@@ -671,6 +689,7 @@
     <string name="clear_search_history">Clear search history</string>
     <!-- Translators: Progress label shown while saved search queries are being cleared. -->
     <string name="clearing_search_history">Clearing search history…</string>
+    <string name="clearing_search_history_progress">Clearing search history… %1$d submitted to YouTube Music for removal</string>
     <!-- Translators: Supporting text beneath the clear search history option in the settings. -->
     <string name="settings_clear_search_history_description">Remove saved searches from this device and YouTube</string>
     <!-- Translators: Dialog or notice body text for clear search history confirm in the settings. -->
@@ -913,6 +932,10 @@
     <string name="devtools_title" translatable="false">Devtools</string>
     <!-- Translators: Label for devtools enabled in the About screen. -->
     <string name="devtools_enabled" translatable="false">Devtools enabled</string>
+    <string name="metro_easter_egg_enabled">🚇 Welcome to the Metro! Mind the gap.</string>
+    <string name="metro_easter_egg_disabled">Metro mode disabled</string>
+    <string name="metro_easter_egg_title">Metro mode</string>
+    <string name="metro_easter_egg_description">Ride the MP14 train along the playback progress bar. Train artwork by @ipsumhh (x.com/ipsumhh).</string>
     <string name="devtools_disable_title" translatable="false">Disable developer tools?</string>
     <string name="devtools_disable_message" translatable="false">This will turn off developer tools and reset the playback client override and benchmark selection.</string>
     <string name="devtools_switch_description" translatable="false">Turn off to hide Devtools and reset the playback client override</string>
@@ -1047,10 +1070,12 @@
     <string name="app_icon_leap_light">Leap Light</string>
     <!-- Translators: Name of an alternate app icon in the icon picker. -->
     <string name="app_icon_metromallow">Metromallow</string>
+    <string name="app_icon_neural_aero">Neural Aero</string>
+    <string name="app_icon_neural_synth">Neural Synth</string>
     <!-- Translators: Name of an alternate app icon in the icon picker. -->
-    <string name="app_icon_pride_aurora">Pride Aurora</string>
+    <string name="app_icon_rainbow_aurora">Rainbow Aurora</string>
     <!-- Translators: Name of an alternate app icon in the icon picker. -->
-    <string name="app_icon_pride_spectrum">Pride Spectrum</string>
+    <string name="app_icon_rainbow_spectrum">Rainbow Spectrum</string>
     <!-- Translators: Name of an alternate app icon in the icon picker. -->
     <string name="app_icon_static">Static</string>
     <!-- Translators: Name of an alternate app icon in the icon picker. -->
@@ -1061,6 +1086,24 @@
     <string name="app_icon_gradient_light">Gradient Light</string>
     <string name="app_icon_train_black">Train Black</string>
     <string name="app_icon_train_white">Train White</string>
+    <!-- Translators: Name of an alternate app icon in the icon picker. -->
+    <string name="app_icon_palestine">Palestine</string>
+    <!-- Translators: Name of an alternate app icon in the icon picker. -->
+    <string name="app_icon_plus">Plus</string>
+    <!-- Translators: Name of an alternate app icon in the icon picker. -->
+    <string name="app_icon_pink_sass">Pink Sass</string>
+    <!-- Translators: Name of an alternate app icon in the icon picker. -->
+    <string name="app_icon_midnight_blue">Midnight Blue</string>
+    <!-- Translators: Name of an alternate app icon in the icon picker. -->
+    <string name="app_icon_electric_lime">Electric Lime</string>
+    <!-- Translators: Name of an alternate app icon in the icon picker. -->
+    <string name="app_icon_ember">Ember</string>
+    <!-- Translators: Name of an alternate app icon in the icon picker. -->
+    <string name="app_icon_deep_teal">Deep Teal</string>
+    <!-- Translators: Name of an alternate app icon in the icon picker. -->
+    <string name="app_icon_lavender">Lavender</string>
+    <!-- Translators: Name of an alternate app icon in the icon picker. -->
+    <string name="app_icon_grape">Grape</string>
     <!-- Translators: Imperative action label for choose in the font settings. -->
     <string name="app_font_choose">Choose font file</string>
     <!-- Translators: Supporting text beneath the picker option; retained for translation compatibility but not currently referenced by app code. -->
@@ -1335,6 +1378,8 @@
     <string name="android_auto_pinned_playlist_mode_desc">Choose how pinned driving playlists start</string>
     <!-- Translators: Imperative action label for play in order in the Android Auto settings. -->
     <string name="android_auto_play_in_order">Play in order</string>
+    <!-- Translators: Option for pinned playlist mode in the Android Auto settings. Tapping a pinned playlist opens its track list instead of starting playback. -->
+    <string name="android_auto_show_tracks">Show tracks</string>
     <!-- Translators: Option or section label for no playlists in the Android Auto settings. -->
     <string name="android_auto_no_playlists">No playlists are available.</string>
     <!-- Translators: Option or section label for local playlist in the Android Auto settings. -->
@@ -1464,6 +1509,10 @@
     <!-- Translators: Message explaining playlist import no matches; retained for translation compatibility but not currently referenced by app code. -->
     <!-- Translators: Supporting text beneath the restore export option in the Backup & Restore. -->
     <string name="backup_restore_export_desc">Export settings, library database, playlists, likes, and history to a zip file</string>
+    <!-- Translators: Backup & Restore option that creates a backup and opens the system share sheet instead of saving it to a chosen folder. -->
+    <string name="backup_share_title">Share backup</string>
+    <!-- Translators: Supporting text beneath the share backup option in the Backup & Restore. -->
+    <string name="backup_share_desc">Create a backup and send it straight to another app</string>
     <!-- Translators: Supporting text beneath the restore import option in the Backup & Restore. -->
     <string name="backup_restore_import_desc">Restore a Metrolist backup. The app will restart after a successful restore.</string>
     <!-- Translators: Progress or status message for restore busy in the Backup & Restore. -->
@@ -1481,7 +1530,7 @@
     <!-- Translators: Title of the Backup & Restore option that imports a backup made by a different YouTube Music app. -->
     <string name="foreign_import_title">Import from another app</string>
     <!-- Translators: Supporting text beneath the import-from-another-app option in the Backup & Restore. App names are product names. -->
-    <string name="foreign_import_desc">Import likes, playlists and listening history from an InnerTune, OuterTune, ViMusic, RiMusic, Kreate, SimpMusic or Prism backup. The app keeps your current library.</string>
+    <string name="foreign_import_desc">Merge likes, playlists and history from ArchiveTune, VIVI Music, InnerTune, OuterTune, ViMusic, RiMusic, Kreate, SimpMusic, Prism and compatible apps. Import listening history from BitChord and compatible Replay JSON backups.</string>
     <string name="legacy_recovery_export_title">Export old library</string>
     <string name="legacy_recovery_export_desc">Save the library that could not be migrated from version 13 as a backup file. Restore that file to try the migration again.</string>
     <string name="legacy_recovery_export_success">Old library exported</string>
@@ -1688,9 +1737,9 @@
     <!-- Translators: Supporting text beneath the minimum song duration option in the settings. %1$d is the minimum duration in seconds. -->
     <string name="minimum_song_duration_desc">Hide songs shorter than %1$d seconds</string>
     <!-- Translators: Imperative action label for block AI slop artists in the settings. -->
-    <string name="block_ai_slop_artists">Block known AI-generated artists</string>
+    <string name="block_ai_slop_artists">Hide AI-generated music</string>
     <!-- Translators: Supporting text beneath the block AI slop artists option in the settings. -->
-    <string name="block_ai_slop_artists_desc">Hide channels on Override92/AiSList. The CC BY-NC 4.0 list updates daily and stays available offline.</string>
+    <string name="block_ai_slop_artists_desc">Check visible songs with YouTube Music and hide those labeled as AI-generated. Also hide artists on Override92/AiSList. The CC BY-NC 4.0 list updates daily and works offline.</string>
 
     <!-- Settings: Listen Together -->
     <!-- Translators: Imperative action label for create room; retained for translation compatibility but not currently referenced by app code. -->
@@ -2330,8 +2379,6 @@
     <string name="export_saved">Export saved</string>
     <!-- Translators: Option or section label for full screen in the settings and desktop player. -->
     <string name="full_screen">Full screen</string>
-    <!-- Translators: Imperative action label for enter pip in the music video player and desktop player. -->
-    <string name="enter_pip" tools:ignore="MissingTranslation">Enter picture-in-picture</string>
     <!-- Translators: Imperative action label for enter fullscreen in the music video player. -->
     <string name="enter_fullscreen" tools:ignore="MissingTranslation">Enter fullscreen</string>
     <!-- Translators: Label for genre; retained for translation compatibility but not currently referenced by app code. -->
@@ -3077,6 +3124,12 @@
     <string name="seek_seconds_addup">Progressive seek</string>
     <!-- Translators: Supporting text beneath the progressive seek option in the settings. -->
     <string name="seek_seconds_addup_desc">Increase the skip amount with each rapid seek</string>
+    <!-- Translators: Settings option that makes next and previous seek within a podcast episode instead of changing track. -->
+    <string name="podcast_seek_on_skip">Podcast seek on skip</string>
+    <!-- Translators: Supporting text beneath the podcast seek on skip option in the settings. -->
+    <string name="podcast_seek_on_skip_desc">Next and previous seek by the seek duration in podcast episodes instead of changing track. Press and hold next or previous on screen, or press three times quickly with car controls, to change episode</string>
+    <string name="podcast_skip_next_episode">Skip to next episode</string>
+    <string name="podcast_skip_previous_episode">Skip to previous episode</string>
     <!-- Translators: Screen-reader description for the seek overlay; %1$s is the direction (e.g. "Forward") and %2$s is the amount (e.g. "10 s"). -->
     <string name="seek_feedback_description">%1$s, %2$s</string>
     <!-- Translators: Option or section label for gradient in the settings. -->
@@ -3100,8 +3153,8 @@
     <string name="token_login_sensitive_warning_title">This token contains sensitive data.</string>
     <!-- Translators: Warning beneath the sensitive-data message in advanced YouTube sign-in. -->
     <string name="token_login_sensitive_warning_generic">DO NOT share the token.</string>
-    <!-- Translators: Supporting text beneath the token adv login option in the sign-in flow and app-wide dialogs. -->
-    <string name="token_adv_login_description">This is an advanced login method. As an alternative to the web portal, you may directly enter or update your login token here.\nFor example, this can speed up logging in on multiple devices.\nPlease note that any invalid token formats the app fails to parse will not be accepted.\n\nDo not share the token.</string>
+    <!-- Translators: The labels are the signed-in token menu item, Show token, Save changes and Sign in. -->
+    <string name="token_login_guide">1. On a device where you are signed in, open the Metrolist account menu and select "%1$s". Turn on "%2$s" and copy the entire token.\n2. On this device, turn on "%2$s", replace all the text with your token and select "%3$s".\n\nIf verification fails, check your connection and make sure you copied the whole token. If you are still signed out, choose "%4$s" in the account menu.\n\nAnyone with your token can access your account.</string>
     <!-- Translators: Error message about missing auth cookie in the advanced YouTube sign-in. -->
     <string name="token_login_error_missing_auth_cookie">Include a nonempty SAPISID, __Secure-1PAPISID or __Secure-3PAPISID cookie.</string>
     <!-- Translators: Heading for picker in the account menu. -->
@@ -3117,7 +3170,7 @@
     <string name="general">General</string>
     <!-- Translators: Player setting for the original Metrolist shuffle behavior. -->
     <string name="legacy_shuffle">Legacy shuffle</string>
-    <!-- Translators: Turning this setting off selects the KMP shuffle behavior. -->
+    <!-- Translators: Turning this setting off shuffles only upcoming songs. -->
     <string name="legacy_shuffle_desc">Legacy shuffle puts the current song first and also shuffles played songs. Turn it off to shuffle only upcoming songs. Entries marked as auto-mix or recommendations keep their order in both modes.</string>
     <!-- Translators: Heading for persistent shuffle in the settings. -->
     <string name="persistent_shuffle_title">Persistent shuffle</string>
@@ -3136,6 +3189,9 @@
     <string name="auto_download_on_like">Auto download on like</string>
     <!-- Translators: Settings switch that downloads every song of an album or playlist when it is saved to the library. -->
     <string name="auto_download_saved_collections">Auto download saved albums and playlists</string>
+    <!-- Translators: This switch applies to playlists the user has already downloaded. -->
+    <string name="auto_download_playlist_additions">Keep playlists downloaded</string>
+    <string name="auto_download_playlist_additions_desc">Automatically download new and missing songs from playlists you have downloaded.</string>
     <!-- Translators: Supporting text beneath the auto download on like option; retained for translation compatibility but not currently referenced by app code. -->
     <!-- Translators: Confirmation prompt for clear song cache dialog in the settings. -->
     <string name="clear_song_cache_dialog">Clear all cached songs?</string>
@@ -3165,6 +3221,8 @@
     <string name="subscribe">Subscribe</string>
     <!-- Translators: Label for subscribed in the artist screen. -->
     <string name="subscribed">Subscribed</string>
+    <!-- Translators: Two details on an artist page, such as subscriber and listener counts or release type and year. -->
+    <string name="artist_metadata_pair">%1$s • %2$s</string>
     <string name="artist_subscriber_count">%1$s subscribers</string>
     <!-- Translators: Pluralized count or status for seconds in the integration settings. %1$d is the second count. -->
     <plurals name="seconds">
@@ -3201,6 +3259,98 @@
     <string name="crossfade_gapless">Disable for gapless albums</string>
     <!-- Translators: Supporting text beneath the crossfade gapless option in the settings. -->
     <string name="crossfade_gapless_desc">Don\u0027t crossfade if the album is gapless</string>
+    <!-- Translators: Toggle label for DJ mode in the settings; blends tracks continuously like a DJ. -->
+    <string name="dj_mode">DJ mode</string>
+    <!-- Translators: Supporting text beneath the DJ mode option in the settings. -->
+    <string name="dj_mode_desc">Blend tracks continuously with a longer, equal-power transition</string>
+    <!-- Translators: Option or section label for the DJ mode blend length in the settings. -->
+    <string name="dj_blend_duration">Blend length</string>
+    <!-- Translators: Toggle label for the DJ test mode in the settings; forces fast, frequent transitions for testing. -->
+    <string name="dj_test_mode">Test mode</string>
+    <!-- Translators: Supporting text beneath the DJ test mode option in the settings. -->
+    <string name="dj_test_mode_desc">Transition quickly and always beatmatch, to hear the DJ without waiting for a track to end</string>
+    <!-- Translators: Toggle label for the DJ mode AI second opinion in the settings. -->
+    <string name="dj_ai">AI assist</string>
+    <!-- Translators: Supporting text beneath the DJ mode AI assist option in the settings. -->
+    <string name="dj_ai_desc">Ask an AI for each track\'s tempo to confirm the detected beat before matching. Uses your lyrics-translation AI unless you pick a dedicated provider below.</string>
+    <!-- Translators: Label for the DJ AI provider dropdown in the settings. -->
+    <string name="dj_ai_provider">AI provider</string>
+    <!-- Translators: Supporting text beneath the DJ AI provider dropdown in the settings. -->
+    <string name="dj_ai_provider_desc">Which AI answers the DJ\'s tempo questions, most capable first. Gemini is tested and has a free tier. Keep Shared to reuse your lyrics AI.</string>
+    <!-- Translators: First DJ AI provider option; reuses the AI configured for lyrics translation. -->
+    <string name="dj_ai_shared">Shared (lyrics AI)</string>
+    <!-- Translators: Label for the dedicated DJ AI API key field in the settings. -->
+    <string name="dj_ai_api_key">API key</string>
+    <!-- Translators: Supporting text beneath the dedicated DJ AI key field in the settings. -->
+    <string name="dj_ai_api_key_desc">Key for the chosen provider. Stored on this device.</string>
+    <!-- Translators: Placeholder shown in the empty DJ AI key field. -->
+    <string name="dj_ai_api_key_placeholder">Paste API key</string>
+    <!-- Translators: Label for the DJ AI model picker in the settings. -->
+    <string name="dj_ai_model">AI model</string>
+    <!-- Translators: Supporting text beneath the DJ AI model picker in the settings. -->
+    <string name="dj_ai_model_desc">Which model looks up the tempo. On OpenRouter and Gemini the answer is web-searched, so a capable model is more accurate. Automatic picks a tested default.</string>
+    <!-- Translators: Title of the DJ AI connection test row in the settings. -->
+    <string name="dj_ai_test">Test connection</string>
+    <!-- Translators: Supporting text beneath the DJ AI connection test row in the settings. -->
+    <string name="dj_ai_test_desc">Send one request to the chosen provider and model to confirm it answers.</string>
+    <!-- Translators: Button that starts the DJ AI connection test. -->
+    <string name="dj_ai_test_run">Test</string>
+    <!-- Translators: DJ AI connection test status while the request is in flight. -->
+    <string name="dj_ai_test_running">Testing…</string>
+    <!-- Translators: DJ AI connection test status when the model answered. -->
+    <string name="dj_ai_test_ok">The model answered. Connection works.</string>
+    <!-- Translators: DJ AI connection test status when no provider or key is configured yet. -->
+    <string name="dj_ai_test_missing">Pick a provider and paste its key first.</string>
+    <!-- Translators: DJ AI connection test status when the key was rejected. -->
+    <string name="dj_ai_test_auth">Key rejected. Check the API key.</string>
+    <!-- Translators: DJ AI connection test status when the account is out of credit. -->
+    <string name="dj_ai_test_credits">Out of credit for this provider.</string>
+    <!-- Translators: DJ AI connection test status when the provider is rate limiting. -->
+    <string name="dj_ai_test_rate">Rate limited. Try again shortly.</string>
+    <!-- Translators: DJ AI connection test status when the chosen model is unavailable. -->
+    <string name="dj_ai_test_unavailable">The chosen model is unavailable.</string>
+    <!-- Translators: DJ AI connection test status when the network request failed. -->
+    <string name="dj_ai_test_network">Network error. Check the connection.</string>
+    <!-- Translators: DJ AI connection test status for any other failure. -->
+    <string name="dj_ai_test_failed">The model did not answer.</string>
+
+    <!-- Translators: Title of the dedicated AI DJ settings page/tab. -->
+    <string name="dj_settings_title">AI DJ</string>
+    <!-- Translators: One-line overview of the AI DJ settings page. -->
+    <string name="dj_settings_overview">Auto-mix your queue like a DJ: beatmatching, harmonic blends, and an optional spoken host.</string>
+    <!-- Translators: Section header for the DJ mixing controls. -->
+    <string name="dj_section_mixing">Mixing</string>
+    <!-- Translators: Section header for the DJ AI brain controls. -->
+    <string name="dj_section_brain">AI brain</string>
+    <!-- Translators: Section header for the DJ voice announcer controls. -->
+    <string name="dj_section_voice">Voice announcer</string>
+
+    <!-- Translators: Toggle that lets the AI DJ speak between tracks using a synthesized voice. -->
+    <string name="dj_voice">DJ voice</string>
+    <!-- Translators: Description of the DJ voice toggle. -->
+    <string name="dj_voice_desc">Let the DJ speak a short line over the next track\'s intro, like a radio host. Needs an ElevenLabs key below.</string>
+    <!-- Translators: Label for the ElevenLabs API key field. -->
+    <string name="dj_voice_api_key">ElevenLabs API key</string>
+    <!-- Translators: Description of the ElevenLabs API key field. -->
+    <string name="dj_voice_api_key_desc">Key from your ElevenLabs account, used to synthesize the DJ\'s voice. Stored on this device.</string>
+    <!-- Translators: DJ voice test row title. -->
+    <string name="dj_voice_test">Test voice</string>
+    <!-- Translators: DJ voice test row description. -->
+    <string name="dj_voice_test_desc">Speak a sample line so you can hear the voice and confirm the key works.</string>
+    <!-- Translators: Sample line the DJ speaks when testing the voice. -->
+    <string name="dj_voice_test_sample">Testing, testing. Your AI DJ is ready to roll.</string>
+    <!-- Translators: DJ voice test status while running. -->
+    <string name="dj_voice_test_running">Speaking…</string>
+    <!-- Translators: DJ voice test status on success. -->
+    <string name="dj_voice_test_ok">The voice played. ElevenLabs is connected.</string>
+    <!-- Translators: DJ voice test status when no key is set. -->
+    <string name="dj_voice_test_missing">Paste your ElevenLabs key first.</string>
+    <!-- Translators: DJ voice test status when no voices load (bad key or network). -->
+    <string name="dj_voice_test_no_voices">Could not load voices. Check the key and the connection.</string>
+    <!-- Translators: DJ voice test status when speech synthesis fails. -->
+    <string name="dj_voice_test_synth">Could not synthesize speech. Check the key or quota.</string>
+    <!-- Translators: DJ voice test status when the synthesized clip could not be played. -->
+    <string name="dj_voice_test_playback">Synthesized, but the clip could not play.</string>
 
     <!-- Romanization Settings -->
     <!-- Translators: Option to show translations included with lyrics. -->
@@ -3272,12 +3422,6 @@
     <!-- Translators: Option or section label for password in the integration settings. -->
     <string name="password">Password</string>
 
-    <!-- Translators: Supporting text beneath the details option in the playback queue. -->
-    <string name="details_desc">View song information</string>
-    <!-- Translators: Supporting text beneath the play next option in the media item menus and playback queue. -->
-    <string name="play_next_desc">Add to the top of your queue</string>
-    <!-- Translators: Supporting text beneath the add to queue option in the media item menus and playback queue. -->
-    <string name="add_to_queue_desc">Add to the bottom of your queue</string>
     <!-- Translators: Supporting text beneath the download option in the downloads. -->
     <string name="download_desc">Make available for offline playback</string>
     <!-- Translators: Supporting text beneath the refetch option in the multiple app screens. -->
@@ -3674,7 +3818,7 @@
     <!-- Translators: Label for user icon in the account menu. -->
     <string name="account_user_icon">User</string>
     <!-- Translators: Heading for menu in the account menu. %1$s is the app version. -->
-    <string name="account_menu_title" translatable="false">Metrolist-KMP (%1$s)</string>
+    <string name="account_menu_title" translatable="false">Metrolist (%1$s)</string>
     <!-- Translators: Label for not signed in in the account menu. -->
     <!-- Translators: Progress or status message for logging out; retained for translation compatibility but not currently referenced by app code. -->
     <!-- Translators: Confirmation prompt for logging out in the account menu and integration settings (Discord, Last.fm, and ListenBrainz). -->
@@ -4295,6 +4439,8 @@
     <string name="thumbnail">Thumbnail</string>
     <!-- Translators: Label for miniplayer in the mini player. -->
     <string name="miniplayer">Miniplayer</string>
+    <string name="pin_miniplayer_on_hyprland">Keep miniplayer visible across workspaces</string>
+    <string name="pin_miniplayer_on_hyprland_description">Pin the floating window on Hyprland the next time you open the miniplayer</string>
     <!-- Translators: Empty-state message for no track playing in the mini player and player menu. -->
     <string name="no_track_playing">Not playing</string>
     <!-- Translators: Imperative action label for enter focus mode in the mini player. -->
@@ -4785,6 +4931,7 @@
     <string name="login_window_closed_unfinished">Login window closed without finishing.</string>
     <!-- Translators: Error message about login window closed or in the sign-in flow. -->
     <string name="login_window_closed_or_failed">Login window closed or failed.</string>
+    <string name="login_webview2_unavailable">Microsoft Edge WebView2 is missing or blocked on this computer, so the login window cannot open. Use Token login to sign in instead.</string>
     <!-- Translators: Error message about login helper in the sign-in flow. %1$s is the helper error details. -->
     <string name="login_helper_failed">Helper failed: %1$s</string>
 
@@ -5192,7 +5339,18 @@
     <string name="csv_named_column">Column %1$d: %2$s</string>
     <string name="csv_url_column">YouTube URL or ID</string>
     <string name="csv_mapping_hint">Choose a title or YouTube URL column. Artist and album are optional. Use a different column for each field.</string>
+    <string name="display_settings">Display</string>
     <string name="display_density">Display density</string>
+    <!-- Translators: Settings option for requesting an Android app-window display refresh rate. The operating system may apply a different rate. -->
+    <string name="refresh_rate_title">Preferred refresh rate</string>
+    <string name="refresh_rate_description">Requests this rate for the app window. Android may use a different rate based on display support, battery saver, thermal limits, or system settings.</string>
+    <string name="refresh_rate_system">System default</string>
+    <string name="refresh_rate_maximum">Highest available</string>
+    <string name="refresh_rate_90">90 Hz</string>
+    <string name="refresh_rate_120">120 Hz</string>
+    <string name="refresh_rate_144">144 Hz</string>
+    <string name="refresh_rate_165">165 Hz</string>
+    <string name="refresh_rate_185">185 Hz</string>
     <string name="enable_landscape_scaling">Landscape scaling</string>
     <string name="enable_landscape_scaling_desc">Scale the interface for larger screens in landscape mode</string>
     <!-- Translators: Title of the appearance switch that allows song titles to wrap in lists. -->
@@ -5312,9 +5470,14 @@
     <!-- Translators: Status under the lyrics offset value when no offset is applied. -->
     <string name="lyrics_offset_in_sync">In sync</string>
     <string name="milliseconds_unit">ms</string>
+    <string name="skip_all">Skip all</string>
+    <string name="copy_error">Copy error</string>
+    <string name="playlist_save_stopped">Stopped adding to %1$s. Retry to finish.</string>
+    <string name="playlist_cache_failed">Saved to %1$s on YouTube. Retry to refresh this device.</string>
+    <string name="playlist_save_failed">Couldn't add to %1$s</string>
+    <string name="playlist_save_pending">Saved to %1$s. Will sync when online.</string>
+    <string name="playlist_save_skipped">Skipped duplicates in %1$s</string>
     <string name="playlist_add_progress">Processed %1$d of %2$d tracks</string>
-    <string name="playlist_add_stopped">%1$d tracks completed or already present; %2$d tracks remain unconfirmed. Completed additions were kept.</string>
-    <string name="playlist_add_uncertain">The last request may have succeeded. Check the playlist before retrying.</string>
     <string name="upload_sign_in_required">Sign in to YouTube Music before uploading songs.</string>
     <string name="upload_unsupported_type">YouTube Music does not support this file format. Convert it to MP3, M4A, WMA, FLAC, or OGG before uploading. Ogg Opus files (.opus) are also supported.</string>
     <string name="upload_empty_file">The selected file is empty or its size is unavailable.</string>
@@ -5337,7 +5500,7 @@
     </plurals>
     <!-- Translators: Background import notice. Quantity is the number of source playlists; %1$s is the localized song count; %2$d is the playlist count. -->
     <plurals name="import_playlists_notice">
-        <item quantity="one">Importing %1$s from one playlist. The import will run in the background and notify you when finished.</item>
+        <item quantity="one">Importing %1$s from %2$d playlist. The import will run in the background and notify you when finished.</item>
         <item quantity="other">Importing %1$s from %2$d playlists. The import will run in the background and notify you when finished.</item>
     </plurals>
     <string name="settings_storage_summary">%1$s used • %2$s free</string>
@@ -5540,6 +5703,10 @@
     <string name="sponsorblock_podcasts_description">Skip sponsors, self-promotion and interaction reminders in podcast episodes only. (https://sponsor.ajay.app)</string>
     <string name="sponsorblock_skipped">Skipped promotional segment</string>
     <string name="episode_played">Played</string>
+    <!-- Translators: Imperative action label for marking a podcast episode as played. -->
+    <string name="mark_as_played">Mark as played</string>
+    <!-- Translators: Imperative action label for marking a podcast episode as unplayed. -->
+    <string name="mark_as_unplayed">Mark as unplayed</string>
     <string name="lastfm_service_error">Last.fm sign-in is unavailable. Please try again later.</string>
     <string name="crash_logs" translatable="false">Crash logs</string>
     <string name="crash_restart" translatable="false">Restart app</string>
@@ -5622,6 +5789,8 @@
     <string name="playback_reconnecting">Reconnecting...</string>
     <string name="keep_paused_on_song_change">Keep paused when changing songs</string>
     <string name="keep_paused_on_song_change_description">Stay paused when skipping or selecting another song on this device</string>
+    <string name="play_alongside_other_apps">Play alongside other apps</string>
+    <string name="play_alongside_other_apps_description">Keep music playing when other apps play audio or use the microphone. Metrolist won't request audio focus.</string>
     <string name="crash_action_download" translatable="false">Download</string>
     <string name="crash_back" translatable="false">Back</string>
     <string name="crash_cancel" translatable="false">Cancel</string>
@@ -5925,4 +6094,38 @@
     <string name="diagnostics_unavailable" translatable="false">unavailable</string>
     <string name="diagnostics_android" translatable="false">Android</string>
     <string name="linux_audio_legacy_fallback">Metrolist uses PipeWire for audio on Linux. PipeWire is unavailable, so playback is using the legacy audio output. PulseAudio users can keep listening or switch to PipeWire.</string>
+    <!-- Remote API (HTTP endpoints for scripts, with an optional MCP adapter for AI assistants) -->
+    <string name="remote_api_title">Remote API</string>
+    <string name="settings_remote_api_overview">Let scripts and AI assistants manage playlists and playback</string>
+    <string name="remote_api_enable">Enable remote API</string>
+    <string name="remote_api_summary">Lets scripts and AI assistants search songs, create and edit playlists and control playback over HTTP. Every client needs its own access token.</string>
+    <string name="remote_api_footer">The API runs while Metrolist is open. By default, only apps on this device can connect.</string>
+    <string name="remote_api_failed">The remote API could not start</string>
+    <!-- Translators: MCP is the Model Context Protocol; keep the abbreviation untranslated. -->
+    <string name="remote_api_mcp">MCP adapter</string>
+    <string name="remote_api_mcp_summary">Also serve the Model Context Protocol for AI assistants. It uses the same clients and permissions as the API.</string>
+    <string name="remote_api_allow_network">Allow other devices</string>
+    <string name="remote_api_allow_network_summary">Clients send access tokens in cleartext over HTTP. Anyone who can read the traffic can use the token. Only enable this on a trusted network or VPN.</string>
+    <string name="remote_api_port">Port</string>
+    <!-- Translators: %1$d and %2$d are the lowest and highest allowed port numbers. -->
+    <string name="remote_api_port_hint">%1$d to %2$d</string>
+    <string name="remote_api_address">API address</string>
+    <string name="remote_api_mcp_address">MCP address</string>
+    <string name="remote_api_token">Access token</string>
+    <string name="remote_api_clients">Clients</string>
+    <string name="remote_api_add_client">Add client</string>
+    <string name="remote_api_add_client_summary">Create an access token for a script or assistant</string>
+    <string name="remote_api_client_name_hint">Client name</string>
+    <!-- Translators: %1$s is the name of the client that was just added. -->
+    <string name="remote_api_new_token">Token for %1$s</string>
+    <!-- Translators: %1$s is the access token, shown once so it can be copied or typed on another device. -->
+    <string name="remote_api_new_token_summary">%1$s\nCopy it now. It is not shown again.</string>
+    <string name="remote_api_new_token_done">Done</string>
+    <!-- Translators: %1$s is the date and time a client last used the API. -->
+    <string name="remote_api_client_last_used">Last used %1$s</string>
+    <string name="remote_api_client_never_used">Never used</string>
+    <string name="remote_api_local_network_denied">Other devices cannot reach Metrolist without the local network permission. Allow it in the system settings to turn this on.</string>
+    <string name="remote_api_revoke">Revoke</string>
+    <!-- Translators: %1$s is the name of a client. -->
+    <string name="remote_api_revoke_message">%1$s is disconnected and can no longer connect. This cannot be undone.</string>
 </resources>

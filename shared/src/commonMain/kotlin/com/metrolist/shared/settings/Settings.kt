@@ -30,6 +30,7 @@ import com.metrolist.shared.constants.AndroidCustomFontFileKey
 import com.metrolist.shared.constants.AndroidCustomFontNameKey
 import com.metrolist.shared.constants.AndroidLastStorageAuditKey
 import com.metrolist.shared.constants.AndroidLastTrackedPlaylistSyncKey
+import com.metrolist.shared.constants.AndroidRefreshRateModeKey
 import com.metrolist.shared.constants.AndroidStorageAuditLocationKey
 import com.metrolist.shared.constants.AnimatedArtworkCacheSizeKey
 import com.metrolist.shared.constants.AnimatedCoverCacheJsonKey
@@ -48,6 +49,7 @@ import com.metrolist.shared.constants.AudioTrackPlaybackParamsKey
 import com.metrolist.shared.constants.AutoBackupEnabledKey
 import com.metrolist.shared.constants.AutoBackupFrequencyKey
 import com.metrolist.shared.constants.AutoBackupLastSuccessEpochKey
+import com.metrolist.shared.constants.AutoDownloadPlaylistAdditionsKey
 import com.metrolist.shared.constants.AutoInstallUpdatesKey
 import com.metrolist.shared.constants.AutoPureBlackKey
 import com.metrolist.shared.constants.BlockAiSlopArtistsKey
@@ -161,6 +163,7 @@ import com.metrolist.shared.constants.LyricsShareImageStyleKey
 import com.metrolist.shared.constants.LyricsShowOriginalLyricsKey
 import com.metrolist.shared.constants.LyricsYoutubeCaptionsEnabledKey
 import com.metrolist.shared.constants.MatugenThemeKey
+import com.metrolist.shared.constants.MetroEasterEggUnlockedKey
 import com.metrolist.shared.constants.MinimumSongDurationSecondsKey
 import com.metrolist.shared.constants.MonochromePlayerControlsKey
 import com.metrolist.shared.constants.MultilineSongTitlesKey
@@ -172,6 +175,8 @@ import com.metrolist.shared.constants.PendingContinuePlaybackKey
 import com.metrolist.shared.constants.PendingRemoteLibraryRemovalKeysJsonKey
 import com.metrolist.shared.constants.PendingSongVotesJsonKey
 import com.metrolist.shared.constants.PersistentPlaybackPositionKey
+import com.metrolist.shared.constants.PinMiniplayerOnHyprlandKey
+import com.metrolist.shared.constants.PlayAlongsideOtherAppsKey
 import com.metrolist.shared.constants.PlayVideosInMiniPlayerKey
 import com.metrolist.shared.constants.PlaybackClientHealthJsonKey
 import com.metrolist.shared.constants.PlaybackClientStatsJsonKey
@@ -186,10 +191,16 @@ import com.metrolist.shared.constants.PlaylistEditLockKey
 import com.metrolist.shared.constants.PlaylistPickerSortDirectionKey
 import com.metrolist.shared.constants.PlaylistPickerSortKey
 import com.metrolist.shared.constants.PlaylistSongSortingsKey
+import com.metrolist.shared.constants.PodcastSeekOnSkipKey
 import com.metrolist.shared.constants.PreferWordSyncedLyricsKey
 import com.metrolist.shared.constants.PromptContinuePlaybackKey
 import com.metrolist.shared.constants.QueuedYouTubeHistoryJsonKey
 import com.metrolist.shared.constants.RecentPlayedSearchSongsJsonKey
+import com.metrolist.shared.constants.RemoteApiAllowNetworkKey
+import com.metrolist.shared.constants.RemoteApiClientsKey
+import com.metrolist.shared.constants.RemoteApiEnabledKey
+import com.metrolist.shared.constants.RemoteApiMcpEnabledKey
+import com.metrolist.shared.constants.RemoteApiPortKey
 import com.metrolist.shared.constants.ReplaceSystemPreviousWithLikeKey
 import com.metrolist.shared.constants.ResumeOnBluetoothConnectKey
 import com.metrolist.shared.constants.ResumeOnOpenModeKey
@@ -253,7 +264,9 @@ import com.metrolist.shared.model.LyricsProvider
 import com.metrolist.shared.model.PlaylistPickerSort
 import com.metrolist.shared.model.PlaylistSongSort
 import com.metrolist.shared.model.SortDirection
+import com.metrolist.shared.playback.DjAiCredentials
 import com.metrolist.shared.playback.SleepTimerDefaults
+import com.metrolist.shared.remoteapi.DEFAULT_REMOTE_API_PORT
 import com.metrolist.shared.update.ReleaseVersion
 import com.metrolist.shared.youtube.playback.PlaybackNetworkState
 import com.metrolist.shared.youtube.playback.PlaybackNetworkStateStore
@@ -275,10 +288,10 @@ import kotlin.properties.ReadWriteProperty
 import kotlin.reflect.KProperty
 import kotlin.reflect.KProperty0
 import kotlin.uuid.Uuid
-import com.russhwolf.settings.Settings as KmpSettings
+import com.russhwolf.settings.Settings as MultiplatformSettings
 
 class Settings(
-    private val settings: KmpSettings,
+    private val settings: MultiplatformSettings,
 ) {
     private val settingTypes = mutableMapOf<String, SettingType>()
     private val preferenceRefreshers = mutableMapOf<String, () -> Unit>()
@@ -325,23 +338,17 @@ class Settings(
         }
     }
 
-    private var sleepTimerDefaultMinutes by preference(SleepTimerDefaultMinutesKey, 15)
-    private var sleepTimerDefaultFinishCurrentSong by preference(SleepTimerDefaultFinishCurrentSongKey, false)
-    private var sleepTimerDefaultFadeOut by preference(SleepTimerDefaultFadeOutKey, false)
+    private val sleepTimerDefaultMinutes by preference(SleepTimerDefaultMinutesKey, 15)
+    private val sleepTimerDefaultFinishCurrentSong by preference(SleepTimerDefaultFinishCurrentSongKey, false)
+    private val sleepTimerDefaultFadeOut by preference(SleepTimerDefaultFadeOutKey, false)
 
-    var sleepTimerDefaults: SleepTimerDefaults
+    val sleepTimerDefaults: SleepTimerDefaults
         get() =
-            if (sleepTimerDefaultMinutes in 1..1439) {
-                SleepTimerDefaults(sleepTimerDefaultMinutes, sleepTimerDefaultFinishCurrentSong, sleepTimerDefaultFadeOut)
-            } else {
-                SleepTimerDefaults()
-            }
-        set(value) {
-            require(value.durationMinutes in 1..1439)
-            sleepTimerDefaultMinutes = value.durationMinutes
-            sleepTimerDefaultFinishCurrentSong = value.finishCurrentSong
-            sleepTimerDefaultFadeOut = value.fadeOut
-        }
+            SleepTimerDefaults(
+                durationMinutes = sleepTimerDefaultMinutes.takeIf { it in 1..1439 } ?: SleepTimerDefaults().durationMinutes,
+                finishCurrentSong = sleepTimerDefaultFinishCurrentSong,
+                fadeOut = sleepTimerDefaultFadeOut,
+            )
 
     var autoBackupEnabled by preference(AutoBackupEnabledKey, false)
     var autoBackupFrequency by preference(AutoBackupFrequencyKey, AutoBackupFrequency.WEEKLY.name)
@@ -432,6 +439,7 @@ class Settings(
     var expressiveMiniPlayerShapeMotion by preference(ExpressiveMiniPlayerShapeMotionKey, true)
 
     var miniplayerFocusMode by preference(false)
+    var pinMiniplayerOnHyprland by preference(PinMiniplayerOnHyprlandKey, false)
     var miniPlayerBackgroundStyle by preference("DEFAULT")
     var playerThumbnailStyle by preference(PlayerThumbnailStyle.COMPACT)
     var castEnabled by preference(CastEnabledKey, true)
@@ -481,6 +489,7 @@ class Settings(
     var immersivePlayer by preference(false)
     var isExpanded by preference(false)
     var densityScaleFactor by preference(DensityScaleKey, 1f)
+    var androidRefreshRateMode by preference(AndroidRefreshRateModeKey, AndroidRefreshRateMode.SYSTEM)
     var enableLandscapeScaling by preference(EnableLandscapeScalingKey, false)
     var multilineSongTitles by preference(MultilineSongTitlesKey, false)
     var forceBottomNavBar by preference(ForceBottomNavBarKey, false)
@@ -542,14 +551,97 @@ class Settings(
     var crossfadeEnabled by preference(false)
     var crossfadeDuration by preference(10f)
     var crossfadeGapless by preference(true)
+    var djModeEnabled by preference(false)
+    var djBlendDuration by preference(12f)
+    var djTestModeEnabled by preference(false)
+    var djAiEnabled by preference(false)
+    var djAiProvider by preference("")
+    var djAiApiKey by preference("")
+    var djAiApiKeys by preference("")
+    var djAiModel by preference("")
+
+    // DJ mode (Phase Voz): the ElevenLabs announcer. Enabled on its own toggle; the key stays in plain
+    // settings (not the OS keyring) so it still loads on a desktop whose keyring is unavailable, like the
+    // dedicated DJ AI key. The announcer's voices come from the ElevenLabs account at runtime, and the AI
+    // brain writes each line and picks a voice, so no voice ids are stored here.
+    var djVoiceEnabled by preference(false)
+    var djVoiceApiKey by preference("")
+
+    /**
+     * DJ mode: the dedicated AI key for [provider], stored per provider so switching the DJ's
+     * provider never carries over (or sends) another provider's key. Falls back to the legacy single
+     * [djAiApiKey] for the current provider while [djAiApiKeys] is still empty. Unlike the lyrics keys
+     * these stay in plain settings rather than the OS keyring, so a dedicated DJ key still loads on a
+     * desktop whose keyring is unavailable.
+     */
+    fun djAiApiKeyFor(provider: String): String =
+        djAiApiKeys
+            .takeIf(String::isNotBlank)
+            ?.let {
+                runCatching {
+                    Json
+                        .parseToJsonElement(it)
+                        .jsonObject[provider]
+                        ?.jsonPrimitive
+                        ?.contentOrNull
+                }.getOrNull()
+            }
+            ?: djAiApiKey.takeIf { provider == djAiProvider && djAiApiKeys.isBlank() }.orEmpty()
+
+    fun setDjAiApiKey(
+        provider: String,
+        key: String,
+    ) {
+        val current =
+            djAiApiKeys
+                .takeIf(String::isNotBlank)
+                ?.let { runCatching { Json.parseToJsonElement(it).jsonObject.mapValues { (_, v) -> v.jsonPrimitive.content } }.getOrNull() }
+                ?: djAiApiKey.takeIf(String::isNotBlank)?.let { mapOf(djAiProvider to it) }.orEmpty()
+        djAiApiKeys =
+            JsonObject((current + (provider to key)).filterValues(String::isNotBlank).mapValues { JsonPrimitive(it.value) }).toString()
+    }
+
+    /**
+     * DJ mode (Phase 2, online second opinion): resolves which AI credentials the DJ uses to
+     * corroborate the offline BPM. A dedicated [djAiProvider] with its own [djAiApiKey] takes
+     * precedence; otherwise (blank provider) the DJ shares whatever AI the user configured for
+     * lyrics translation. Returns null when the second opinion is off or no usable key is available.
+     */
+    fun djAiCredentials(): DjAiCredentials? {
+        if (!djAiEnabled) return null
+        djAiProvider.takeIf(String::isNotBlank)?.let { providerId ->
+            val preset = AiProviderPresets.find(providerId) ?: return null
+            val key = djAiApiKeyFor(preset.id).takeIf(String::isNotBlank) ?: return null
+            return DjAiCredentials(preset.id, key, preset.endpoint, djAiModelOrDefault(preset.id, preset.defaultModel))
+        }
+        val (key, baseUrl) = lyricsAiCredentials(lyricsAiProvider)
+        if (key.isBlank()) return null
+        return DjAiCredentials(lyricsAiProvider, key, baseUrl, djAiModelOrDefault(lyricsAiProvider, lyricsAiModel))
+    }
+
+    /**
+     * The DJ's tempo-lookup model: the one the user picked ([djAiModel]) if any, else a capable
+     * default on Gemini (so BPM answers are web-searched, not recalled), else the provider's own
+     * default. Kept separate from the lyrics model so the DJ can run a stronger model than lyrics.
+     */
+    private fun djAiModelOrDefault(
+        provider: String,
+        fallback: String,
+    ): String {
+        djAiModel.takeIf(String::isNotBlank)?.let { return it }
+        return if (provider.contains("gemini", ignoreCase = true)) AiProviderPresets.DEFAULT_DJ_GEMINI_MODEL else fallback
+    }
+
     var audioOffloadFailedBuild by preference(AudioOffloadFailedBuildKey, "")
     var sponsorBlockEnabled by preference(SponsorBlockEnabledKey, false)
     var skipSilence by preference(false)
     var skipSilenceInstant by preference(false)
     var keepPausedOnSongChange by preference(KeepPausedOnSongChangeKey, false)
+    var playAlongsideOtherApps by preference(PlayAlongsideOtherAppsKey, false)
     var autoSkipNextOnError by preference(false)
     var seekExtraSeconds by preference(false)
     var seekDurationSeconds by preference(SeekDurationSecondsKey, 10)
+    var podcastSeekOnSkip by preference(PodcastSeekOnSkipKey, false)
     var pauseOnMute by preference(PauseOnMuteKey, false)
     var replaceSystemPreviousWithLike by preference(ReplaceSystemPreviousWithLikeKey, false)
     var resumeOnBluetoothConnect by preference(ResumeOnBluetoothConnectKey, false)
@@ -690,6 +782,7 @@ class Settings(
     var customDownloadPath by preference("")
     var autoDownloadOnLike by preference(false)
     var autoDownloadSavedCollections by preference(false)
+    var autoDownloadPlaylistAdditions by preference(AutoDownloadPlaylistAdditionsKey, false)
     var keepDownloadedPlaylistsJson by preference(KeepDownloadedPlaylistsJsonKey, "")
     var desktopStoppedDownloadIdsJson by preference(DesktopStoppedDownloadIdsJsonKey, "")
     var androidLastStorageAudit by preference(AndroidLastStorageAuditKey, 0L)
@@ -797,6 +890,12 @@ class Settings(
     var deviceConnectDefaultDeviceId by preference(DeviceConnectDefaultDeviceIdKey, "")
     var deviceConnectServerPort by preference(DeviceConnectServerPortKey, 0)
 
+    var remoteApiEnabled by preference(RemoteApiEnabledKey, false)
+    var remoteApiMcpEnabled by preference(RemoteApiMcpEnabledKey, false)
+    var remoteApiAllowNetwork by preference(RemoteApiAllowNetworkKey, false)
+    var remoteApiPort by preference(RemoteApiPortKey, DEFAULT_REMOTE_API_PORT)
+    var remoteApiClients by preference(RemoteApiClientsKey, "")
+
     var swipeThumbnail by preference(true)
     var swipeSensitivity by preference(73f)
     var swipeToSong by preference(SwipeToSongKey, false)
@@ -816,6 +915,7 @@ class Settings(
     var playerConfigRemoteSourceUrl by preference(PlayerConfigRemoteSourceUrlKey, "")
     var playerConfigRemoteEtag by preference(PlayerConfigRemoteEtagKey, "")
     var devtoolsUnlocked by preference(DevtoolsUnlockedKey, false)
+    var metroEasterEggUnlocked by preference(MetroEasterEggUnlockedKey, false)
     var devtoolsPlaybackClient by preference(DevtoolsPlaybackClientKey, "AUTO")
     var devtoolsBenchmarkClients by preference(DevtoolsBenchmarkClientsKey, "")
     var desktopRenderBackend by preference(DesktopRenderBackendKey, "AUTO")
@@ -1490,6 +1590,7 @@ class Settings(
                 setOf(
                     "listenTogetherPairedRoomCode",
                     "deviceConnectPairedDevices",
+                    RemoteApiClientsKey,
                     "spotifySession",
                     LyricsOpenRouterOAuthSessionKey,
                     DiscordPendingAuthSessionKey,
@@ -1503,10 +1604,12 @@ class Settings(
                     SpeedDialArtworkRefreshTimesKey,
                     "customDownloadPath",
                     DownloadQueueJsonKey,
+                    AutoDownloadPlaylistAdditionsKey,
                     KeepDownloadedPlaylistsJsonKey,
                     CarLightsDeviceAddressKey,
                     CarLightsDeviceNameKey,
                     AudioOffloadFailedBuildKey,
+                    PlayAlongsideOtherAppsKey,
                     "knownUploadIdsJson",
                     "hasNewUploads",
                     "desktopOnboardingComplete",
@@ -1520,6 +1623,9 @@ class Settings(
                     IosCustomFontRevisionKey,
                     "deviceConnectEnabled",
                     DeviceConnectExperimentalEnabledKey,
+                    RemoteApiEnabledKey,
+                    RemoteApiMcpEnabledKey,
+                    RemoteApiAllowNetworkKey,
                     "deviceConnectDeviceId",
                     "deviceConnectLastUsedDeviceId",
                     "listenTogetherAutoJoinPairedRoom",
@@ -1529,6 +1635,7 @@ class Settings(
                     "installedNightlyDigest",
                     "lastUpdateCheckTime",
                     DevtoolsUnlockedKey,
+                    MetroEasterEggUnlockedKey,
                     DevtoolsPlaybackClientKey,
                     DevtoolsBenchmarkClientsKey,
                     DesktopRenderBackendKey,
@@ -1546,7 +1653,7 @@ class Settings(
         const val DEFAULT_FARADAY_PLAYER_CONFIG_URL =
             "https://raw.githubusercontent.com/MetrolistGroup/faraday/master/registry/player_configs.json"
 
-        private val defaultShared by lazy { Settings(defaultKmpSettings()) }
+        private val defaultShared by lazy { Settings(defaultMultiplatformSettings()) }
         private var sharedOverride: Settings? = null
 
         val shared: Settings
@@ -1581,6 +1688,8 @@ internal val retiredPortableSettingTypes =
         CanvasCacheSizeKey to SettingType.INT,
         AnimatedCoverCacheSizeKey to SettingType.INT,
         "keepScreenOn" to SettingType.BOOLEAN,
+        "sleepTimerDefaultAtTimeOfDay" to SettingType.BOOLEAN,
+        "sleepTimerDefaultTimeOfDayMinutes" to SettingType.INT,
         PromptContinuePlaybackKey to SettingType.BOOLEAN,
         "useLoginForBrowse" to SettingType.BOOLEAN,
         "enableAppleMusicArtwork" to SettingType.BOOLEAN,

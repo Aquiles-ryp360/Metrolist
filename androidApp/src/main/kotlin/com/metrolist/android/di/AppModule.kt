@@ -7,6 +7,7 @@ package com.metrolist.android.di
 
 import coil3.ImageLoader
 import coil3.imageLoader
+import com.metrolist.android.playback.AndroidDjVoiceAnnouncer
 import com.metrolist.android.playback.AudioCacheManager
 import com.metrolist.android.playback.ExoPlaybackBenchmarkPlayer
 import com.metrolist.android.playback.PlayerConnection
@@ -22,6 +23,7 @@ import com.metrolist.innertubex.extraction.YtConfigParserImpl
 import com.metrolist.innertubex.extraction.strategy.ContentAwareFallbackStrategy
 import com.metrolist.shared.api.YouTubeRepository
 import com.metrolist.shared.api.musicvideo.MusicVideoResolver
+import com.metrolist.shared.api.voice.DjVoiceAnnouncer
 import com.metrolist.shared.db.MusicDatabase
 import com.metrolist.shared.db.daos.DatabaseDao
 import com.metrolist.shared.db.entities.toSongItem
@@ -77,6 +79,10 @@ val appModule =
 
         single<ImageLoader> {
             androidContext().imageLoader
+        }
+
+        single<DjVoiceAnnouncer> {
+            AndroidDjVoiceAnnouncer(context = androidContext())
         }
 
         single<PlayerConnection> {

@@ -6,7 +6,7 @@ Android and desktop exclude `kotlin-reflect` from runtime configurations in `and
 
 Recheck the exclusion before upgrading Ktor or changing server initialization:
 
-- `LocalDeviceServer` is the only production `embeddedServer` caller. Listen Together uses a WebSocket client.
+- `LocalDeviceServer` and `RemoteApiServer` are the only production `embeddedServer` callers. Listen Together uses a WebSocket client.
 - Build the server with `serverConfig { ... }` and direct lambda modules. Keep `MapApplicationConfig` empty so named `ktor.application.modules` cannot load.
 - Force `developmentMode = false` and empty watch paths, even when a launcher sets `io.ktor.development=true`. This prevents reflective reload and lambda-to-method lookup.
 - Use generated kotlinx.serialization serializers. Do not call reflective `receive(KClass)` or introduce reflective serialization.
@@ -22,7 +22,7 @@ Optional Ktor code still references `kotlin.reflect.full.KCallables`, `kotlin.re
 Desktop package verification rejects reflection JARs or repackaged implementations. Check Android resolution with:
 
 ```bash
-./gradlew :androidApp:dependencyInsight --configuration releaseRuntimeClasspath --dependency kotlin-reflect
+./gradlew :androidApp:dependencyInsight --configuration standardReleaseRuntimeClasspath --dependency kotlin-reflect
 ```
 
 It should find no dependency. After changing server behavior, also test Device Connect pairing/reconnect and Listen Together on a minified Android release. JVM tests cannot establish ART runtime behavior.

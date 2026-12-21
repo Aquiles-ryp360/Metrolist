@@ -26,6 +26,9 @@ interface AndroidPlaybackPlayer {
     val isPlaying: StateFlow<Boolean>
     val wantsPlayback: Boolean
     val wantsPlaybackState: StateFlow<Boolean>
+
+    /** Media3's suppression reason for the current player, such as a transient audio focus loss. */
+    val playbackSuppressionReason: StateFlow<Int>
     val volume: StateFlow<Float>
     val playbackSpeed: StateFlow<Float>
     val playbackPitch: StateFlow<Float>
@@ -107,19 +110,20 @@ interface AndroidPlaybackPlayer {
 
     fun setSleepTimerGain(gain: Float)
 
+    // DJ mode (Phase Voz): play the announcer's speech file over the music, ducking the music under it, and
+    // return true once it has finished playing. Suspends for the length of the line.
+    suspend fun speakVoiceover(path: String): Boolean = false
+
     fun applyAudioPreferences()
 
     fun setTransitionVolume(level: Float)
 
     fun setNextVolume(level: Float)
 
-    fun setCrossfadeVolumes(
-        outgoingLevel: Float,
-        incomingLevel: Float,
-    ) {
-        setTransitionVolume(outgoingLevel)
-        setNextVolume(incomingLevel)
-    }
+    fun setCrossfadeProgress(
+        progress: Float,
+        durationMs: Long,
+    )
 
     fun startNextPlayback(): Boolean
 
@@ -147,6 +151,33 @@ interface AndroidPlaybackPlayer {
         setPlaybackPitch(pitch)
     }
 
+    /**
+     * DJ beatmatch: vinyl-style playback rate (tempo and pitch move together) for ONLY the incoming
+     * (next) player, leaving the user's speed/pitch untouched. No-op when there is no preloaded next.
+     */
+    fun setNextPlaybackBeatmatch(speed: Float) {}
+
+    /**
+     * DJ beatmatch glide: vinyl-style transient rate for the current player while easing back to the
+     * user's speed after a beatmatched transition is promoted. Does not change the user setting.
+     */
+    fun setCurrentPlaybackBeatmatchTransient(speed: Float) {}
+
+    /**
+     * DJ bass swap and "filter out" for the outgoing (current) player during a transition: a low-shelf
+     * gain in dB (0 keeps full bass) and a high-pass cutoff in Hz (0 bypasses). No-op off Android.
+     */
+    fun setDjTransitionOutgoing(
+        lowShelfGainDb: Float,
+        highPassCutoffHz: Float,
+    ) {}
+
+    /** DJ bass swap for the incoming (next) player during a transition: low-shelf gain in dB. */
+    fun setDjTransitionIncoming(lowShelfGainDb: Float) {}
+
+    /** Clears the DJ transition filters on both players back to bypass once a transition settles. */
+    fun clearDjTransition() {}
+
     fun setQueue(
         songs: List<SongItem>,
         startIndex: Int = 0,
@@ -154,6 +185,7 @@ interface AndroidPlaybackPlayer {
         startPositionMs: Long = 0L,
         preparePlayback: Boolean = startPlaying,
         recommendationsSongsOnly: Boolean = false,
+        castAutoplay: Boolean? = null,
     )
 
     fun insertQueueItems(

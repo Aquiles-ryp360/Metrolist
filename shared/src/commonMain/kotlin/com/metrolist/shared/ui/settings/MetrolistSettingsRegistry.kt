@@ -28,6 +28,7 @@ fun rememberMetrolistSettingsRegistry(
     val builder = SettingsUiRegistryBuilder()
     builder.registerAppearanceSettings(host)
     builder.registerPlaybackSettings(host)
+    builder.registerDjSettings(host)
     builder.registerContentSettings(host)
     builder.registerLyricsSettings(host)
     builder.registerPrivacySettings(host)
@@ -103,8 +104,11 @@ fun rememberMetrolistSettingsRegistry(
 
                     SettingsPageId.ANDROID_AUTO -> {
                         listOf(
+                            Res.string.android_auto_templates,
                             Res.string.android_auto_pinned_playlists,
                             Res.string.android_auto_pinned_playlist_mode,
+                            Res.string.android_auto_song_playback_mode,
+                            Res.string.android_auto_voice_search_name_conflict,
                             Res.string.android_auto_quick_add_playlist,
                         )
                     }
@@ -258,6 +262,7 @@ fun rememberMetrolistSettingsRegistry(
     builder.rootGroup(
         stringResource(Res.string.settings_playback),
         SettingsPageId.PLAYER,
+        SettingsPageId.DJ,
         SettingsPageId.LYRICS,
     )
     builder.rootGroup(stringResource(Res.string.settings_privacy_security), SettingsPageId.PRIVACY)

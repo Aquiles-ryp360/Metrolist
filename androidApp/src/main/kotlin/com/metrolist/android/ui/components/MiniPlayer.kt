@@ -127,7 +127,7 @@ import com.metrolist.shared.generated.resources.pause
 import com.metrolist.shared.generated.resources.play
 import com.metrolist.shared.generated.resources.previous
 import com.metrolist.shared.generated.resources.subscribed_to_artist
-import com.metrolist.shared.generated.resources.unknown
+import com.metrolist.shared.generated.resources.unknown_artist
 import com.metrolist.shared.generated.resources.unmute
 import com.metrolist.shared.listentogether.ListenTogetherRoomRole
 import com.metrolist.shared.model.SongItem
@@ -137,6 +137,7 @@ import com.metrolist.shared.playback.interpolatePlaybackPosition
 import com.metrolist.shared.settings.MiniPlayerType
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.settings.displayName
+import com.metrolist.shared.settings.displayNames
 import com.metrolist.shared.state.GlobalYouTubeRepository
 import com.metrolist.shared.state.SongLikeState
 import com.metrolist.shared.state.SongMetadataState
@@ -279,7 +280,8 @@ fun MiniPlayer(
         playerConnection.bufferedProgress.collectPlaybackDisplayState(progressActive && !isModern && !isExpressiveMiniPlayer) {
             if (isLive) 1f else progressAtPixel(it, progressLengthPx)
         }
-    val canSkipNext by playerConnection.canSkipNext.collectAsState(initial = false)
+    val canSwipeNext by playerConnection.canSkipNext.collectAsState()
+    val canSkipNext by playerConnection.canPressNext.collectAsState()
     val canSkipPrevious by playerConnection.canSkipPrevious.collectAsState(initial = false)
     val crossfadeState = if (miniPlayerActive) playerConnection.crossfadeState.collectAsState() else remember { mutableStateOf(null) }
     val isVideoModeActive by playerConnection.isVideoModeActive.collectAsState()
@@ -372,10 +374,10 @@ fun MiniPlayer(
                     },
                     onResetDragOffset = ::resetDragOffset,
                     swipeThreshold = swipeThreshold,
-                    canSkipNext = canSkipNext && !isListenTogetherGuest,
+                    canSkipNext = canSwipeNext && !isListenTogetherGuest,
                     canSkipPrevious = canSkipPrevious && !isListenTogetherGuest,
-                    onSkipNext = { playerConnection.skipToNext() },
-                    onSkipPrevious = { playerConnection.skipToPrevious() },
+                    onSkipNext = { playerConnection.skipToNextTrack() },
+                    onSkipPrevious = { playerConnection.skipToPreviousTrack() },
                 ),
     ) {
         if (isExpressiveMiniPlayer) {
@@ -409,6 +411,11 @@ fun MiniPlayer(
                     playerConnection.skipToNext()
                 },
                 onSkipPrevious = { playerConnection.skipToPrevious() },
+                onSwipeNext = {
+                    hapticManager.perform(HapticEvent.PRESS)
+                    playerConnection.skipToNextTrack()
+                },
+                onSwipePrevious = { playerConnection.skipToPreviousTrack() },
                 onExpand = {
                     hapticManager.perform(HapticEvent.PRESS)
                     onExpand()
@@ -1123,7 +1130,7 @@ private fun ModernMiniPlayerContent(
             }
 
             Text(
-                text = currentSong.artists.joinToString { it.displayName }.takeIf { it.isNotBlank() } ?: stringResource(Res.string.unknown),
+                text = currentSong.artists.displayNames().ifBlank { stringResource(Res.string.unknown_artist) },
                 color = secondaryContentColor,
                 fontSize = 11.sp,
                 lineHeight = 14.sp,
@@ -1228,7 +1235,7 @@ private fun VintageMiniPlayerContent(
             }
 
             Text(
-                text = currentSong.artists.joinToString { it.displayName }.takeIf { it.isNotBlank() } ?: stringResource(Res.string.unknown),
+                text = currentSong.artists.displayNames().ifBlank { stringResource(Res.string.unknown_artist) },
                 color = secondaryContentColor,
                 style = MaterialTheme.typography.bodySmall,
                 maxLines = 1,

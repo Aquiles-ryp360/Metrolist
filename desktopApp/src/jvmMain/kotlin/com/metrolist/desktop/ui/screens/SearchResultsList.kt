@@ -47,16 +47,20 @@ import com.metrolist.shared.model.toSongItem
 import com.metrolist.shared.state.GlobalYouTubeRepository
 import com.metrolist.shared.ui.menu.contextMenuAnchor
 import com.metrolist.shared.ui.menu.rememberCursorContextMenuState
+import com.metrolist.shared.ui.playback.LocalPlaybackKeyFocus
 import com.metrolist.shared.ui.screens.SearchScreen
+import com.metrolist.shared.ui.screens.searchPlaylistPlayer
 import com.metrolist.shared.ui.screens.searchScreenText
 import kotlinx.coroutines.launch
 
 @Composable
 fun SearchResultsList(
+    requestBackgroundFocus: () -> Unit,
     colorScheme: ColorScheme,
     onBack: () -> Unit,
 ) {
     val uiState = SearchState.uiState
+    val keyFocus = LocalPlaybackKeyFocus.current
     var selectedItemForMenu by remember { mutableStateOf<YTItem?>(null) }
     val menuAnchor = rememberCursorContextMenuState()
 
@@ -77,6 +81,7 @@ fun SearchResultsList(
             onRemoveHistoryItem = SearchState::removeSearchQuery,
             onBack = onBack,
             onItemClick = { item ->
+                if (item is SongItem && keyFocus?.keyboardNavigation != true) requestBackgroundFocus()
                 openSearchItem(item, emptyList())
             },
             onItemLongClick = { item ->
@@ -84,6 +89,7 @@ fun SearchResultsList(
                 menuAnchor.open()
             },
             onSongSave = { PlayerState.showAddToPlaylistSong = it },
+            onPlaylistPlay = searchPlaylistPlayer(AppState.scope, AppState.snackbarHostState),
             onAlbumPlay = { PlaylistAlbumState.playAlbum(it.id) },
             onHistoryItemClick = { query ->
                 SearchState.search(query)

@@ -5,12 +5,14 @@
 
 package com.metrolist.desktop.di
 
+import com.metrolist.desktop.state.playback.DesktopDjVoiceAnnouncer
 import com.metrolist.desktop.state.playback.PlayerState
 import com.metrolist.desktop.storage.DownloadManager
 import com.metrolist.desktop.storage.SongCacheManager
 import com.metrolist.desktop.storage.desktopSongOfflineAvailability
 import com.metrolist.desktop.youtube.DesktopPageBoundTokenRuntime
 import com.metrolist.innertubex.extraction.TokenProvider
+import com.metrolist.shared.api.voice.DjVoiceAnnouncer
 import com.metrolist.shared.db.MusicDatabase
 import com.metrolist.shared.db.OfflineSongAvailability
 import com.metrolist.shared.db.daos.DatabaseDao
@@ -29,6 +31,7 @@ val composeStateModule =
         }
         single<DatabaseDao> { get<MusicDatabase>().dao() }
         single<OfflineSongAvailability> { desktopSongOfflineAvailability(get()) }
+        single<DjVoiceAnnouncer> { DesktopDjVoiceAnnouncer() }
         single { DesktopPageBoundTokenRuntime() }
         single<TokenProvider> {
             DesktopTokenProvider(get<DesktopPageBoundTokenRuntime>()) {

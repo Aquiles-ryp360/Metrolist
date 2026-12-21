@@ -10,8 +10,7 @@ import java.nio.ByteBuffer
 internal class TimestampAudioOutput(
     output: AudioOutput,
     private val bytesPerFrame: Int,
-    readTimestamp: (AudioTimestamp) -> Boolean,
-    private val routeId: () -> Int?,
+    private val readTimestamp: (AudioTimestamp) -> Boolean,
     nanoTime: () -> Long = System::nanoTime,
 ) : ForwardingAudioOutput(output) {
     private val clock = AudioTimestampClock(output.sampleRate, readTimestamp, nanoTime)
@@ -19,18 +18,40 @@ internal class TimestampAudioOutput(
     private var playing = false
     private var stopped = false
     private var pausedPositionUs: Long? = null
-    private var currentRouteId = routeId()
+
+    // Serialized on AudioTrack's main-looper routing callback; polled on the playback thread without touching routedDevice.
+    @Volatile private var routeGeneration = 0L
+    private var observedRouteGeneration = 0L
     private var lastPositionUs = 0L
+
+    // AudioTrack.getPlaybackParams allocates through JNI; read it lazily during playback and invalidate on changes.
+    private var speed: Float? = null
+    private var speedReadFailed = false
+
+    fun onRoutingChanged() {
+        routeGeneration++
+    }
 
     override fun getPositionUs(): Long {
         val fallbackUs = super.getPositionUs()
         if (!playing) return pausedPositionUs ?: fallbackUs
-        val route = routeId()
-        if (route != currentRouteId) {
-            currentRouteId = route
+        val generation = routeGeneration
+        if (generation != observedRouteGeneration) {
+            observedRouteGeneration = generation
             clock.reset()
         }
-        val positionUs = clock.positionUs(writtenBytes / bytesPerFrame, playbackParameters.speed, sampleTimestamp = !stopped) ?: fallbackUs
+        val currentSpeed =
+            speed ?: if (speedReadFailed) {
+                null
+            } else {
+                readPlaybackSpeed().also {
+                    if (it != null) speed = it else speedReadFailed = true
+                }
+            }
+        val writtenFrames = writtenBytes / bytesPerFrame
+        val positionUs =
+            currentSpeed?.let { clock.positionUs(writtenFrames, it, sampleTimestamp = !stopped) }
+                ?: fallbackUs
         lastPositionUs = maxOf(lastPositionUs, positionUs)
         return lastPositionUs
     }
@@ -47,8 +68,9 @@ internal class TimestampAudioOutput(
     }
 
     override fun play() {
-        clock.reset()
+        clock.reset(keepResumeAnchor = true)
         pausedPositionUs = null
+        if (speed == null) speedReadFailed = false
         super.play()
         playing = true
     }
@@ -57,7 +79,7 @@ internal class TimestampAudioOutput(
         if (playing) pausedPositionUs = positionUs
         super.pause()
         playing = false
-        clock.reset()
+        clock.reset(keepResumeAnchor = true)
     }
 
     override fun stop() {
@@ -71,13 +93,23 @@ internal class TimestampAudioOutput(
         stopped = false
         pausedPositionUs = null
         lastPositionUs = 0L
+        if (speed == null) speedReadFailed = false
         clock.reset(resetFrames = true)
     }
 
     override fun setPlaybackParameters(playbackParams: PlaybackParameters) {
         super.setPlaybackParameters(playbackParams)
+        speed = null
+        speedReadFailed = false
         clock.reset()
     }
+
+    private fun readPlaybackSpeed(): Float? =
+        try {
+            playbackParameters.speed
+        } catch (_: RuntimeException) {
+            null
+        }
 }
 
 internal class AudioTimestampClock(
@@ -90,11 +122,21 @@ internal class AudioTimestampClock(
     private var lastPollNs = Long.MIN_VALUE
     private var previousFrames = -1L
     private var previousTimeNs = Long.MIN_VALUE
+    private var resumeAnchorFrames = -1L
     private var rawFrames = 0L
     private var wrapFrames = 0L
     private var advancing = false
 
-    fun reset(resetFrames: Boolean = false) {
+    fun reset(
+        resetFrames: Boolean = false,
+        keepResumeAnchor: Boolean = false,
+    ) {
+        resumeAnchorFrames =
+            if (keepResumeAnchor) {
+                if (advancing && previousFrames >= 0L) previousFrames else resumeAnchorFrames
+            } else {
+                -1L
+            }
         validFromNs = nanoTime()
         lastPollNs = Long.MIN_VALUE
         previousFrames = -1L
@@ -113,7 +155,11 @@ internal class AudioTimestampClock(
     ): Long? {
         val nowNs = nanoTime()
         val pollIntervalNs =
-            if (advancing || (nowNs - validFromNs > 500_000_000L && previousFrames < 0L)) 10_000_000_000L else 10_000_000L
+            if (advancing || (nowNs - validFromNs > INITIAL_FAST_POLL_WINDOW_NS && previousFrames < 0L)) {
+                STEADY_POLL_INTERVAL_NS
+            } else {
+                FAST_POLL_INTERVAL_NS
+            }
         if (sampleTimestamp && (lastPollNs == Long.MIN_VALUE || nowNs - lastPollNs >= pollIntervalNs)) {
             lastPollNs = nowNs
             val available =
@@ -125,6 +171,7 @@ internal class AudioTimestampClock(
             if (!available || timestamp.nanoTime < validFromNs || timestamp.framePosition < 0L) {
                 advancing = false
                 previousFrames = -1L
+                resumeAnchorFrames = -1L
                 return null
             }
             val raw = timestamp.framePosition
@@ -133,20 +180,48 @@ internal class AudioTimestampClock(
             val projectedUs = timestampPositionUs(frames, timestamp.nanoTime, nowNs, speed)
             val writtenUs = Util.sampleCountToDurationUs(writtenFrames, sampleRate)
             if (frames > writtenFrames || (raw < rawFrames && !wrapped) || timestamp.nanoTime < previousTimeNs ||
-                projectedUs !in 0L..writtenUs
+                projectedUs > writtenUs
             ) {
                 advancing = false
                 previousFrames = -1L
+                resumeAnchorFrames = -1L
+                return null
+            }
+            if (projectedUs < 0L) {
+                // AudioFlinger reports frame 0 with a future nanoTime while the first frame is still in flight.
+                val futureDeltaNs = timestamp.nanoTime - nowNs
+                if (futureDeltaNs in 1L..MAX_FUTURE_TIMESTAMP_NS && nowNs - validFromNs <= MAX_STARTUP_HOLD_NS) {
+                    rawFrames = raw
+                    if (wrapped) wrapFrames += 1L shl 32
+                    previousFrames = frames
+                    previousTimeNs = timestamp.nanoTime
+                    advancing = false
+                    return 0L
+                }
+                advancing = false
+                previousFrames = -1L
+                resumeAnchorFrames = -1L
                 return null
             }
             if (frames == previousFrames && timestamp.nanoTime > previousTimeNs) advancing = false
-            if (frames > previousFrames && timestamp.nanoTime > previousTimeNs && previousFrames >= 0L) advancing = true
+            val advancedFromPrevious = frames > previousFrames && timestamp.nanoTime > previousTimeNs && previousFrames >= 0L
+            val advancedFromResume = previousFrames < 0L && resumeAnchorFrames >= 0L && frames > resumeAnchorFrames
+            if (advancedFromPrevious || advancedFromResume) {
+                advancing = true
+                resumeAnchorFrames = -1L
+            }
             rawFrames = raw
             if (wrapped) wrapFrames += 1L shl 32
             previousFrames = frames
             previousTimeNs = timestamp.nanoTime
         }
-        if (!advancing) return null
+        if (!advancing) {
+            return if (previousFrames >= 0L && previousTimeNs > nowNs && nowNs - validFromNs <= MAX_STARTUP_HOLD_NS) {
+                0L
+            } else {
+                null
+            }
+        }
         val positionUs = timestampPositionUs(previousFrames, previousTimeNs, nowNs, speed)
         val writtenUs = Util.sampleCountToDurationUs(writtenFrames, sampleRate)
         if (positionUs >= writtenUs) {
@@ -163,4 +238,12 @@ internal class AudioTimestampClock(
         nowNs: Long,
         speed: Float,
     ): Long = Util.sampleCountToDurationUs(frames, sampleRate) + ((nowNs - timestampNs) / 1_000L * speed).toLong()
+
+    companion object {
+        private const val FAST_POLL_INTERVAL_NS = 10_000_000L
+        private const val STEADY_POLL_INTERVAL_NS = 500_000_000L
+        private const val INITIAL_FAST_POLL_WINDOW_NS = 2_000_000_000L
+        private const val MAX_FUTURE_TIMESTAMP_NS = 2_000_000_000L
+        private const val MAX_STARTUP_HOLD_NS = 1_000_000_000L
+    }
 }

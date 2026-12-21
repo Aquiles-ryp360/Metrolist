@@ -15,6 +15,8 @@
 
 <div style="display: flex; gap: 0.5rem; align-items: center;">
   <a href="https://www.blacksmith.sh"><img src="assets/blacksmith-powered.svg" alt="CI powered by Blacksmith" height="32" /></a>
+  <a href="https://signpath.org"><img src="assets/signpath-powered.svg" alt="Signing powered by SignPath" height="32" /></a>
+  <a href="https://sentry.io"><img src="assets/sentry-powered.svg" alt="Monitoring powered by Sentry" height="32" /></a>
   <a href="https://app.greptile.com/signup?ref=MTM4MzkwOjA5NzYwNWQ3LTcxMjEtNDFhZS04MzRkLTExOTNiNGYzYWRkYQ=="><img src="assets/greptile-powered.svg" alt="Reviews powered by Greptile" height="32" /></a>
   <br>
   <a href="https://dsc.gg/metrolist"><img src="https://img.shields.io/badge/Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Discord" height="32" /></a>
@@ -35,12 +37,12 @@
 
 <h1><a id="screenshots"></a>Android screenshots</h1>
 
-<img src="fastlane/metadata/android/en-US/images/Screenshots/1.png" alt="Home screen" width="30%" />
-<img src="fastlane/metadata/android/en-US/images/Screenshots/2.png" alt="Library screen" width="30%" />
-<img src="fastlane/metadata/android/en-US/images/Screenshots/3.png" alt="Recognize music screen" width="30%" />
-<img src="fastlane/metadata/android/en-US/images/Screenshots/4.png" alt="Listen together screen" width="30%" />
-<img src="fastlane/metadata/android/en-US/images/Screenshots/5.png" alt="Player screen" width="30%" />
-<img src="fastlane/metadata/android/en-US/images/Screenshots/6.png" alt="Account menu" width="30%" />
+<img src="fastlane/metadata/android/en-US/images/phoneScreenshots/android-1.png" alt="Android - Home screen" width="30%" />
+<img src="fastlane/metadata/android/en-US/images/phoneScreenshots/android-2.png" alt="Android - Library screen" width="30%" />
+<img src="fastlane/metadata/android/en-US/images/phoneScreenshots/android-3.png" alt="Android - Recognize music screen" width="30%" />
+<img src="fastlane/metadata/android/en-US/images/phoneScreenshots/android-4.png" alt="Android - Listen together screen" width="30%" />
+<img src="fastlane/metadata/android/en-US/images/phoneScreenshots/android-5.png" alt="Android - Player screen" width="30%" />
+<img src="fastlane/metadata/android/en-US/images/phoneScreenshots/android-6.png" alt="Android - Lyrics screen" width="30%" />
 
 </div>
 
@@ -58,12 +60,12 @@
 
 <h1><a id="screenshots"></a>iOS screenshots</h1>
 
-<img src="fastlane/metadata/android/en-US/images/Screenshots/ios-1.png" alt="Home screen" width="30%" />
-<img src="fastlane/metadata/android/en-US/images/Screenshots/ios-2.png" alt="Library screen" width="30%" />
-<img src="fastlane/metadata/android/en-US/images/Screenshots/ios-3.png" alt="Listen together screen" width="30%" />
-<img src="fastlane/metadata/android/en-US/images/Screenshots/ios-4.png" alt="Player screen screen" width="30%" />
-<img src="fastlane/metadata/android/en-US/images/Screenshots/ios-5.png" alt="Artist screen" width="30%" />
-<img src="fastlane/metadata/android/en-US/images/Screenshots/ios-6.png" alt="Account menu" width="30%" />
+<img src="fastlane/metadata/android/en-US/images/phoneScreenshots/ios/ios-1.png" alt="iOS - Home screen" width="30%" />
+<img src="fastlane/metadata/android/en-US/images/phoneScreenshots/ios/ios-2.png" alt="iOS - Library screen" width="30%" />
+<img src="fastlane/metadata/android/en-US/images/phoneScreenshots/ios/ios-3.png" alt="iOS - Listen together screen" width="30%" />
+<img src="fastlane/metadata/android/en-US/images/phoneScreenshots/ios/ios-4.png" alt="iOS - Player screen" width="30%" />
+<img src="fastlane/metadata/android/en-US/images/phoneScreenshots/ios/ios-5.png" alt="iOS - Artist screen" width="30%" />
+<img src="fastlane/metadata/android/en-US/images/phoneScreenshots/ios/ios-6.png" alt="iOS - Account menu" width="30%" />
 
 </div>
 
@@ -188,18 +190,10 @@ brew install metrolistgroup/tap/metrolist
 Metrolist is free and open-source. Donations support its development.
 
 <p>
-  <a href="https://github.com/sponsors/nyxiereal">
-    <img src="https://img.shields.io/badge/Sponsor-nyxiereal-ea4aaa?style=for-the-badge&logo=githubsponsors&logoColor=white" alt="Sponsor nyxiereal" />
-  </a>
-  <a href="https://www.buymeacoffee.com/mostafaalagamy">
-    <img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-mostafaalagamy-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black" alt="Buy Me a Coffee" />
-  </a>
-  <a href="https://github.com/sponsors/l6t9">
-    <img src="https://img.shields.io/badge/Sponsor-l6t9-ea4aaa?style=for-the-badge&logo=githubsponsors&logoColor=white" alt="Sponsor l6t9" />
-  </a>
-  <a href="https://github.com/sponsors/adrielggmotion">
-    <img src="https://img.shields.io/badge/Sponsor-adrielggmotion-ea4aaa?style=for-the-badge&logo=githubsponsors&logoColor=white" alt="Sponsor adrielggmotion" />
-  </a>
+  <a href="https://github.com/sponsors/nyxiereal"><img src="https://img.shields.io/badge/Sponsor-nyxiereal-ea4aaa?style=for-the-badge&logo=githubsponsors&logoColor=white" alt="Sponsor nyxiereal" /></a>
+  <a href="https://www.buymeacoffee.com/mostafaalagamy"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-mostafaalagamy-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black" alt="Buy Me a Coffee" /></a>
+  <a href="https://github.com/sponsors/l6t9"><img src="https://img.shields.io/badge/Sponsor-l6t9-ea4aaa?style=for-the-badge&logo=githubsponsors&logoColor=white" alt="Sponsor l6t9" /></a>
+  <a href="https://github.com/sponsors/adrielggmotion"><img src="https://img.shields.io/badge/Sponsor-adrielggmotion-ea4aaa?style=for-the-badge&logo=githubsponsors&logoColor=white" alt="Sponsor adrielggmotion" /></a>
 </p>
 
 <details>
@@ -235,7 +229,7 @@ Metrolist uses these projects and services.
     </tr>
     <tr>
       <td align="center"><a href="https://github.com/MetrolistGroup/innertubex">InnerTubeX</a></td>
-      <td>YouTube streaming engine, developed with help from <a href="https://github.com/ZemerTeam/">ZemerTeam</a></td>
+      <td>YouTube streaming engine</td>
     </tr>
     <tr>
       <td align="center">Lyprio</td>

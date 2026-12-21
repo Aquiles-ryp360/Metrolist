@@ -44,6 +44,10 @@ object AiProviderPresets {
     const val DEFAULT_LYRICS_AI_MODEL = "qwen/qwen3.7-flash"
     const val FREE_LYRICS_AI_MODEL = "google/gemma-4-26b-a4b-it:free"
 
+    // DJ mode: default tempo-lookup model when the DJ runs on Gemini and the user has not picked
+    // one. A capable, search-groundable flash model so BPM answers are looked up, not recalled.
+    const val DEFAULT_DJ_GEMINI_MODEL = "gemini-2.5-flash"
+
     // OpenRouter public catalog, checked 2026-11-13. Prices are USD per million tokens.
     val openRouterOfflineModels =
         listOf(

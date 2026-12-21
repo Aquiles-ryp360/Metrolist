@@ -17,15 +17,18 @@ import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.ObjCSignatureOverride
 import kotlinx.cinterop.addressOf
+import kotlinx.cinterop.autoreleasepool
 import kotlinx.cinterop.readBytes
 import kotlinx.cinterop.usePinned
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -111,6 +114,7 @@ internal class IosPlaybackCache(
         if (captures.any { it.failedFor(resource) }) return null
         captures.lastOrNull { it.matches(resource) && (it.mayPublish || (required && !publish && it.users > 0)) }?.let {
             it.bind(resource)
+            it.renewAsset()
             it.retainOwner()
             return it
         }
@@ -207,7 +211,7 @@ internal class IosPlaybackCapture(
     client: HttpClient,
     private val scope: CoroutineScope,
     private val onFilesChanged: () -> Unit,
-    remuxOpus: Boolean = false,
+    private val remuxOpus: Boolean = false,
 ) : NSObject(),
     AVAssetResourceLoaderDelegateProtocol {
     @Volatile var users = 0
@@ -243,68 +247,96 @@ internal class IosPlaybackCapture(
             maximumBytes,
             CoroutineScope(scope.coroutineContext + Dispatchers.IO),
             write = { offset, bytes, length ->
-                if (cachedFreeBytes < 0L ||
-                    bytesWrittenSinceSpaceCheck >= SPACE_CHECK_INTERVAL_BYTES ||
-                    cachedFreeBytes - bytesWrittenSinceSpaceCheck - IosPlaybackCache.DISK_RESERVE_BYTES < length
-                ) {
-                    cachedFreeBytes =
-                        (files.attributesOfFileSystemForPath(captureDirectory, null)?.get(NSFileSystemFreeSize) as? NSNumber)
-                            ?.longLongValue ?: 0L
-                    bytesWrittenSinceSpaceCheck = 0L
+                autoreleasepool {
+                    if (cachedFreeBytes < 0L ||
+                        bytesWrittenSinceSpaceCheck >= SPACE_CHECK_INTERVAL_BYTES ||
+                        cachedFreeBytes - bytesWrittenSinceSpaceCheck - IosPlaybackCache.DISK_RESERVE_BYTES < length
+                    ) {
+                        cachedFreeBytes =
+                            (files.attributesOfFileSystemForPath(captureDirectory, null)?.get(NSFileSystemFreeSize) as? NSNumber)
+                                ?.longLongValue ?: 0L
+                        bytesWrittenSinceSpaceCheck = 0L
+                    }
+                    check(cachedFreeBytes - bytesWrittenSinceSpaceCheck - IosPlaybackCache.DISK_RESERVE_BYTES >= length) {
+                        "Insufficient space for playback capture"
+                    }
+                    file.seekToFileOffset(offset.toULong())
+                    val data = bytes.usePinned { NSData.create(it.addressOf(0), length.toULong()) }
+                    check(file.writeData(data, error = null)) { "Could not capture audio" }
+                    bytesWrittenSinceSpaceCheck += length
                 }
-                check(cachedFreeBytes - bytesWrittenSinceSpaceCheck - IosPlaybackCache.DISK_RESERVE_BYTES >= length) {
-                    "Insufficient space for playback capture"
-                }
-                file.seekToFileOffset(offset.toULong())
-                val data = bytes.usePinned { NSData.create(it.addressOf(0), length.toULong()) }
-                check(file.writeData(data, error = null)) { "Could not capture audio" }
-                bytesWrittenSinceSpaceCheck += length
             },
             read = { offset, length ->
-                file.seekToFileOffset(offset.toULong())
-                val data = checkNotNull(file.readDataUpToLength(length.toULong(), error = null))
-                data.bytes?.readBytes(data.length.toInt()) ?: ByteArray(0)
+                autoreleasepool {
+                    file.seekToFileOffset(offset.toULong())
+                    val data = checkNotNull(file.readDataUpToLength(length.toULong(), error = null))
+                    data.bytes?.readBytes(data.length.toInt()) ?: ByteArray(0)
+                }
             },
             resourceForRequest = { currentResource.value },
             onRequestFinished = onFilesChanged,
         )
 
+    // Releasing the last owner cancels an unfinished remux, but a published capture stays reusable,
+    // so the next use starts a new remux instead of waiting on the cancelled one forever.
+    private var remuxJob: Deferred<Result<ByteArray>>? = null
+
+    private suspend fun remuxed(): Deferred<Result<ByteArray>>? {
+        if (!remuxOpus) return null
+        val caller = currentCoroutineContext()[Job]
+        return synchronized(requestsLock) {
+            remuxJob?.takeUnless { it.isCancelled }
+                // A request outliving its owner must not start a remux: the source is paused after release,
+                // and the resulting failure would be kept instead of restarting on the next reuse.
+                ?: if (users > 0 && caller?.isActive != false) {
+                    newRemux().also { remuxJob = it }
+                } else {
+                    throw CancellationException("Playback capture was released")
+                }
+        }
+    }
+
     // shortcut: buffer up to 32 MiB of input, use progressive fragments to support larger files or faster startup.
-    private val remuxed =
-        if (remuxOpus) {
-            scope.async(Dispatchers.IO, start = CoroutineStart.LAZY) {
-                runCatching {
-                    val size = source.information().second
-                    require(size in MINIMUM_AUDIO_BYTES..IOS_OPUS_MAX_INPUT_BYTES) { "Opus input exceeds the remux buffer limit" }
-                    source.copyComplete { _, _ -> }
-                    val input = ByteArray(size.toInt())
-                    var offset = 0
-                    while (offset < input.size) {
-                        val bytes = source.readAt(offset.toLong(), minOf(RESOURCE_LOADER_CHUNK_BYTES.toInt(), input.size - offset))
-                        check(bytes.isNotEmpty()) { "Incomplete Opus input" }
-                        bytes.copyInto(input, offset)
-                        offset += bytes.size
-                    }
-                    OpusMp4Remuxer.remux(input)
-                }.onFailure { if (it is CancellationException) throw it }
-            }
-        } else {
-            null
+    private fun newRemux(): Deferred<Result<ByteArray>> =
+        scope.async(Dispatchers.IO, start = CoroutineStart.LAZY) {
+            runCatching {
+                val size = source.information().second
+                require(size in MINIMUM_AUDIO_BYTES..IOS_OPUS_MAX_INPUT_BYTES) { "Opus input exceeds the remux buffer limit" }
+                source.copyComplete { _, _ -> }
+                val input = ByteArray(size.toInt())
+                var offset = 0
+                while (offset < input.size) {
+                    val bytes = source.readAt(offset.toLong(), minOf(RESOURCE_LOADER_CHUNK_BYTES.toInt(), input.size - offset))
+                    check(bytes.isNotEmpty()) { "Incomplete Opus input" }
+                    bytes.copyInto(input, offset)
+                    offset += bytes.size
+                }
+                OpusMp4Remuxer.remux(input)
+            }.onFailure { if (it is CancellationException) throw it }
         }
 
     internal suspend fun playbackInformation(): Pair<String?, Long> =
-        remuxed?.await()?.getOrThrow()?.let { "audio/mp4" to it.size.toLong() } ?: source.information()
+        remuxed()?.await()?.getOrThrow()?.let { "audio/mp4" to it.size.toLong() } ?: source.information()
 
     internal suspend fun playbackBytes(
         offset: Long,
         length: Int,
     ): ByteArray {
-        val bytes = remuxed?.await()?.getOrThrow() ?: return source.readAt(offset, length)
+        val bytes = remuxed()?.await()?.getOrThrow() ?: return source.readAt(offset, length)
         require(offset in 0..bytes.size.toLong() && length > 0) { "Invalid Opus byte range" }
         return bytes.copyOfRange(offset.toInt(), (offset + minOf(length.toLong(), bytes.size - offset)).toInt())
     }
 
-    val asset =
+    // A released owner's loading requests are cancelled without being finished, and an asset keeps waiting on
+    // them, so every reuse gets a fresh asset backed by the same captured bytes.
+    var asset = newAsset()
+        private set
+
+    fun renewAsset() {
+        asset = newAsset()
+    }
+
+    private fun newAsset(): AVURLAsset =
         AVURLAsset(uRL = checkNotNull(NSURL.URLWithString("metrolist-audio://${NSUUID.UUID().UUIDString}/audio")), options = null).also {
             it.resourceLoader.setDelegate(this, loaderQueue)
         }
@@ -471,24 +503,27 @@ internal class IosPlaybackCapture(
 
     private fun cancelActiveRequests(active: List<Job>) {
         active.forEach { it.cancel() }
-        if (remuxed?.isCompleted == false) remuxed.cancel()
+        synchronized(requestsLock) { remuxJob }?.takeUnless { it.isCompleted }?.cancel()
         source.cancelPendingRequests()
     }
 
     fun resumeRequests() = source.resumeRequests()
 
-    val isRemuxed: Boolean get() = remuxed != null
+    val isRemuxed: Boolean get() = remuxOpus
 
-    suspend fun copyCompleted(destination: String): Pair<String?, Long> {
+    suspend fun copyCompleted(
+        destination: String,
+        mayContinue: () -> Boolean = { mayPublish },
+    ): Pair<String?, Long> {
         // Opus captures publish the MP4 that AVPlayer played, since iOS cannot play the WebM source.
-        remuxed?.let { pending ->
+        remuxed()?.let { pending ->
             val bytes = pending.await().getOrThrow()
             val data = bytes.usePinned { NSData.create(it.addressOf(0), bytes.size.toULong()) }
             check(data.writeToFile(destination, atomically = false)) { "Could not copy remuxed audio" }
             return "audio/mp4" to bytes.size.toLong()
         }
         var result: Pair<String?, Long>? = null
-        source.copyComplete(mayContinue = { mayPublish }) { mimeType, size ->
+        source.copyComplete(mayContinue) { mimeType, size ->
             val actual = (files.attributesOfItemAtPath(path, null)?.get(NSFileSize) as? NSNumber)?.longLongValue
             check(actual == size) { "Captured audio length does not match" }
             check(files.copyItemAtPath(path, toPath = destination, error = null)) { "Could not copy captured audio" }

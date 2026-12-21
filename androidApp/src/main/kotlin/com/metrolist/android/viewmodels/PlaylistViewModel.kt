@@ -499,6 +499,13 @@ class PlaylistViewModel(
         }
     }
 
+    fun isPresentationReady(
+        displayed: PlaylistPresentation,
+        options: PlaylistPresentationOptions,
+    ): Boolean =
+        displayed === _presentation.value && preparedOptions == options && preparedSongs === _songs.value &&
+            !(_page.value?.hasMore == true && options.requiresCompletePlaylist())
+
     fun withPlaybackSongs(
         options: PlaylistPresentationOptions,
         action: suspend (List<SongItem>, PlaylistPage?) -> Unit,
@@ -734,7 +741,7 @@ class PlaylistViewModel(
                         } else if (remoteId != null) {
                             repositoryProvider().addToPlaylist(remoteId, song.id, allowDuplicate = allowDuplicate).getOrThrow()
                         }
-                        if (remoteId != null && _playlistId.value == playlistId) loadPlaylist(playlistId, forceRefresh = true)
+                        if (remoteId != null && _playlistId.value == playlistId) loadPlaylist(playlistId, forceRefresh = playlist == null)
                     }
                     _operationState.value =
                         PlaylistOperationState(

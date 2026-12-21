@@ -47,7 +47,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import com.russhwolf.settings.Settings as KmpSettings
+import com.russhwolf.settings.Settings as MultiplatformSettings
 
 class LinuxCredentialRecoveryTest {
     @Test
@@ -583,7 +583,7 @@ class LinuxCredentialRecoveryTest {
             val previous = GlobalInnerTube.instance.sessionSnapshot()
             val stored = MapSettings()
             val failing =
-                object : KmpSettings by stored {
+                object : MultiplatformSettings by stored {
                     override fun putString(
                         key: String,
                         value: String,
@@ -864,7 +864,7 @@ class LinuxCredentialRecoveryTest {
                     var ordersWrites = 0
                     var failEnabled = true
                     val flaky =
-                        object : KmpSettings by stored {
+                        object : MultiplatformSettings by stored {
                             override fun putString(
                                 key: String,
                                 value: String,
@@ -927,7 +927,7 @@ class LinuxCredentialRecoveryTest {
                     val stored = MapSettings()
                     var failSongsWrite = true
                     val flaky =
-                        object : KmpSettings by stored {
+                        object : MultiplatformSettings by stored {
                             override fun putString(
                                 key: String,
                                 value: String,
@@ -967,7 +967,8 @@ class LinuxCredentialRecoveryTest {
 
                     failSongsWrite = false
                     requestDelegatedSessionResolution()
-                    withTimeout(2_000L) {
+                    // A lookup already in flight can hold the resolver for its 2.5 s account timeout before this request reruns.
+                    withTimeout(10_000L) {
                         while (GlobalInnerTube.instance.sessionSnapshot().dataSyncId != "personal-user" ||
                             Settings.shared.likedSongsOrderAccount != "personal-user|0"
                         ) {
@@ -986,7 +987,7 @@ class LinuxCredentialRecoveryTest {
                     val stored = MapSettings()
                     var failAssociationWrite = true
                     val flaky =
-                        object : KmpSettings by stored {
+                        object : MultiplatformSettings by stored {
                             override fun putString(
                                 key: String,
                                 value: String,

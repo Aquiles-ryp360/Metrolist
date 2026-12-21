@@ -815,11 +815,12 @@ object PlaylistAlbumState {
             selectedPlaylistId
                 ?: return onResult(Result.failure(IllegalStateException("Playlist is unavailable")))
         AppState.scope.launch {
+            var stored = false
             val result =
                 try {
                     withContext(Dispatchers.IO) {
-                        val entity = database.dao().findPlaylistEntity(playlistId)
-                        if (entity != null || playlistId.startsWith("LP")) {
+                        stored = database.dao().findPlaylistEntity(playlistId) != null || playlistId.startsWith("LP")
+                        if (stored) {
                             addSongToStoredPlaylist(database, GlobalYouTubeRepository.instance, playlistId, song, allowDuplicate)
                         } else {
                             GlobalYouTubeRepository.instance.addToPlaylist(playlistId, song.id, allowDuplicate = allowDuplicate)
@@ -831,20 +832,29 @@ object PlaylistAlbumState {
                     Result.failure(e)
                 }
             if (result.isSuccess && selectedPlaylistId == playlistId) {
-                fetchPlaylistData(playlistId, pendingPlaylistThumbnail, addToHistory = false, forceRefresh = true)
+                fetchPlaylistData(playlistId, pendingPlaylistThumbnail, addToHistory = false, forceRefresh = !stored)
             }
             onResult(result)
         }
     }
 
     fun playAlbum(albumId: String) {
+        val generation = PlayerState.reserveExplicitPlaybackGeneration()
+        val replacementGeneration = PlayerState.playbackReplacementGeneration
         AppState.scope.launch(Dispatchers.IO) {
             try {
                 val albumPage = GlobalYouTubeRepository.instance.getAlbum(albumId)
                 val songs = albumPage?.songs ?: emptyList()
                 if (songs.isNotEmpty()) {
                     withContext(Dispatchers.Main) {
-                        PlayerState.playTrack(songs.first(), songs)
+                        if (generation == PlayerState.explicitPlaybackGeneration) {
+                            PlayerState.playTrack(
+                                songs.first(),
+                                songs,
+                                advanceGeneration = false,
+                                expectedReplacementGeneration = replacementGeneration,
+                            )
+                        }
                     }
                 }
             } catch (e: Exception) {

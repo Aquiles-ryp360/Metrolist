@@ -140,6 +140,44 @@ fun playbackCrossfadeGains(progress: Float): Pair<Float, Float> {
     return cos(angle).coerceIn(0f, 1f) to sin(angle).coerceIn(0f, 1f.nextDown())
 }
 
+// DJ bass swap: the outgoing track keeps its low end through the first part of the
+// blend and then loses it, while the incoming track enters with its bass cut and only
+// gains it in the second half, so two full basslines never overlap. Returns the low-shelf
+// gain in dB for (outgoing, incoming); 0 dB means full bass.
+fun djBassSwapGainsDb(
+    progress: Float,
+    cutDb: Float = 20f,
+): Pair<Float, Float> {
+    if (!progress.isFinite()) return 0f to -cutDb
+    val p = progress.coerceIn(0f, 1f)
+    val outgoingLowDb = -cutDb * smoothRamp(p, 0.30f, 0.80f)
+    val incomingLowDb = -cutDb * (1f - smoothRamp(p, 0.45f, 0.95f))
+    return outgoingLowDb to incomingLowDb
+}
+
+// DJ "filter out": the high-pass cutoff (Hz) applied to the outgoing track during the second
+// half of the blend, so it thins and lifts away as it leaves. 0 means no filter.
+fun djOutgoingHighPassHz(
+    progress: Float,
+    maxHz: Float = 500f,
+    startAt: Float = 0.5f,
+): Float {
+    if (!progress.isFinite()) return 0f
+    val r = smoothRamp(progress.coerceIn(0f, 1f), startAt, 1f)
+    return if (r <= 0f) 0f else 30f + (maxHz - 30f) * r
+}
+
+private fun smoothRamp(
+    x: Float,
+    start: Float,
+    end: Float,
+): Float {
+    if (x <= start) return 0f
+    if (x >= end) return 1f
+    val t = (x - start) / (end - start)
+    return t * t * (3f - 2f * t)
+}
+
 fun playbackNormalizationGain(
     loudnessDb: Double?,
     enabled: Boolean,

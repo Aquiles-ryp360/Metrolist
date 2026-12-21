@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -47,7 +46,6 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -86,6 +84,8 @@ import com.metrolist.shared.generated.resources.episode_actions
 import com.metrolist.shared.generated.resources.episode_duration_hours
 import com.metrolist.shared.generated.resources.episode_duration_minutes
 import com.metrolist.shared.generated.resources.loading
+import com.metrolist.shared.generated.resources.mark_as_played
+import com.metrolist.shared.generated.resources.mark_as_unplayed
 import com.metrolist.shared.generated.resources.no_episode_description
 import com.metrolist.shared.generated.resources.play
 import com.metrolist.shared.generated.resources.play_latest
@@ -139,7 +139,6 @@ import com.metrolist.shared.utils.isDesktop
 import com.metrolist.shared.utils.normalizeForSearch
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
-import com.metrolist.shared.ui.components.rememberModalSheetState as rememberBottomSheetState
 
 @Composable
 fun PodcastContent(
@@ -154,6 +153,7 @@ fun PodcastContent(
     onPodcastMenuClick: () -> Unit,
     onEpisodeClick: (EpisodeItem) -> Unit,
     onToggleEpisodeSaved: (EpisodeItem) -> Unit,
+    onToggleEpisodePlayed: (EpisodeItem, Boolean) -> Unit,
     onPlayNext: (EpisodeItem) -> Unit,
     onAddToQueue: (EpisodeItem) -> Unit,
     onDownload: ((EpisodeItem) -> Unit)?,
@@ -321,6 +321,7 @@ fun PodcastContent(
                             isPlaying = isPlaying,
                             onClick = { onEpisodeClick(episode) },
                             onToggleSaved = { onToggleEpisodeSaved(episode) },
+                            onTogglePlayed = { played -> onToggleEpisodePlayed(episode, played) },
                             onPlayNext = { onPlayNext(episode) },
                             onAddToQueue = { onAddToQueue(episode) },
                             onDownload = onDownload?.let { { it(episode) } },
@@ -537,6 +538,7 @@ private fun EpisodeRow(
     isPlaying: Boolean,
     onClick: () -> Unit,
     onToggleSaved: () -> Unit,
+    onTogglePlayed: (Boolean) -> Unit,
     onPlayNext: () -> Unit,
     onAddToQueue: () -> Unit,
     onDownload: (() -> Unit)?,
@@ -547,7 +549,11 @@ private fun EpisodeRow(
     val menuAnchor = rememberCursorContextMenuState()
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
-    val progress = episodeProgressFraction(episode.id, episode.duration, episode.playbackProgressPercent)
+    val serverProgressPercent = if (episode.markedPlayed) 100 else episode.playbackProgressPercent
+    val progress = episodeProgressFraction(episode.id, episode.duration, serverProgressPercent)
+    val isPlayed = episode.isPlayed || (progress != null && progress >= 1f)
+    val canTogglePlayed =
+        if (isPlayed) !episode.markUnplayedToken.isNullOrBlank() else !episode.markPlayedToken.isNullOrBlank()
     val primaryTint =
         when {
             progress == null -> 0f
@@ -605,15 +611,28 @@ private fun EpisodeRow(
                         Icon(MetrolistIcons.Default.MoreVert, stringResource(Res.string.episode_actions), Modifier.size(20.dp))
                     }
                     val menuContent: @Composable ColumnScope.() -> Unit = {
-                        val menuItemCount = if (onDownload == null) 4 else 5
+                        val menuItemCount = (if (onDownload == null) 4 else 5) + if (canTogglePlayed) 1 else 0
+                        var itemIndex = 0
                         DropdownMenuGroup(shapes = MenuDefaults.groupShape(0, 1)) {
                             EpisodeAction(
-                                shape = groupedMenuItemShapes(0, menuItemCount).shape,
+                                shape = groupedMenuItemShapes(itemIndex++, menuItemCount).shape,
                                 text =
                                     stringResource(if (episode.saved) Res.string.remove_from_saved_episodes else Res.string.save_episode),
                             ) {
                                 showMenu = false
                                 onToggleSaved()
+                            }
+                            if (canTogglePlayed) {
+                                EpisodeAction(
+                                    shape = groupedMenuItemShapes(itemIndex++, menuItemCount).shape,
+                                    text =
+                                        stringResource(
+                                            if (isPlayed) Res.string.mark_as_unplayed else Res.string.mark_as_played,
+                                        ),
+                                ) {
+                                    showMenu = false
+                                    onTogglePlayed(!isPlayed)
+                                }
                             }
                             EpisodeAction(stringResource(Res.string.play_next), enabled = !episode.isUnavailable) {
                                 showMenu = false
@@ -655,7 +674,7 @@ private fun EpisodeRow(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                EpisodePlayedIndicator(episode.id, episode.duration, serverProgressPercent = episode.playbackProgressPercent)
+                EpisodePlayedIndicator(episode.id, episode.duration, serverProgressPercent = serverProgressPercent)
                 val stats = episodeStats(episode)
                 if (stats.isNotBlank()) {
                     Text(
@@ -768,16 +787,13 @@ private fun EpisodeDetails(
             },
         )
     } else {
-        ModalBottomSheet(
-            onDismissRequest = onDismiss,
-            sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden),
-        ) {
+        ModalBottomSheet(onDismissRequest = onDismiss) {
             EpisodeDetailsBody(
                 episode,
                 onPlay,
                 channelId,
                 onChannelClick,
-                Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 16.dp).navigationBarsPadding(),
+                Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 16.dp),
             )
         }
     }

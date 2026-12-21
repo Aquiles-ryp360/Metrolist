@@ -62,25 +62,36 @@ class AiModelCatalog(
         apiKey: String,
         baseUrl: String,
         refresh: Boolean = false,
+        premiumAllowed: Boolean = false,
     ): Result<List<AiModelInfo>> =
         modelLoadLock.withLock {
             val cacheKey = cacheKey(preset, apiKey, baseUrl)
-            if (!refresh) lock.withLock { cache[cacheKey] }?.let { return@withLock Result.success(it) }
+            // The price ceiling depends on the caller (lyrics stays on cheap models; the DJ brain may pick
+            // a premium one), so the filtered list is cached per ceiling while the raw API ids are shared.
+            val resultKey = "$cacheKey|premium=$premiumAllowed"
+            val maxInput = if (premiumAllowed) Double.MAX_VALUE else BUDGET_MAX_INPUT_USD
+            val maxOutput = if (premiumAllowed) Double.MAX_VALUE else BUDGET_MAX_OUTPUT_USD
+            if (!refresh) lock.withLock { cache[resultKey] }?.let { return@withLock Result.success(it) }
             try {
                 val fromApi = if (preset.modelsEndpoint.isNotBlank()) fetchProviderModels(preset, apiKey, baseUrl, cacheKey) else null
                 if (fromApi?.isFailure == true) lock.withLock { availableIds.remove(cacheKey) }
                 val dev = preset.modelsDevId?.let { devProvider(it) }
-                var result = fromApi?.getOrNull()?.let { priceFromModelsDev(it, dev, preset) }
-                if (result.isNullOrEmpty() && (preset.id != "OpenRouter" || fromApi?.isSuccess != true)) {
-                    result = dev?.let(::parseModelsDevModels)?.let { priceFromModelsDev(it, dev, preset) }
+                var result = fromApi?.getOrNull()?.let { priceFromModelsDev(it, dev, preset, maxInput, maxOutput) }
+                // A key-gated provider shows exactly what its own API returned: without a working key its
+                // list stays empty and the picker asks for the key, instead of offering public models.dev
+                // entries that key may not be able to call. Only keyless providers or ones with a genuinely
+                // public catalog fall back to models.dev.
+                val mayUsePublicCatalog = preset.keyless || preset.publicModelList
+                if (result.isNullOrEmpty() && mayUsePublicCatalog && (preset.id != "OpenRouter" || fromApi?.isSuccess != true)) {
+                    result = dev?.let(::parseModelsDevModels)?.let { priceFromModelsDev(it, dev, preset, maxInput, maxOutput) }
                 }
                 if (result.isNullOrEmpty() && preset.id == "OpenRouter" && fromApi?.isSuccess != true) {
-                    result = filterAndSort(AiProviderPresets.openRouterOfflineModels)
+                    result = filterAndSort(AiProviderPresets.openRouterOfflineModels, maxInput, maxOutput)
                 }
                 if (result == null) {
                     return@withLock Result.failure(fromApi?.exceptionOrNull() ?: IllegalStateException("No model list available"))
                 }
-                lock.withLock { cache[cacheKey] = result }
+                lock.withLock { cache[resultKey] = result }
                 Result.success(result)
             } catch (e: CancellationException) {
                 throw e
@@ -246,6 +257,8 @@ class AiModelCatalog(
         models: List<AiModelInfo>,
         dev: ModelsDevProvider?,
         preset: AiProviderPreset,
+        maxInputUsdPerMTok: Double = BUDGET_MAX_INPUT_USD,
+        maxOutputUsdPerMTok: Double = BUDGET_MAX_OUTPUT_USD,
     ): List<AiModelInfo> {
         val entries = dev?.models
         val sorted =
@@ -257,7 +270,7 @@ class AiModelCatalog(
                     outputUsdPerMTok = cost.output,
                 )
             }
-        return filterAndSort(sorted)
+        return filterAndSort(sorted, maxInputUsdPerMTok, maxOutputUsdPerMTok)
     }
 
     private fun keep(
@@ -277,6 +290,11 @@ class AiModelCatalog(
 
     internal companion object {
         const val MODEL_RESPONSE_LIMIT_BYTES = 16 * 1024 * 1024
+
+        // Default price ceiling (USD per 1M tokens) for the cheap, high-volume lyrics use case. The DJ
+        // brain opts out (premiumAllowed) so the user can pick a capable model such as Sonnet or Opus.
+        const val BUDGET_MAX_INPUT_USD = 1.0
+        const val BUDGET_MAX_OUTPUT_USD = 5.0
         private val modelsDevJson = Json { ignoreUnknownKeys = true }
 
         fun parseOpenAiModels(
@@ -390,14 +408,18 @@ class AiModelCatalog(
             return candidates.firstOrNull { it.id == preferred }?.id ?: candidates.firstOrNull()?.id
         }
 
-        fun filterAndSort(models: List<AiModelInfo>): List<AiModelInfo> =
+        fun filterAndSort(
+            models: List<AiModelInfo>,
+            maxInputUsdPerMTok: Double = BUDGET_MAX_INPUT_USD,
+            maxOutputUsdPerMTok: Double = BUDGET_MAX_OUTPUT_USD,
+        ): List<AiModelInfo> =
             models
                 .filter { model ->
                     val input = model.inputUsdPerMTok
                     val output = model.outputUsdPerMTok
                     !excludedId.containsMatchIn(model.id) &&
-                        (input == null || (input.isFinite() && input in 0.0..1.0)) &&
-                        (output == null || (output.isFinite() && output in 0.0..5.0))
+                        (input == null || (input.isFinite() && input in 0.0..maxInputUsdPerMTok)) &&
+                        (output == null || (output.isFinite() && output in 0.0..maxOutputUsdPerMTok))
                 }.distinctBy { it.id }
                 .sortedWith(
                     compareByDescending<AiModelInfo> { it.free }

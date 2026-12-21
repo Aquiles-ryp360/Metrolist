@@ -99,7 +99,6 @@ import org.jetbrains.compose.resources.stringResource
 @Composable
 fun FullscreenContentLayout(
     currentTrack: SongItem?,
-    isPlaying: Boolean,
     availableHeight: Dp,
     isWide: Boolean,
     toggleWindowFullscreen: () -> Unit,
@@ -108,7 +107,7 @@ fun FullscreenContentLayout(
     closeButtonContainerColor: Color,
 ) {
     if (isWide) {
-        WidePlayerLayout(currentTrack, isPlaying, toggleWindowFullscreen)
+        WidePlayerLayout(currentTrack, toggleWindowFullscreen)
         return
     }
     BoxWithConstraints(
@@ -147,7 +146,6 @@ fun FullscreenContentLayout(
 
             PlayerCoreContent(
                 currentTrack = currentTrack,
-                isPlaying = isPlaying,
                 availableHeight = (availableHeight - 144.dp).coerceAtLeast(0.dp),
                 scale = scale,
                 toggleWindowFullscreen = toggleWindowFullscreen,
@@ -182,6 +180,11 @@ fun FullscreenContentLayout(
     }
 }
 
+// Same sizes as the Android landscape player (PlayerLayout): full-size controls unless the window is short.
+private val COMPACT_PLAYER_HEIGHT = 720.dp
+private val TRANSPORT_HEIGHT = 104.dp
+private val COMPACT_TRANSPORT_HEIGHT = 64.dp
+
 /**
  * Artwork on the left with controls or lyrics on the right. With lyrics open, the controls move under
  * the artwork so the lyrics get the whole right pane.
@@ -189,7 +192,6 @@ fun FullscreenContentLayout(
 @Composable
 private fun WidePlayerLayout(
     currentTrack: SongItem?,
-    isPlaying: Boolean,
     toggleWindowFullscreen: () -> Unit,
 ) {
     val lyricsOpen = UiState.showLyricsDrawer
@@ -206,6 +208,7 @@ private fun WidePlayerLayout(
     BoxWithConstraints(Modifier.fillMaxSize().cursorContextMenu(playerMenu)) {
         val horizontalPadding = (maxWidth * 0.08f).coerceIn(32.dp, 160.dp)
         val paneGap = (maxWidth * 0.05f).coerceIn(32.dp, 96.dp)
+        val transportHeight = if (maxHeight < COMPACT_PLAYER_HEIGHT || lyricsOpen) COMPACT_TRANSPORT_HEIGHT else TRANSPORT_HEIGHT
 
         Layout(
             modifier = Modifier.fillMaxSize().padding(horizontal = horizontalPadding, vertical = 72.dp),
@@ -223,7 +226,14 @@ private fun WidePlayerLayout(
                     }
                 }
                 Box(Modifier.widthIn(max = 640.dp).verticalScrollWithDrag(rememberScrollState())) {
-                    WidePlayerControls(currentTrack, isPlaying, textColor, playerMenu, dialogs, toggleWindowFullscreen)
+                    WidePlayerControls(
+                        currentTrack = currentTrack,
+                        textColor = textColor,
+                        playerMenu = playerMenu,
+                        dialogs = dialogs,
+                        toggleWindowFullscreen = toggleWindowFullscreen,
+                        transportHeight = transportHeight,
+                    )
                 }
                 if (lyricsOpen || progress > 0.001f) {
                     Box(Modifier.fillMaxSize().blockInput(!lyricsOpen || progress < 1f)) { LyricsSection(textSizeMultiplier = 1.3f) }
@@ -276,11 +286,11 @@ private fun WidePlayerLayout(
 @Composable
 private fun WidePlayerControls(
     currentTrack: SongItem?,
-    isPlaying: Boolean,
     textColor: Color,
     playerMenu: CursorContextMenuState,
     dialogs: PlayerDialogState,
     toggleWindowFullscreen: () -> Unit,
+    transportHeight: Dp,
 ) {
     val isClassic = Settings.shared.playerType == PlayerType.CLASSIC
     val isListenTogetherGuest = ListenTogetherState.isListenTogetherGuest()
@@ -302,8 +312,7 @@ private fun WidePlayerControls(
         if (!isListenTogetherGuest) {
             Spacer(Modifier.height(16.dp))
             PlayerTransportControls(
-                isPlaying = isPlaying,
-                buttonHeight = 64.dp,
+                buttonHeight = if (isClassic) COMPACT_TRANSPORT_HEIGHT else transportHeight,
                 modifier = Modifier.fillMaxWidth(),
             )
         }

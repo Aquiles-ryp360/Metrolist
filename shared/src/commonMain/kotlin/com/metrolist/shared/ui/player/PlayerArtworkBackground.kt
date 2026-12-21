@@ -118,12 +118,17 @@ internal data class FullscreenTransitionBounds(
 internal fun PlayerBackgroundArtwork(
     thumbnailUrl: String,
     artworkCrossfade: PlayerArtworkCrossfade,
+    snapTransition: Boolean = false,
     content: @Composable (String) -> Unit,
 ) {
     val prepared = LocalPlayerTrackArtwork.current
     val transitionState = remember { SeekableTransitionState(thumbnailUrl) }
     val transition = rememberTransition(transitionState)
-    LaunchedEffect(thumbnailUrl, artworkCrossfade.nextArtworkUrl, artworkCrossfade.progress) {
+    LaunchedEffect(thumbnailUrl, artworkCrossfade.nextArtworkUrl, artworkCrossfade.progress, snapTransition) {
+        if (snapTransition) {
+            transitionState.snapTo(thumbnailUrl)
+            return@LaunchedEffect
+        }
         when (val next = playerBackgroundTransition(thumbnailUrl, transitionState.targetState, artworkCrossfade)) {
             is PlayerBackgroundTransition.Animate -> transitionState.animateTo(next.artworkUrl)
             is PlayerBackgroundTransition.Snap -> transitionState.snapTo(next.artworkUrl)
@@ -259,7 +264,6 @@ fun PlayerFullscreenArtworkBackground(
     isLandscape: Boolean,
     active: Boolean,
     textBounds: Rect?,
-    onTextColorChanged: (String, Color?) -> Unit,
     canvasKey: Pair<String, String>?,
     canvasReady: Boolean,
     canvasContent: (@Composable (Modifier) -> Unit)?,
@@ -275,7 +279,6 @@ fun PlayerFullscreenArtworkBackground(
             isLandscape = isLandscape,
             controlsBesideArtwork = isLandscape,
             textBounds = textBounds,
-            onContrastChanged = { url, contrast -> onTextColorChanged(url, contrast?.textColor) },
             canvasKey = canvasKey,
             canvasReady = canvasReady,
             canvasContent = canvasContent?.let { render -> @Composable { modifier, _ -> render(modifier) } },
@@ -305,9 +308,9 @@ internal fun FullscreenThumbnailBackground(
     canvasKey: Pair<String, String>? = null,
     canvasTall: Boolean = false,
     artworkCrossfade: PlayerArtworkCrossfade = PlayerArtworkCrossfade(),
+    snapTransition: Boolean = false,
     textBounds: Rect? = null,
     favoriteBounds: Rect? = null,
-    onContrastChanged: (String, FullscreenArtworkContrast?) -> Unit = { _, _ -> },
 ) {
     if (isLandscape) {
         LandscapeFullscreenThumbnailBackground(
@@ -328,6 +331,7 @@ internal fun FullscreenThumbnailBackground(
             canvasReady = canvasReady,
             canvasKey = canvasKey,
             artworkCrossfade = artworkCrossfade,
+            snapTransition = snapTransition,
         )
         return
     }
@@ -413,7 +417,7 @@ internal fun FullscreenThumbnailBackground(
             }
         }
 
-        PlayerBackgroundArtwork(thumbnailUrl, artworkCrossfade) { currentUrl ->
+        PlayerBackgroundArtwork(thumbnailUrl, artworkCrossfade, snapTransition = snapTransition) { currentUrl ->
             val artworkBitmap = rememberFullscreenArtworkBitmap(currentUrl, artworkSize)
             val fitWideArtwork = isStaticArtwork && artworkBitmap != null && artworkBitmap.width > artworkBitmap.height
             if (isStaticArtwork && !fitWideArtwork) {
@@ -423,13 +427,8 @@ internal fun FullscreenThumbnailBackground(
                     viewport = with(density) { IntSize(maxWidth.roundToPx(), maxHeight.roundToPx()) },
                     topInset = with(density) { statusBarFadeHeight.roundToPx() },
                     textBounds = textBounds.takeIf { currentUrl == thumbnailUrl },
-                    favoriteBounds = favoriteBounds.takeIf { currentUrl == thumbnailUrl },
-                    onContrastChanged = onContrastChanged,
                 )
                 return@PlayerBackgroundArtwork
-            }
-            if (fitWideArtwork && currentUrl == thumbnailUrl) {
-                LaunchedEffect(currentUrl) { onContrastChanged(currentUrl, WideArtworkContrast) }
             }
             val backdropBitmap = if (canvasTall) null else canvasFrame ?: artworkBitmap
             if (backdropBitmap != null && (hasVideo || fitWideArtwork)) {
@@ -598,6 +597,7 @@ private fun LandscapeFullscreenThumbnailBackground(
     canvasReady: Boolean = false,
     canvasKey: Pair<String, String>? = null,
     artworkCrossfade: PlayerArtworkCrossfade = PlayerArtworkCrossfade(),
+    snapTransition: Boolean = false,
 ) {
     var coverReady by remember(thumbnailUrl, animatedCoverUrl) { mutableStateOf(false) }
     var canvasFrame by remember(animatedCoverUrl, canvasKey, canvasContent != null) { mutableStateOf<ImageBitmap?>(null) }
@@ -645,7 +645,7 @@ private fun LandscapeFullscreenThumbnailBackground(
 
         val artWidth = maxOf(maxHeight * 1.25f, maxWidth * 0.62f).coerceAtMost(maxWidth * 0.70f)
 
-        PlayerBackgroundArtwork(thumbnailUrl, artworkCrossfade) { currentUrl ->
+        PlayerBackgroundArtwork(thumbnailUrl, artworkCrossfade, snapTransition = snapTransition) { currentUrl ->
             val artworkBitmap = rememberFullscreenArtworkBitmap(currentUrl, artworkSize)
             val backdropBitmap = canvasFrame ?: artworkBitmap
             if (backdropBitmap != null) {
@@ -767,7 +767,7 @@ private fun LandscapeFullscreenThumbnailBackground(
                         maxRadius = 56.dp,
                     ),
         ) {
-            PlayerBackgroundArtwork(thumbnailUrl, artworkCrossfade) { currentUrl ->
+            PlayerBackgroundArtwork(thumbnailUrl, artworkCrossfade, snapTransition = snapTransition) { currentUrl ->
                 if (hasVideo) {
                     val videoReady = (canvasContent != null && canvasReady) || (animatedCoverUrl != null && coverReady)
                     if (!videoReady) {
@@ -1029,8 +1029,7 @@ internal val PlayerArtworkCornerRadius = 12.dp
 val PlayerArtworkShape = RoundedCornerShape(PlayerArtworkCornerRadius)
 
 // Even a white poster must leave enough contrast behind the controls after platform blur.
-private val WideArtworkContrast = FullscreenArtworkContrast(Color.White, Color.White, Color.Transparent)
-private val WideArtworkScrimAlpha = lyricsContrastScrimAlpha(WideArtworkContrast.textColor, listOf(Color.White))
+private val WideArtworkScrimAlpha = lyricsContrastScrimAlpha(Color.White, listOf(Color.White))
 private val FullscreenBackdropBlurRadius = 48.dp
 private val FullscreenBottomBlurRadius = 24.dp
 private const val BLURRED_ARTWORK_SCRIM_ALPHA = 0.12f
