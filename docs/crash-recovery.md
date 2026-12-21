@@ -28,6 +28,8 @@ Background uncaught failures may be unable to open an activity immediately. The 
 
 The default handler covers uncaught thread, coroutine and AWT errors. It saves the report and offers Reload or Let it crash in Swing. Reload acknowledges and relaunches normally. Let it crash, closing or Escape keeps the report pending and launches a fresh recovery JVM with `--crash-report <id>`.
 
+When native Wayland fails and an X11 display is available, the one-time XWayland retry saves the redacted Java crash report in history without making it pending. Existing pending reports remain pending. A failed report write prints the redacted stack before retrying. Packaged Linux restarts retain the wrapper path so extracted AppDirs keep native-failure supervision.
+
 Headless operation or prompt failure takes the recovery path. The damaged process halts without Compose/database cleanup. The recovery window does not initialize Room, Koin or settings. It initializes Compose only if Print Screen opens the shared screenshot alert. Restart strips recovery arguments and preserves the launcher path/JVM options needed for the installation.
 
 ## Settings recovery
@@ -47,7 +49,3 @@ Recovery logs file names and exception types, never keys, values, decrypted data
 Kotlin and Objective-C exception handlers save a redacted report and pending marker. On the next launch, normal initialization waits until the report list closes. Closing acknowledges it; clearing logs does not delete the library.
 
 iOS cannot safely present UI in a terminating process or restart itself. Native signals, Swift traps, watchdog/OOM termination and failures before entry require OS diagnostics or, on stable releases with consent, Sentry diagnostics. Nightlies never send Sentry reports. In-app updating is unavailable.
-
-## Verification
-
-Run affected [platform checks](checks.md#platform-checks). Use disposable profiles, preserving database files and sidecars. Check startup failure, pending-report restart, downgrade rejection, corrupt settings, failed backup creation and export redaction. Verify native process handoff and Windows file locking on their platforms; backend tests cannot establish those behaviors.

@@ -14,6 +14,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.rememberTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -30,6 +31,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
@@ -56,6 +58,7 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
@@ -83,6 +86,7 @@ import com.metrolist.shared.ui.components.LiquidBackground
 import com.metrolist.shared.ui.components.LocalVisualWorkActive
 import com.metrolist.shared.ui.components.PrefetchPlayerArtwork
 import com.metrolist.shared.ui.components.images.AsyncImage
+import com.metrolist.shared.ui.components.lyrics.lyricsContrastScrimAlpha
 import com.metrolist.shared.ui.components.playbackAnimationDelayMillis
 import com.metrolist.shared.ui.components.playbackAnimationOrigin
 import com.metrolist.shared.ui.utils.artworkHorizontalProgressiveBlur
@@ -114,12 +118,17 @@ internal data class FullscreenTransitionBounds(
 internal fun PlayerBackgroundArtwork(
     thumbnailUrl: String,
     artworkCrossfade: PlayerArtworkCrossfade,
+    snapTransition: Boolean = false,
     content: @Composable (String) -> Unit,
 ) {
     val prepared = LocalPlayerTrackArtwork.current
     val transitionState = remember { SeekableTransitionState(thumbnailUrl) }
     val transition = rememberTransition(transitionState)
-    LaunchedEffect(thumbnailUrl, artworkCrossfade.nextArtworkUrl, artworkCrossfade.progress) {
+    LaunchedEffect(thumbnailUrl, artworkCrossfade.nextArtworkUrl, artworkCrossfade.progress, snapTransition) {
+        if (snapTransition) {
+            transitionState.snapTo(thumbnailUrl)
+            return@LaunchedEffect
+        }
         when (val next = playerBackgroundTransition(thumbnailUrl, transitionState.targetState, artworkCrossfade)) {
             is PlayerBackgroundTransition.Animate -> transitionState.animateTo(next.artworkUrl)
             is PlayerBackgroundTransition.Snap -> transitionState.snapTo(next.artworkUrl)
@@ -247,6 +256,37 @@ internal fun PlayerBlurredArtworkBackground(
 }
 
 @Composable
+fun PlayerFullscreenArtworkBackground(
+    thumbnailUrl: String,
+    playerBackground: PlayerBackgroundStyle,
+    backgroundColor: Color,
+    gradientColors: List<Color>,
+    isLandscape: Boolean,
+    active: Boolean,
+    textBounds: Rect?,
+    canvasKey: Pair<String, String>?,
+    canvasReady: Boolean,
+    canvasContent: (@Composable (Modifier) -> Unit)?,
+) {
+    CompositionLocalProvider(LocalPlayerBackgroundAnimating provides active) {
+        FullscreenThumbnailBackground(
+            thumbnailUrl = thumbnailUrl,
+            playerBackground = playerBackground,
+            backgroundColor = backgroundColor,
+            gradientColorStops = playerGradientStops(gradientColors),
+            alpha = 1f,
+            transitionBounds = null,
+            isLandscape = isLandscape,
+            controlsBesideArtwork = isLandscape,
+            textBounds = textBounds,
+            canvasKey = canvasKey,
+            canvasReady = canvasReady,
+            canvasContent = canvasContent?.let { render -> @Composable { modifier, _ -> render(modifier) } },
+        )
+    }
+}
+
+@Composable
 internal fun FullscreenThumbnailBackground(
     thumbnailUrl: String,
     playerBackground: PlayerBackgroundStyle,
@@ -268,9 +308,9 @@ internal fun FullscreenThumbnailBackground(
     canvasKey: Pair<String, String>? = null,
     canvasTall: Boolean = false,
     artworkCrossfade: PlayerArtworkCrossfade = PlayerArtworkCrossfade(),
+    snapTransition: Boolean = false,
     textBounds: Rect? = null,
     favoriteBounds: Rect? = null,
-    onContrastChanged: (String, FullscreenArtworkContrast?) -> Unit = { _, _ -> },
 ) {
     if (isLandscape) {
         LandscapeFullscreenThumbnailBackground(
@@ -291,6 +331,7 @@ internal fun FullscreenThumbnailBackground(
             canvasReady = canvasReady,
             canvasKey = canvasKey,
             artworkCrossfade = artworkCrossfade,
+            snapTransition = snapTransition,
         )
         return
     }
@@ -337,13 +378,13 @@ internal fun FullscreenThumbnailBackground(
         val seam = if (canvasTall) (maxWidth * (4f / 3f) / maxHeight).coerceIn(0.3f, 0.85f) else mirrorSeam
         val seamFadeStart = if (canvasTall) (seam - (mirrorSeam - fadeStart)).coerceAtLeast(0f) else fadeStart
         val artworkFadeMask = fadeMask(seamFadeStart, seam)
+        val artworkHeight = maxHeight * seam
         val artworkSize =
             with(density) {
-                IntSize(maxWidth.roundToPx().coerceAtLeast(1), (maxHeight * seam).roundToPx().coerceAtLeast(1))
+                IntSize(maxWidth.roundToPx().coerceAtLeast(1), artworkHeight.roundToPx().coerceAtLeast(1))
             }
-        // Animated artwork keeps the cropped full-bleed layout; only static covers get the uncropped bleed.
-        val usesArtworkBleed = !hasVideo && !canvasTall
-        if (!usesArtworkBleed) {
+        val isStaticArtwork = !hasVideo && !canvasTall
+        if (!isStaticArtwork) {
             when (playerBackground) {
                 PlayerBackgroundStyle.GRADIENT,
                 PlayerBackgroundStyle.ANIMATED_GRADIENT,
@@ -376,34 +417,52 @@ internal fun FullscreenThumbnailBackground(
             }
         }
 
-        PlayerBackgroundArtwork(thumbnailUrl, artworkCrossfade) { currentUrl ->
+        PlayerBackgroundArtwork(thumbnailUrl, artworkCrossfade, snapTransition = snapTransition) { currentUrl ->
             val artworkBitmap = rememberFullscreenArtworkBitmap(currentUrl, artworkSize)
-            if (usesArtworkBleed) {
+            val fitWideArtwork = isStaticArtwork && artworkBitmap != null && artworkBitmap.width > artworkBitmap.height
+            if (isStaticArtwork && !fitWideArtwork) {
                 FullscreenArtworkBleed(
                     url = currentUrl,
                     artwork = artworkBitmap,
                     viewport = with(density) { IntSize(maxWidth.roundToPx(), maxHeight.roundToPx()) },
+                    topInset = with(density) { statusBarFadeHeight.roundToPx() },
                     textBounds = textBounds.takeIf { currentUrl == thumbnailUrl },
-                    favoriteBounds = favoriteBounds.takeIf { currentUrl == thumbnailUrl },
-                    onContrastChanged = onContrastChanged,
                 )
                 return@PlayerBackgroundArtwork
             }
             val backdropBitmap = if (canvasTall) null else canvasFrame ?: artworkBitmap
-            if (backdropBitmap != null && hasVideo) {
+            if (backdropBitmap != null && (hasVideo || fitWideArtwork)) {
                 FullscreenBlurredBackdropCanvas(
                     artwork = backdropBitmap,
-                    scrimAlpha = BLURRED_ARTWORK_SCRIM_ALPHA,
+                    scrimAlpha = if (fitWideArtwork) WideArtworkScrimAlpha else BLURRED_ARTWORK_SCRIM_ALPHA,
                 )
             }
 
             if (artworkBitmap != null) {
                 Box(Modifier.fillMaxSize().graphicsLayer { this.alpha = 1f - videoVisible }) {
-                    FullscreenSharpArtworkCanvas(
-                        artwork = artworkBitmap,
-                        mirrorSeamFraction = seam,
-                        alphaMask = artworkFadeMask,
-                    )
+                    if (fitWideArtwork) {
+                        val fitHeight =
+                            with(density) {
+                                minOf(
+                                    artworkHeight,
+                                    textBounds?.takeUnless { it.isEmpty }?.top?.toDp() ?: artworkHeight,
+                                    favoriteBounds?.takeUnless { it.isEmpty }?.top?.toDp() ?: artworkHeight,
+                                ).coerceAtLeast(0.dp)
+                            }
+                        Image(
+                            bitmap = artworkBitmap,
+                            contentDescription = null,
+                            modifier = Modifier.fillMaxWidth().height(fitHeight),
+                            contentScale = ContentScale.Fit,
+                            filterQuality = FilterQuality.High,
+                        )
+                    } else {
+                        FullscreenSharpArtworkCanvas(
+                            artwork = artworkBitmap,
+                            mirrorSeamFraction = seam,
+                            alphaMask = artworkFadeMask,
+                        )
+                    }
                 }
 
                 if (playerBackground == PlayerBackgroundStyle.BLURRED_ARTWORK) {
@@ -538,6 +597,7 @@ private fun LandscapeFullscreenThumbnailBackground(
     canvasReady: Boolean = false,
     canvasKey: Pair<String, String>? = null,
     artworkCrossfade: PlayerArtworkCrossfade = PlayerArtworkCrossfade(),
+    snapTransition: Boolean = false,
 ) {
     var coverReady by remember(thumbnailUrl, animatedCoverUrl) { mutableStateOf(false) }
     var canvasFrame by remember(animatedCoverUrl, canvasKey, canvasContent != null) { mutableStateOf<ImageBitmap?>(null) }
@@ -585,7 +645,7 @@ private fun LandscapeFullscreenThumbnailBackground(
 
         val artWidth = maxOf(maxHeight * 1.25f, maxWidth * 0.62f).coerceAtMost(maxWidth * 0.70f)
 
-        PlayerBackgroundArtwork(thumbnailUrl, artworkCrossfade) { currentUrl ->
+        PlayerBackgroundArtwork(thumbnailUrl, artworkCrossfade, snapTransition = snapTransition) { currentUrl ->
             val artworkBitmap = rememberFullscreenArtworkBitmap(currentUrl, artworkSize)
             val backdropBitmap = canvasFrame ?: artworkBitmap
             if (backdropBitmap != null) {
@@ -707,7 +767,7 @@ private fun LandscapeFullscreenThumbnailBackground(
                         maxRadius = 56.dp,
                     ),
         ) {
-            PlayerBackgroundArtwork(thumbnailUrl, artworkCrossfade) { currentUrl ->
+            PlayerBackgroundArtwork(thumbnailUrl, artworkCrossfade, snapTransition = snapTransition) { currentUrl ->
                 if (hasVideo) {
                     val videoReady = (canvasContent != null && canvasReady) || (animatedCoverUrl != null && coverReady)
                     if (!videoReady) {
@@ -966,6 +1026,10 @@ internal val LandscapePlayerVerticalPadding = 20.dp
 internal val LandscapePlayerArtworkSize = 392.dp
 private const val LANDSCAPE_CONTROLS_SCRIM_ALPHA = 0.6f
 internal val PlayerArtworkCornerRadius = 12.dp
+val PlayerArtworkShape = RoundedCornerShape(PlayerArtworkCornerRadius)
+
+// Even a white poster must leave enough contrast behind the controls after platform blur.
+private val WideArtworkScrimAlpha = lyricsContrastScrimAlpha(Color.White, listOf(Color.White))
 private val FullscreenBackdropBlurRadius = 48.dp
 private val FullscreenBottomBlurRadius = 24.dp
 private const val BLURRED_ARTWORK_SCRIM_ALPHA = 0.12f

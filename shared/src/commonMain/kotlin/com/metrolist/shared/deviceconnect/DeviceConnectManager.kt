@@ -33,6 +33,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.consumeEach
 import kotlinx.coroutines.currentCoroutineContext
@@ -158,6 +159,9 @@ class DeviceConnectManager
         @Volatile private var context: Any? = null
 
         private var server: LocalDeviceServer? = null
+
+        // An automatic port request is zero even when the listener is bound to a specific port.
+        private var appliedServerPort = 0
         private var discovery: DeviceDiscoveryController? = null
         private var httpClient: HttpClient? = null
 
@@ -265,15 +269,46 @@ class DeviceConnectManager
             enableRuntime(context)
         }
 
-        private suspend fun enableRuntime(context: Any?) =
+        fun updateServerPort(port: Int) {
+            if (port != 0 && port !in FIXED_SERVER_PORTS) return
+            if (settings.deviceConnectServerPort == port) return
+            settings.deviceConnectServerPort = port
+            scope.launch { startOrRestartRuntime(changedPort = port) }
+        }
+
+        private suspend fun enableRuntime(context: Any?) {
+            // Closing the settings screen must not cancel a restart between shutdown and binding.
+            scope.async { startOrRestartRuntime(context) }.await()
+        }
+
+        private suspend fun startOrRestartRuntime(
+            context: Any? = null,
+            changedPort: Int? = null,
+        ) {
             lifecycleMutex.withLock {
+                if (!scope.isActive) return@withLock
                 if (!settings.deviceConnectEnabled) return@withLock
-                if (_state.value.enabled) return@withLock
+                val current = _state.value
+                if (changedPort != null) {
+                    if (settings.deviceConnectServerPort != changedPort || current.requiresPermission) return@withLock
+                    if (!current.enabled && !current.serverFailed) return@withLock
+                }
+                val configuredPort =
+                    if (requestedServerPort > 0) {
+                        requestedServerPort
+                    } else {
+                        settings.deviceConnectServerPort.takeIf { it in FIXED_SERVER_PORTS } ?: 0
+                    }
+                if (current.enabled) {
+                    if (appliedServerPort == configuredPort) return@withLock
+                    withContext(NonCancellable) { disposeLocked() }
+                    if (!settings.deviceConnectEnabled) return@withLock
+                }
+                if (changedPort == null) this.context = context
                 stateMutex.withLock {
                     autoConnectRetry.clear()
                     _state.value = _state.value.copy(requiresPermission = false, serverFailed = false)
                 }
-                this.context = context
                 val identity = refreshAccountIdentity()
                 if (identity.anonymous) {
                     logInfo("Anonymous mode: pairing requires confirmation on both devices.")
@@ -283,33 +318,40 @@ class DeviceConnectManager
                 val local = localInfoProvider()
                 this.localInfo = local
                 localAddresses = localAddressProvider()
-                val actualPort = startServer(requestedServerPort)
-                if (actualPort <= 0) {
-                    stateMutex.withLock { _state.value = _state.value.copy(serverFailed = true) }
-                    logError("Failed to start local server.")
-                    return@withLock
-                }
-                val pairedDevices = pairedDevicesFor(identity)
+                try {
+                    val actualPort = withContext(Dispatchers.Default) { startServer(configuredPort) }
+                    if (actualPort <= 0) {
+                        stateMutex.withLock { _state.value = _state.value.copy(serverFailed = true) }
+                        logError("Failed to start local server.")
+                        return@withLock
+                    }
+                    appliedServerPort = configuredPort
+                    val pairedDevices = pairedDevicesFor(identity)
 
-                stateMutex.withLock {
-                    _state.value =
-                        _state.value.copy(
-                            enabled = true,
-                            anonymous = identity.anonymous,
-                            localDeviceId = local.deviceId,
-                            localDeviceName = local.deviceName,
-                            localDeviceType = DeviceConnectDeviceType.fromWireName(local.deviceType),
-                            serverRunning = true,
-                            serverPort = actualPort,
-                            localAddress = localAddresses.sorted().firstOrNull().orEmpty(),
-                            requiresPermission = false,
-                            pairedDevices = pairedDevices,
-                        )
+                    stateMutex.withLock {
+                        _state.value =
+                            _state.value.copy(
+                                enabled = true,
+                                anonymous = identity.anonymous,
+                                localDeviceId = local.deviceId,
+                                localDeviceName = local.deviceName,
+                                localDeviceType = DeviceConnectDeviceType.fromWireName(local.deviceType),
+                                serverRunning = true,
+                                serverPort = actualPort,
+                                localAddress = localAddresses.sorted().firstOrNull().orEmpty(),
+                                requiresPermission = false,
+                                pairedDevices = pairedDevices,
+                            )
+                    }
+                    startDiscovery(local, actualPort)
+                    startHeartbeat()
+                    logInfo("DeviceConnect enabled on port $actualPort (id=${local.deviceId}).")
+                } catch (cancelled: CancellationException) {
+                    withContext(NonCancellable) { disposeLocked() }
+                    throw cancelled
                 }
-                startDiscovery(local, actualPort)
-                startHeartbeat()
-                logInfo("DeviceConnect enabled on port $actualPort (id=${local.deviceId}).")
             }
+        }
 
         fun disable() {
             settings.deviceConnectEnabled = false
@@ -503,7 +545,7 @@ class DeviceConnectManager
                     }.exceptionOrNull()
                 closeMatchingSessions()
                 if (finalDeleteFailure != null) {
-                    runCatching { refreshPairedDevices() }
+                    val _ = runCatching { refreshPairedDevices() }
                     logError(
                         "Could not revoke local Device Connect grant for $deviceId: ${finalDeleteFailure.message}",
                         finalDeleteFailure,
@@ -555,7 +597,7 @@ class DeviceConnectManager
                         onChannel = { channel -> handleIncomingChannel(channel) },
                     )
                 } catch (e: Exception) {
-                    runCatching { srv.stop() }
+                    val _ = runCatching { srv.stop() }
                     logError("Server error: ${e.message}", e)
                     return -1
                 }
@@ -712,11 +754,17 @@ class DeviceConnectManager
                         logDebug("Discovery result for $advertisedName ignored: discovery is stale or Device Connect is off.")
                         return false
                     }
-                    discoveredEndpoints.discover(device)
                     val existing = peerById[device.deviceId]
+                    val paired = _state.value.pairedDevices.firstOrNull { it.deviceId == device.deviceId }
+                    if (
+                        existing == null && paired == null &&
+                        peerById.values.count { !isTrustedDiscoveryPeer(it) } >= MAX_DISCOVERED_PEERS
+                    ) {
+                        return false
+                    }
+                    discoveredEndpoints.discover(device)
                     val endpoint = discoveredEndpoints.first(device.deviceId) ?: device
                     val retainEndpoint = existing?.state?.isLiveConnectionState() == true
-                    val paired = _state.value.pairedDevices.firstOrNull { it.deviceId == device.deviceId }
                     val name =
                         paired
                             ?.deviceName
@@ -768,13 +816,13 @@ class DeviceConnectManager
         ) {
             stateMutex.withLock {
                 if (!_state.value.enabled || generation != discoveryGeneration) return
+                val current = peerById[device.deviceId] ?: return
                 discoveredEndpoints.lost(device)
-                val current = peerById[device.deviceId]
-                val updated = current?.let { peerAfterLostDeviceConnectEndpoint(it, device) }
+                val updated = peerAfterLostDeviceConnectEndpoint(current, device)
                 when {
                     updated == null -> {
                         val alternative = discoveredEndpoints.first(device.deviceId)
-                        if (alternative != null && current != null) {
+                        if (alternative != null) {
                             peerById[device.deviceId] =
                                 current.copy(
                                     host = alternative.host,
@@ -2316,7 +2364,7 @@ class DeviceConnectManager
             }
 
             private suspend fun rejectAndClose(reason: String) {
-                runCatching { sendEncrypted(DcMessageTypes.AUTH_RESULT, AuthResultPayload(false, reason)) }
+                val _ = runCatching { sendEncrypted(DcMessageTypes.AUTH_RESULT, AuthResultPayload(false, reason)) }
                 clearPairingRequest()
                 close()
             }
@@ -2347,7 +2395,7 @@ class DeviceConnectManager
                         channel.close()
                     } catch (_: Exception) {
                         collectJob?.cancel()
-                        runCatching { channel.close() }
+                        val _ = runCatching { channel.close() }
                     }
                 }
             }
@@ -2635,8 +2683,20 @@ class DeviceConnectManager
         }
 
         private fun rebuildPeers() {
+            var untrusted = 0
+            val peers = peerById.iterator()
+            while (peers.hasNext()) {
+                val peer = peers.next().value
+                if (!isTrustedDiscoveryPeer(peer) && ++untrusted > MAX_DISCOVERED_PEERS) peers.remove()
+            }
+            discoveredEndpoints.retain(peerById.keys)
             _state.value = _state.value.copy(peers = peerById.values.toList())
         }
+
+        private fun isTrustedDiscoveryPeer(peer: PeerDevice): Boolean =
+            peer.state.isLiveConnectionState() ||
+                _state.value.pairedDevices.any { it.deviceId == peer.id } ||
+                connections.values.any { it.device.id == peer.id && !it.closing }
 
         private fun autoConnectNowMs(): Long = autoConnectTimeSource.elapsedNow().inWholeMilliseconds
 
@@ -2729,14 +2789,18 @@ class DeviceConnectManager
         }
 
         suspend fun release() {
-            logInfo("Device Connect release started.")
-            lifecycleMutex.withLock { disposeLocked() }
-            logInfo("Device Connect release completed.")
-            remote.close()
-            scope.cancel()
+            lifecycleMutex.withLock {
+                if (!scope.isActive) return@withLock
+                logInfo("Device Connect release started.")
+                disposeLocked()
+                logInfo("Device Connect release completed.")
+                remote.close()
+                scope.cancel()
+            }
         }
 
         companion object {
+            internal val FIXED_SERVER_PORTS = 1024..65535
             const val SERVICE_TYPE = "_metrolist-connect._tcp."
             private const val PING_INTERVAL = 5_000L
             private const val AUTO_CONNECT_YIELD = 2_000L
@@ -2753,6 +2817,7 @@ class DeviceConnectManager
             private const val REJECT_PAIRING_REJECTED = "pairing-rejected"
             private const val REJECT_STORAGE_FAILED = "pairing-storage-failed"
             private const val MAX_CONNECTIONS = 8
+            private const val MAX_DISCOVERED_PEERS = 128
             private const val MAX_LOG_ENTRIES = 200
             private const val MAX_LOG_MESSAGE_CHARS = 4_096
             private const val MAX_LOG_CHARS = 64 * 1_024

@@ -9,6 +9,75 @@ import kotlin.test.assertTrue
 
 class MlxParserTest {
     @Test
+    fun sparseLimusicRomanizationKeepsLongLyricsReadable() {
+        val lines = (1..2499).joinToString(",") { """{"time_ms":${it * 1000},"text":"Line"}""" }
+        val response =
+            """
+            {"video_id":"J42CQsVbEGU","lines":[
+                $lines,{"time_ms":2500000,"text":"朝","romanized":"asa"}
+            ]}
+            """.trimIndent()
+        val mlx = requireNotNull(limusicToMlx(response, "J42CQsVbEGU", "Song", "Artist", false))
+        val parsed = MlxParser.parse(mlx).lines
+        assertEquals(2500, parsed.size)
+        assertEquals("asa", parsed.last().romanizedText)
+    }
+
+    @Test
+    fun limusicKeepsSyllableTimingAndSeparatesBackingVocalsForTheExactVideo() {
+        val response =
+            """
+            {
+              "video_id":"J42CQsVbEGU","revision":2,"origin":"community","authors":["alex","sam"],
+              "singers":{"v2":"Guest"},
+              "lines":[
+                {"time_ms":16977,"end_time_ms":18821,"agent":"v2","text":"Good morning Echo","words":[
+                  {"text":"Good ","start_ms":16977,"end_ms":17194},
+                  {"text":"morn","start_ms":17327,"end_ms":17577},
+                  {"text":"ing","start_ms":17577,"end_ms":18821},
+                  {"text":"Echo","start_ms":17113,"end_ms":17930,"bg":true}
+                ]},
+                {"time_ms":19600,"agent":"v2","text":"Next line"},
+                {"time_ms":19600,"agent":"v1","text":"朝","romanized":"asa"},
+                {"time_ms":101484,"end_time_ms":103997,"agent":"v1","text":"난 사탕을 Baby (Baby)","words":[
+                  {"text":"난 ","start_ms":101484,"end_ms":101673},
+                  {"text":"사탕을 ","start_ms":101673,"end_ms":102280},
+                  {"text":"Baby ","start_ms":102847,"end_ms":103609},
+                  {"text":"(Baby)","start_ms":103414,"end_ms":103997,"bg":true}
+                ],"romanized":"nan sa tang eul Baby (Baby)","romanized_words":[
+                  {"text":"nan ","start_ms":101484,"end_ms":101673},
+                  {"text":"sa tang eul ","start_ms":101673,"end_ms":102280},
+                  {"text":"Baby ","start_ms":102847,"end_ms":103609},
+                  {"text":"(Baby)","start_ms":103414,"end_ms":103997,"bg":true}
+                ]}
+              ]
+            }
+            """.trimIndent()
+        assertNull(limusicToMlx(response, "otherVideo1", "Song", "Artist", true))
+        val mlx = requireNotNull(limusicToMlx(response, "J42CQsVbEGU", "Song", "Artist", true))
+        val document = MlxParser.parse(mlx)
+        assertTrue(document.meta.ignoreRetiming)
+        assertEquals("alex, sam", document.meta.lyricsCurator)
+        assertEquals("Guest", document.agents["v2"]?.name)
+        val first = document.lines.first()
+        assertEquals("v2", first.agent)
+        assertEquals("Good morning", first.text)
+        assertEquals("Echo", first.backgroundText)
+        val words = requireNotNull(first.words)
+        assertEquals(17.194, words.first().endTime)
+        assertEquals(17.327, words[1].startTime)
+        assertTrue(words.last().isBackground)
+        assertEquals(19_600L, document.lines[2].time)
+        assertEquals("v1", document.lines[2].agent)
+        assertEquals(listOf(null, null, "asa", "nan sa tang eul Baby"), document.lines.map { it.romanizedText })
+        val romanWords = requireNotNull(document.lines.last().romanizedWords)
+        assertEquals(listOf("nan", "sa tang eul", "Baby", "(Baby)"), romanWords.map { it.text.trim() })
+        assertEquals(101.673, romanWords[1].startTime)
+        assertEquals(102.28, romanWords[1].endTime)
+        assertTrue(romanWords.last().isBackground)
+    }
+
+    @Test
     fun rejectsKugouChineseTranslationInRomanizationWithoutChangingOtherFields() {
         for (translation in listOf("你好", "Hello 世界", "\uD840\uDC00", "\uFA11")) {
             val mlx =

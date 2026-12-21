@@ -12,13 +12,25 @@ Android keeps readable cached and downloaded audio playable when the optional la
 
 ## Pre-cache
 
-Pre-cache resolves upcoming tracks without taking playback ownership. Preserve queue occurrence identity, cancellation and the configured storage limit. A track change or reordered queue must not publish an obsolete next-track result.
+Pre-cache resolves up to two upcoming audio tracks without taking playback ownership and populates the temporary playback capture directory after 1.5 seconds of playback. On Android and desktop, pre-cache fetches only the first 1 MiB of those tracks' direct streams and skips SABR streams, so skipped tracks cost little data. On Android, a direct-stream track completes once it plays past one-third. Desktop persistent song caching is on by default, and a one-time settings migration turns it on for existing installs. On desktop, the active direct stream completes after 5 seconds (or one-third of shorter tracks); temporary session captures stay capped at 64 MiB while persistent song caching is off, trim back to that cap if persistent caching is turned off, and clear on exit or when the cache limit is zero. Completed captures play directly from leased local files both online and offline under the `AUTOMATIC` and `SABR_FIRST` client modes, bypass when a specific playback client is forced in developer tools, and promote into the persistent song cache only when played and persistent caching is enabled. Preserve queue occurrence identity, cancellation and the configured storage limit. A track change or reordered queue must not publish an obsolete next-track result.
 
-Android's **Cache whole song while playing** setting fetches the missing ranges of the current direct-stream capture once playback runs, in the stream's range chunks as playback does, so the song reaches the song cache before it ends. It stops on a track change, while offline and when clearing the cache discards the capture. Changing the cache limit keeps the captures that fit the new limit and lets caching under way finish, so the song that plays keeps filling and reaches the cache. Muxed video files and SABR streams are unchanged. In audio mode the buffered part of the seek bar shows how far the song can play without the network: the player's time-based buffer, or all of it once the capture is complete and for cached and downloaded audio. A partial capture does not extend it, because its ranges need not be contiguous and bytes do not map to playback time for variable-bitrate audio. Every seek bar style except Default draws it, as does the Vintage mini player. Default stays the stock Material 3 slider; Standard with buffer is that slider with the buffered part shaded in its own colors.
+While the song cache is enabled, Android fetches the missing ranges of the current direct-stream capture once playback passes one-third of the song's duration, in the stream's range chunks as playback does, so the song reaches the song cache before it ends while avoiding wasted caching on early skips. It stops on a track change, while offline and when clearing the cache discards the capture. Changing the cache limit keeps the captures that fit the new limit and lets caching under way finish, so the song that plays keeps filling and reaches the cache. Muxed video files and SABR streams are unchanged. In audio mode the buffered part of the seek bar shows how far the song can play without the network: the player's time-based buffer, or all of it once the capture is complete and for cached and downloaded audio. A partial capture does not extend it, because its ranges need not be contiguous and bytes do not map to playback time for variable-bitrate audio. Every seek bar style except Default draws it, as does the Vintage mini player. Default stays the stock Material 3 slider; Standard with buffer is that slider with the buffered part shaded in its own colors.
 
 ## Downloads
 
 Restore download queues before accepting mutations or draining work. Retain completed files when a later transfer or metadata write fails. Preserve existing destinations during replacement and migration. Reconcile missing files without replacing complete remote playlist membership with an offline snapshot.
+
+Android downloads allow up to three resource attempts. HTTP rejections reach the stream resolver so it can exclude failed profiles and refresh rejected attestation. SABR downloads on Android and desktop use playback's attestation-rejection handler and invalidate attestation before returning a rejection to the retry loop. After a web-token rejection, Android retries use automatic client selection so tokenless audio remains reachable.
+
+Android retries cancellation from an individual stream request while the download worker remains active. Exhausted attempts mark the song failed and let the queue continue. Pause and Cancel also interrupt pending stream resolution. The application event log records download starts and failures.
+
+Playlist download subscriptions and download queues stay on each device. Restoring an older backup ignores its subscriptions and keeps any already on the destination.
+
+The "Keep playlists downloaded" switch is off by default and stays on each device. Tapping Download queues the current songs. On Android and iOS, a manual download can use saved tracks when the remote playlist fails to load. Turning the switch on downloads missing songs from previously downloaded playlists and keeps up with later additions. If a playlist refresh fails, remote additions wait for the next successful refresh. Turning the switch off leaves downloaded files and queued requests in place. Auto download on like and Auto download saved albums and playlists work independently.
+
+On Android, Cancel all in the notification or download queue stops pending downloads and their playlist subscriptions. The queue asks for confirmation first. Dismissing the dialog leaves the queue running. Stop downloading in a partially downloaded playlist keeps completed files and requests shared with other playlists or queued separately. Requests saved before the app recorded their source are treated as separate downloads.
+
+Android remembers which playlists requested a failed song across later download batches. Earlier failures stay out of the current progress and notification counts. If another playlist retries the song, stopping that playlist leaves the original request intact.
 
 Desktop saves audio before fetching optional artwork. If saving the artwork path fails with an I/O error, it logs a warning, retains the completed audio and its previous catalog entry, and attempts to delete the unreferenced thumbnail. Cancellation still stops enrichment and runs its cleanup.
 
@@ -30,7 +42,9 @@ Desktop saves pending song requests before starting transfers. On restart, inter
 
 If the desktop queue JSON is malformed, the app preserves it as a unique `download-queue-unreadable-*.json` file beside the queue and logs the filename before starting a fresh queue. Failed reads or failed preservation still block queue changes.
 
-Android song-mode playback, preloading and returning from video mode keep the selected recording when its downloaded audio is available. Streamed video audio in the playback cache can still resolve a studio counterpart online, with the cache retained as a fallback.
+If desktop cannot decode `downloads.json`, it saves the original bytes beside the catalog as `downloads-unreadable-*.json` before rewriting it. A retry reuses a byte-for-byte match. Recovery skips invalid records and keeps complete entries up to the first syntax error. It leaves audio files untouched. If the catalog cannot be read or backed up, changes stay blocked until a retry succeeds. The first successful load checks which songs already have audio so queued requests can skip them.
+
+Android song-mode playback, preloading and returning from video mode keep the selected recording when its cached or downloaded audio is available, skipping the online counterpart lookup so cached playback starts immediately. Users can still switch between Video and Song mode manually.
 
 Android and desktop downloaded collections can filter by a library playlist before search and sorting. Selection, playback and removal operate on visible results. Playlist download state uses stored membership, including entries the user has not opened in the current session.
 
@@ -76,8 +90,6 @@ Desktop stores media in `animated_artwork_cache` under its data directory and us
 
 Finite MP4/WebM files and supported finite HLS playlists have a 32 MiB per-file limit and a 15-second transfer deadline. Live, encrypted, discontinuous and cross-origin playlists keep native URL playback. Active snapshots survive cache clearing until their last reader closes. Session files remain temporary when retention is disabled.
 
-## Verification
-
-Run affected [platform checks](checks.md#platform-checks). Use disposable storage to check cold-cache completion, seeks, crossfades, cache clear during capture, low disk space, failed migration and each download destination. On iOS, check that throttled capture does not block unrelated playback or republish after clear.
+## Desktop auto-download
 
 On desktop, Auto download saved albums and playlists starts downloads only after saving succeeds. Albums finish loading their remaining tracks first. Playlists use complete stored membership or load all pages, and downloads continue after leaving the collection page. Unavailable and blocked songs are filtered through the normal download path.

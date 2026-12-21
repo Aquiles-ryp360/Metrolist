@@ -3,7 +3,7 @@
  * Licensed under GPL-3.0 | See git history for contributors
  */
 
-@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalComposeUiApi::class)
 
 package com.metrolist.desktop.ui.components
 
@@ -13,15 +13,19 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -31,6 +35,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.window.WindowDraggableArea
@@ -42,26 +47,46 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderColors
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.structuralEqualityPolicy
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.onPointerEvent
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
@@ -78,15 +103,20 @@ import com.metrolist.desktop.state.app.UiState
 import com.metrolist.desktop.state.content.ArtistState
 import com.metrolist.desktop.state.content.PlaylistAlbumState
 import com.metrolist.desktop.state.playback.ListenTogetherState
+import com.metrolist.desktop.state.playback.LyricsState
 import com.metrolist.desktop.state.playback.PlayerState
 import com.metrolist.desktop.ui.DesktopDensityProvider
 import com.metrolist.desktop.ui.theme.MetrolistTheme
 import com.metrolist.desktop.utils.ComposeTrayManager
+import com.metrolist.desktop.utils.WaylandScale
 import com.metrolist.desktop.utils.WindowDragHandle
 import com.metrolist.desktop.window.DesktopWindow
 import com.metrolist.desktop.window.WindowVisibility
 import com.metrolist.desktop.window.WindowsMiniPlayerWindowFrame
 import com.metrolist.desktop.window.asComposeFrameWindowScope
+import com.metrolist.desktop.window.hyprlandCommandSocket
+import com.metrolist.desktop.window.pinHyprlandMiniplayer
+import com.metrolist.shared.api.lyrics.LyricsUtils
 import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.cd_playback_position
 import com.metrolist.shared.generated.resources.close_miniplayer
@@ -94,37 +124,83 @@ import com.metrolist.shared.generated.resources.enter_focus_mode
 import com.metrolist.shared.generated.resources.exit_focus_mode
 import com.metrolist.shared.generated.resources.loading
 import com.metrolist.shared.generated.resources.miniplayer
+import com.metrolist.shared.generated.resources.mute
 import com.metrolist.shared.generated.resources.next
 import com.metrolist.shared.generated.resources.no_track_playing
 import com.metrolist.shared.generated.resources.pause
 import com.metrolist.shared.generated.resources.play
 import com.metrolist.shared.generated.resources.previous
+import com.metrolist.shared.generated.resources.unmute
+import com.metrolist.shared.generated.resources.volume
 import com.metrolist.shared.model.isLive
 import com.metrolist.shared.model.previewThumbnailUrl
 import com.metrolist.shared.settings.PlayerBackgroundStyle
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.ui.components.ArtistSubtitle
 import com.metrolist.shared.ui.components.MetadataLink
+import com.metrolist.shared.ui.components.lyrics.contextLyricsText
+import com.metrolist.shared.ui.components.lyrics.rememberLyricsLineSyncState
 import com.metrolist.shared.ui.components.playbackMarquee
+import com.metrolist.shared.ui.components.sliders.MetroProgressTransitionState
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.utils.ArtworkBlurStyle
+import com.metrolist.shared.ui.utils.DragScrollableColumn
 import com.metrolist.shared.utils.OsUtil
+import com.metrolist.shared.youtube.playback.PlaybackNetworkStateStore
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
+import java.awt.Cursor
 import kotlin.math.abs
 import kotlin.time.Duration.Companion.milliseconds
+
+private val miniplayerDefaultSize = DpSize(420.dp, 160.dp)
+private val miniplayerLyricsHeight = 240.dp
 
 @Composable
 fun MiniplayerWindow() {
     if (!PlayerState.showMiniplayer) return
 
+    val miniplayerTitle = stringResource(Res.string.miniplayer)
+    val pinOnOpen = remember { Settings.shared.pinMiniplayerOnHyprland }
+    val hyprlandSocket = remember { hyprlandCommandSocket() }
+    if (pinOnOpen && hyprlandSocket != null) {
+        LaunchedEffect(hyprlandSocket, miniplayerTitle) {
+            pinHyprlandMiniplayer(hyprlandSocket, miniplayerTitle)
+        }
+    }
+
     val isFocusMode = PlayerState.miniplayerFocusMode
+    val showLyricsOnPlayer = Settings.shared.showLyricsOnPlayer
     val windowSize =
         when {
             isFocusMode -> DpSize(300.dp, 300.dp)
-            Settings.shared.showLyricsOnPlayer -> DpSize(420.dp, 240.dp)
-            else -> DpSize(420.dp, 160.dp)
+            showLyricsOnPlayer -> DpSize(miniplayerDefaultSize.width, miniplayerLyricsHeight)
+            else -> miniplayerDefaultSize
         }
+    // Keep the native window fixed so tiling window managers still open it as a floating window.
+    val canResize = OsUtil.isLinux && !isFocusMode
+    var preferredSize by remember { mutableStateOf<DpSize?>(null) }
+    var manuallyResizedWithLyrics by remember(showLyricsOnPlayer) { mutableStateOf(false) }
+    var lyricBounds by remember { mutableStateOf<Rect?>(null) }
+    if (canResize && showLyricsOnPlayer) {
+        val track = PlayerState.currentTrack
+        val network by PlaybackNetworkStateStore.state.collectAsState()
+        LaunchedEffect(
+            track?.id,
+            LyricsState.providerSearch,
+            PlayerState.isSubtitleActive,
+            Settings.shared.lyricsProviderOrder,
+            Settings.shared.lyricsEnabledProviders,
+            Settings.shared.lyricsYoutubeCaptionsEnabled,
+            Settings.shared.preferWordSyncedLyrics,
+            network.connected,
+        ) {
+            track?.let { LyricsState.fetchMiniplayerLyrics(it, cacheOnly = !network.connected) }
+        }
+    }
     val windowState =
         remember {
             WindowState(
@@ -139,7 +215,7 @@ fun MiniplayerWindow() {
 
     DesktopWindow(
         onCloseRequest = { PlayerState.showMiniplayer = false },
-        title = stringResource(Res.string.miniplayer),
+        title = miniplayerTitle,
         resizable = false,
         visible = true,
         undecorated = !OsUtil.isWindows,
@@ -148,11 +224,26 @@ fun MiniplayerWindow() {
         alwaysOnTop = true,
     ) {
         val windowDensity = LocalDensity.current.density
+        val frame = awtFrame
+        val correctHyprlandFrame =
+            frame != null && OsUtil.isLinux && WaylandScale.isWayland() &&
+                !Settings.shared.disableWaylandScaleFix && WaylandScale.isHyprland()
         MetrolistTheme {
-            DesktopDensityProvider {
-                val scale = LocalDensity.current.density / windowDensity
-                LaunchedEffect(windowSize, scale) {
-                    windowState.size = DpSize(windowSize.width * scale, windowSize.height * scale)
+            DesktopDensityProvider(useWindowOriginForScale = correctHyprlandFrame) {
+                val scale = LocalDensity.current.density
+                val awtTransform = if (correctHyprlandFrame) frame?.graphicsConfiguration?.defaultTransform else null
+                val scaleX = scale / (awtTransform?.scaleX?.toFloat() ?: windowDensity)
+                val scaleY = scale / (awtTransform?.scaleY?.toFloat() ?: windowDensity)
+                val size =
+                    preferredSize?.takeIf { canResize }?.let {
+                        if (showLyricsOnPlayer && !manuallyResizedWithLyrics) {
+                            DpSize(it.width, it.height.coerceAtLeast(miniplayerLyricsHeight))
+                        } else {
+                            it
+                        }
+                    } ?: windowSize
+                LaunchedEffect(size, scaleX, scaleY) {
+                    windowState.size = DpSize(size.width * scaleX, size.height * scaleY)
                 }
                 WindowVisibility(this@DesktopWindow, windowState) {
                     val composeFrameScope = asComposeFrameWindowScope()
@@ -177,11 +268,37 @@ fun MiniplayerWindow() {
                     } else {
                         val colorScheme = MaterialTheme.colorScheme
 
-                        WindowDragHandle(isMaximized = false, onRestoreFromMaximized = {}) {
-                            if (isFocusMode) {
-                                FocusModeMiniplayer(colorScheme, isNightMode, transparentWindow)
-                            } else {
-                                StandardMiniplayer(colorScheme, isNightMode, transparentWindow)
+                        Box(Modifier.fillMaxSize()) {
+                            WindowDragHandle(
+                                isMaximized = false,
+                                onRestoreFromMaximized = {},
+                                canStartDrag = { position -> lyricBounds?.contains(position) != true },
+                            ) {
+                                if (isFocusMode) {
+                                    FocusModeMiniplayer(colorScheme, isNightMode, transparentWindow)
+                                } else {
+                                    StandardMiniplayer(
+                                        colorScheme,
+                                        isNightMode,
+                                        transparentWindow,
+                                        adaptive =
+                                            canResize &&
+                                                (size.width < miniplayerDefaultSize.width || size.height < miniplayerDefaultSize.height),
+                                        onLyricBoundsChanged = { lyricBounds = it },
+                                    )
+                                }
+                            }
+                            if (canResize) {
+                                MiniplayerResizeGrip(
+                                    size = size,
+                                    onResize = { newSize, changesHeight ->
+                                        val height =
+                                            if (changesHeight) newSize.height else preferredSize?.height ?: miniplayerDefaultSize.height
+                                        preferredSize = DpSize(newSize.width, height)
+                                        if (showLyricsOnPlayer && changesHeight) manuallyResizedWithLyrics = true
+                                    },
+                                    modifier = Modifier.align(AbsoluteAlignment.BottomRight),
+                                )
                             }
                         }
                     }
@@ -192,10 +309,56 @@ fun MiniplayerWindow() {
 }
 
 @Composable
+private fun MiniplayerResizeGrip(
+    size: DpSize,
+    onResize: (size: DpSize, changesHeight: Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val currentSize by rememberUpdatedState(size)
+    val currentOnResize by rememberUpdatedState(onResize)
+    val color = MaterialTheme.colorScheme.onSurfaceVariant
+    val cursor = remember { PointerIcon(Cursor.getPredefinedCursor(Cursor.SE_RESIZE_CURSOR)) }
+    Canvas(
+        modifier
+            .size(20.dp)
+            .pointerHoverIcon(cursor)
+            .pointerInput(Unit) {
+                var start = DpSize.Zero
+                var delta = Offset.Zero
+                var changesHeight = false
+                detectDragGestures(
+                    onDragStart = {
+                        start = currentSize
+                        delta = Offset.Zero
+                        changesHeight = false
+                    },
+                ) { change, amount ->
+                    change.consume()
+                    delta += amount
+                    val height = (start.height + delta.y.toDp()).coerceAtLeast(110.dp)
+                    changesHeight = changesHeight || height != start.height
+                    currentOnResize(
+                        DpSize((start.width + delta.x.toDp()).coerceAtLeast(230.dp), height),
+                        changesHeight,
+                    )
+                }
+            },
+    ) {
+        for (inset in listOf(8.dp.toPx(), 13.dp.toPx())) {
+            val edge = this.size.width - 4.dp.toPx()
+            val corner = this.size.width - inset
+            drawLine(color, Offset(corner, edge), Offset(edge, corner), strokeWidth = 1.dp.toPx())
+        }
+    }
+}
+
+@Composable
 private fun StandardMiniplayer(
     colorScheme: ColorScheme,
     isNightMode: Boolean,
     transparentWindow: Boolean,
+    adaptive: Boolean = false,
+    onLyricBoundsChanged: (Rect?) -> Unit = {},
 ) {
     val isListenTogetherGuest = ListenTogetherState.isListenTogetherGuest()
     Surface(
@@ -207,7 +370,7 @@ private fun StandardMiniplayer(
         border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.3f)),
         tonalElevation = 0.dp,
     ) {
-        Box(
+        BoxWithConstraints(
             modifier =
                 Modifier
                     .fillMaxSize()
@@ -215,6 +378,11 @@ private fun StandardMiniplayer(
                     .padding(8.dp),
             contentAlignment = Alignment.Center,
         ) {
+            val showArtwork = !adaptive || (maxWidth >= 350.dp && maxHeight >= 90.dp)
+            val showProgress = !adaptive || maxHeight >= 138.dp
+            val showMetadata = !adaptive || (maxWidth >= 350.dp && maxHeight >= 148.dp)
+            val showLyrics = Settings.shared.showLyricsOnPlayer && (!OsUtil.isLinux || maxHeight >= 210.dp)
+
             if (!OsUtil.isLinux) {
                 if (Settings.shared.playerBackgroundStyle == PlayerBackgroundStyle.BLURRED_ARTWORK) {
                     AsyncImage(
@@ -253,15 +421,17 @@ private fun StandardMiniplayer(
                         .padding(start = 16.dp, end = 16.dp, top = 8.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    AsyncImage(
-                        url = PlayerState.currentArtworkUrl ?: "",
-                        artworkPreview = PlayerState.artworkPreview,
-                        modifier = Modifier.songThumbSize(PlayerState.currentTrack, 80.dp).clip(RoundedCornerShape(4.dp)),
-                        shape = RoundedCornerShape(4.dp),
-                        contentScale = if (Settings.shared.cropAlbumArt) ContentScale.Crop else ContentScale.Fit,
-                    )
+                    if (showArtwork) {
+                        AsyncImage(
+                            url = PlayerState.currentArtworkUrl ?: "",
+                            artworkPreview = PlayerState.artworkPreview,
+                            modifier = Modifier.songThumbSize(PlayerState.currentTrack, 80.dp).clip(RoundedCornerShape(4.dp)),
+                            shape = RoundedCornerShape(4.dp),
+                            contentScale = if (Settings.shared.cropAlbumArt) ContentScale.Crop else ContentScale.Fit,
+                        )
 
-                    Spacer(Modifier.width(16.dp))
+                        Spacer(Modifier.width(16.dp))
+                    }
 
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
@@ -282,43 +452,19 @@ private fun StandardMiniplayer(
                                     ),
                         )
 
-                        Row(
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(end = 84.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            val artists = PlayerState.currentTrack?.artists ?: emptyList()
-                            ArtistSubtitle(
-                                artists = artists,
-                                onArtistClick = { artistId ->
-                                    ArtistState.fetchArtistData(artistId)
-                                    ComposeTrayManager.showWindow()
-                                },
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = colorScheme.onSurfaceVariant,
+                        if (showMetadata) {
+                            Row(
                                 modifier =
                                     Modifier
-                                        .weight(1f, fill = false)
-                                        .playbackMarquee(
-                                            iterations = 1,
-                                            initialDelayMillis = 10000,
-                                            velocity = 30.dp,
-                                        ),
-                            )
-                            val album = PlayerState.currentTrack?.album
-                            if (album != null && album.name.isNotBlank()) {
-                                Text(
-                                    " • ",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = colorScheme.onSurfaceVariant,
-                                )
-                                MetadataLink(
-                                    text = album.name,
-                                    id = album.id,
-                                    onClick = { albumId ->
-                                        PlaylistAlbumState.fetchAlbumData(albumId)
+                                        .fillMaxWidth()
+                                        .padding(end = 84.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                val artists = PlayerState.currentTrack?.artists ?: emptyList()
+                                ArtistSubtitle(
+                                    artists = artists,
+                                    onArtistClick = { artistId ->
+                                        ArtistState.fetchArtistData(artistId)
                                         ComposeTrayManager.showWindow()
                                     },
                                     style = MaterialTheme.typography.bodyMedium,
@@ -332,18 +478,52 @@ private fun StandardMiniplayer(
                                                 velocity = 30.dp,
                                             ),
                                 )
+                                val album = PlayerState.currentTrack?.album
+                                if (album != null && album.name.isNotBlank()) {
+                                    Text(
+                                        " • ",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = colorScheme.onSurfaceVariant,
+                                    )
+                                    MetadataLink(
+                                        text = album.name,
+                                        id = album.id,
+                                        onClick = { albumId ->
+                                            PlaylistAlbumState.fetchAlbumData(albumId)
+                                            ComposeTrayManager.showWindow()
+                                        },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = colorScheme.onSurfaceVariant,
+                                        modifier =
+                                            Modifier
+                                                .weight(1f, fill = false)
+                                                .playbackMarquee(
+                                                    iterations = 1,
+                                                    initialDelayMillis = 10000,
+                                                    velocity = 30.dp,
+                                                ),
+                                    )
+                                }
                             }
                         }
 
-                        if (!isListenTogetherGuest) {
-                            Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(if (adaptive && !showMetadata) 16.dp else 8.dp))
 
-                            PlaybackControls(colorScheme)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (!isListenTogetherGuest) {
+                                PlaybackControls(colorScheme)
+                                Spacer(Modifier.width(8.dp))
+                            }
+                            MiniplayerVolume(
+                                iconTint = colorScheme.onSurfaceVariant,
+                                sliderColors = SliderDefaults.colors(),
+                                modifier = Modifier.weight(1f),
+                            )
                         }
                     }
                 }
 
-                if (Settings.shared.showLyricsOnPlayer) {
+                if (showLyrics && !OsUtil.isLinux) {
                     Box(
                         modifier = Modifier.fillMaxWidth().weight(1f),
                         contentAlignment = Alignment.Center,
@@ -352,14 +532,23 @@ private fun StandardMiniplayer(
                     }
                 }
 
-                MiniplayerProgress(
-                    colorScheme = colorScheme,
-                    enabled = !isListenTogetherGuest,
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .height(48.dp),
-                )
+                if (showProgress) {
+                    MiniplayerProgress(
+                        colorScheme = colorScheme,
+                        enabled = !isListenTogetherGuest,
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .height(48.dp),
+                    )
+                }
+
+                if (showLyrics && OsUtil.isLinux) {
+                    MiniplayerLyrics(
+                        onBoundsChanged = onLyricBoundsChanged,
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                    )
+                }
             }
 
             Row(
@@ -389,6 +578,97 @@ private fun StandardMiniplayer(
                         modifier = Modifier.size(16.dp),
                         tint = colorScheme.onSurfaceVariant,
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MiniplayerLyrics(
+    onBoundsChanged: (Rect?) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val trackId = PlayerState.currentTrack?.id
+    val lyrics = LyricsState.currentLyricsEntries.takeIf { trackId != null && trackId == LyricsState.currentLyricsSongId }.orEmpty()
+    if (lyrics.isEmpty()) return
+    val hasTiming = remember(lyrics) { LyricsUtils.hasPlaybackTiming(lyrics) }
+    val currentOnBoundsChanged by rememberUpdatedState(onBoundsChanged)
+    DisposableEffect(Unit) {
+        onDispose { currentOnBoundsChanged(null) }
+    }
+    BoxWithConstraints(
+        modifier = modifier.onGloballyPositioned { currentOnBoundsChanged(it.boundsInWindow()) },
+        contentAlignment = Alignment.Center,
+    ) {
+        val castFlags =
+            remember {
+                PlayerState.castManager.state
+                    .map { it.isConnected to it.isBuffering }
+                    .distinctUntilChanged()
+            }
+        val castState = PlayerState.castManager.state.value
+        val castStatus by castFlags.collectAsState(castState.isConnected to castState.isBuffering)
+        val playbackSpeed by PlayerState.player.playbackSpeed.collectAsState()
+        val lineSync =
+            rememberLyricsLineSyncState(
+                lyrics = lyrics,
+                currentPositionFlow = PlayerState.playbackPosition,
+                positionReader = PlayerState::currentMediaPositionMs,
+                playbackSpeed = playbackSpeed,
+                isPlaying = PlayerState.isPlaying,
+                songId = trackId,
+                timingOffsetMs = LyricsState.currentLyricsOffsetMs,
+                isCasting = castStatus.first,
+                isBuffering = castStatus.second,
+            )
+        val lines = lineSync.lines
+        val activeIndex by remember(lineSync) {
+            derivedStateOf(structuralEqualityPolicy()) { lineSync.activeLineIndices.lastOrNull() ?: -1 }
+        }
+        if (hasTiming && maxHeight < 72.dp) {
+            val compactIndex by remember(lineSync) {
+                derivedStateOf(structuralEqualityPolicy()) {
+                    if (lineSync.gapRange != null) -1 else lineSync.displayedLineIndex
+                }
+            }
+            lines.getOrNull(compactIndex)?.let { line ->
+                Text(
+                    text = contextLyricsText(line),
+                    modifier = Modifier.fillMaxWidth(),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = LyricsUtils.textAlignment(Settings.shared.activeLyricsTextPosition),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        } else {
+            key(trackId) {
+                val listState = rememberLazyListState()
+                val autoScroll = Settings.shared.lyricsAutoScroll
+                LaunchedEffect(lines, activeIndex, autoScroll) {
+                    if (autoScroll && activeIndex >= 0 && !listState.isScrollInProgress) {
+                        listState.scrollToItem(activeIndex, -listState.layoutInfo.viewportSize.height / 3)
+                    }
+                }
+                DragScrollableColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    state = listState,
+                    contentPadding = PaddingValues(vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    items(lines.size) { index ->
+                        val active = index == activeIndex
+                        Text(
+                            text = contextLyricsText(lines[index]),
+                            modifier = Modifier.fillMaxWidth(),
+                            textAlign = LyricsUtils.textAlignment(Settings.shared.lyricsTextPosition),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                        )
+                    }
                 }
             }
         }
@@ -602,6 +882,19 @@ private fun FocusModeMiniplayer(
                                 }
                             }
                         }
+
+                        Spacer(Modifier.height(8.dp))
+
+                        MiniplayerVolume(
+                            iconTint = Color.White,
+                            sliderColors =
+                                SliderDefaults.colors(
+                                    thumbColor = Color.White,
+                                    activeTrackColor = Color.White,
+                                    inactiveTrackColor = Color.White.copy(alpha = 0.3f),
+                                ),
+                            modifier = Modifier.width(200.dp),
+                        )
                     }
 
                     MiniplayerProgress(
@@ -733,6 +1026,87 @@ private fun PlaybackControls(colorScheme: ColorScheme) {
 }
 
 @Composable
+private fun MiniplayerVolume(
+    iconTint: Color,
+    sliderColors: SliderColors,
+    modifier: Modifier = Modifier,
+) {
+    val volume = PlayerState.volume
+    val volumeLabel = stringResource(Res.string.volume)
+    val sliderInteraction = remember { MutableInteractionSource() }
+    val sliderState = rememberSliderState(value = volume)
+    sliderState.value = volume
+    BoxWithConstraints(
+        modifier.onPointerEvent(PointerEventType.Scroll) { event ->
+            val delta =
+                event.changes
+                    .firstOrNull()
+                    ?.scrollDelta
+                    ?.y ?: 0f
+            PlayerState.setVolumeLevel(PlayerState.volume - delta * 0.05f)
+            event.changes.forEach { it.consume() }
+        },
+    ) {
+        // Narrow Linux windows can leave no room beside the playback controls.
+        if (maxWidth < 32.dp) return@BoxWithConstraints
+        val showSlider = maxWidth >= 80.dp
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(
+                onClick = {
+                    if (volume > 0f) {
+                        PlayerState.previousVolume = volume
+                        PlayerState.setVolumeLevel(0f)
+                    } else {
+                        PlayerState.setVolumeLevel(PlayerState.previousVolume)
+                    }
+                },
+                modifier = Modifier.size(32.dp),
+                shapes = IconButtonDefaults.shapes(),
+            ) {
+                Icon(
+                    when {
+                        volume > 0.66f -> MetrolistIcons.AutoMirrored.Filled.VolumeUp
+                        volume > 0f -> MetrolistIcons.AutoMirrored.Filled.VolumeDown
+                        else -> MetrolistIcons.AutoMirrored.Filled.VolumeOff
+                    },
+                    stringResource(if (volume > 0f) Res.string.mute else Res.string.unmute),
+                    modifier = Modifier.size(18.dp),
+                    tint = iconTint,
+                )
+            }
+            if (showSlider) {
+                Slider(
+                    state = sliderState,
+                    onValueChange = PlayerState::setVolumeLevel,
+                    colors = sliderColors,
+                    interactionSource = sliderInteraction,
+                    thumb = {
+                        SliderDefaults.Thumb(
+                            interactionSource = sliderInteraction,
+                            colors = sliderColors,
+                            thumbSize = DpSize(4.dp, 20.dp),
+                        )
+                    },
+                    track = {
+                        SliderDefaults.Track(
+                            sliderState = it,
+                            modifier = Modifier.height(6.dp),
+                            colors = sliderColors,
+                            drawStopIndicator = null,
+                        )
+                    },
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .height(32.dp)
+                            .semantics { contentDescription = volumeLabel },
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun MiniplayerProgress(
     colorScheme: ColorScheme,
     enabled: Boolean,
@@ -745,58 +1119,65 @@ private fun MiniplayerProgress(
     val smoothPosition = rememberPlayerProgressPosition(playerDuration, sliderWidthPx, isLive)
     // Read the initial slider value without subscribing this row to position samples.
     val sampledProgress = if (playerDuration > 0L) PlayerState.playbackPosition.value.toFloat() / playerDuration else 0f
-    var isDragging by remember { mutableStateOf(false) }
+    val isDragging = remember { mutableStateOf(false) }
     var pendingSeekTargetMs by remember { mutableStateOf<Long?>(null) }
     var dragStartPosMs by remember { mutableLongStateOf(-1L) }
-    var sliderValue by remember { mutableFloatStateOf(0f) }
+    val sliderValue = remember { mutableFloatStateOf(0f) }
     val playbackPositionDescription = stringResource(Res.string.cd_playback_position)
 
     LaunchedEffect(pendingSeekTargetMs) {
-        if (pendingSeekTargetMs != null) {
-            delay(1200.milliseconds)
-            pendingSeekTargetMs = null
-        }
-    }
-
-    LaunchedEffect(isDragging, pendingSeekTargetMs, dragStartPosMs) {
-        if (isDragging) return@LaunchedEffect
         val targetMs = pendingSeekTargetMs ?: return@LaunchedEffect
-        PlayerState.playbackPosition.collect { sample ->
-            if (sample != dragStartPosMs && abs(sample - targetMs) < 2000L) {
+        val timeout =
+            launch {
+                delay(1200.milliseconds)
                 pendingSeekTargetMs = null
             }
+        try {
+            PlayerState.playbackPosition.collect { sample ->
+                if (!isDragging.value && sample != dragStartPosMs && abs(sample - targetMs) < 2000L) {
+                    pendingSeekTargetMs = null
+                }
+            }
+        } finally {
+            timeout.cancel()
         }
     }
+    val metroTransitionState = remember { MetroProgressTransitionState() }
+    val currentOccurrenceId = PlayerState.currentTrackOccurrenceId
     if (isLive) {
         LiveProgressBar(
             modifier = modifier,
             color = colorScheme.primary,
+            songId = currentOccurrenceId,
+            metroTransitionState = metroTransitionState,
         )
     } else {
         PlayerSlider(
-            value = if (isDragging || pendingSeekTargetMs != null) sliderValue else sampledProgress.coerceIn(0f, 1f),
+            songId = currentOccurrenceId,
+            metroTransitionState = metroTransitionState,
+            value = sampledProgress.coerceIn(0f, 1f),
             valueProvider = {
                 when {
-                    isDragging || pendingSeekTargetMs != null -> sliderValue
+                    isDragging.value || pendingSeekTargetMs != null -> sliderValue.floatValue
                     playerDuration > 0L -> (smoothPosition.longValue.toFloat() / playerDuration).coerceIn(0f, 1f)
                     else -> 0f
                 }
             },
             onValueChange = {
                 if (canSeek) {
-                    if (!isDragging) {
-                        isDragging = true
+                    if (!isDragging.value) {
+                        isDragging.value = true
                         dragStartPosMs = PlayerState.playbackPosition.value
                     }
                     pendingSeekTargetMs = null
-                    sliderValue = it
+                    sliderValue.floatValue = it
                 }
             },
             onValueChangeFinished = {
                 if (canSeek) {
-                    val targetMs = (sliderValue * playerDuration).toLong()
-                    PlayerState.seekTo(sliderValue)
-                    isDragging = false
+                    val targetMs = (sliderValue.floatValue * playerDuration).toLong()
+                    PlayerState.seekTo(sliderValue.floatValue)
+                    isDragging.value = false
                     pendingSeekTargetMs = targetMs
                 }
             },

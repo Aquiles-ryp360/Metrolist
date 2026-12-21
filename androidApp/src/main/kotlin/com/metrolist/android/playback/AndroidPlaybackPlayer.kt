@@ -26,6 +26,9 @@ interface AndroidPlaybackPlayer {
     val isPlaying: StateFlow<Boolean>
     val wantsPlayback: Boolean
     val wantsPlaybackState: StateFlow<Boolean>
+
+    /** Media3's suppression reason for the current player, such as a transient audio focus loss. */
+    val playbackSuppressionReason: StateFlow<Int>
     val volume: StateFlow<Float>
     val playbackSpeed: StateFlow<Float>
     val playbackPitch: StateFlow<Float>
@@ -33,11 +36,27 @@ interface AndroidPlaybackPlayer {
     val nextPlaybackPositionMs: Long
     val nextPlaybackDurationMs: Long
     val isNextPlaybackRendering: Boolean
+
+    /** Whether the outgoing player can keep fading out after the incoming one is promoted. */
+    val canFadeOutAfterPromotion: Boolean
+
+    /** The song still fading out under the promoted track, or null when no tail is audible. */
+    val fadingOutSongId: StateFlow<String?>
+
+    /**
+     * Reads how much audio [songId]'s fading-out player has actually played since promotion, or null when that
+     * song is not the current tail. Buffering and silence-skip seeks never advance it. Call this on the main
+     * thread; the returned reading itself is safe from any thread, so callers can read it at the exact boundary
+     * they need.
+     */
+    fun fadingOutPlayedSampler(songId: String): (() -> Long)?
+
     val bufferedPosition: StateFlow<Long>
     val duration: StateFlow<Long>
     val currentPlaybackResource: StateFlow<PlaybackResource?>
     val playbackStateFlow: StateFlow<Int>
     val playbackTransitionPending: StateFlow<Boolean>
+    val queueRequestPending: StateFlow<Boolean>
     val songQueue: StateFlow<List<SongItem>>
     val queueSnapshots: StateFlow<MusicQueueSnapshot>
     val queueState: StateFlow<MusicQueueState>
@@ -49,7 +68,11 @@ interface AndroidPlaybackPlayer {
     val shuffleEnabled: StateFlow<Boolean>
     val isShuffleEnabled: Boolean get() = shuffleEnabled.value
     val playbackInstanceId: StateFlow<Long>
+    val repeatLoopCount: StateFlow<Long>
     val currentPlaybackInstanceId: Long
+
+    /** The current item already ended through an end-of-stream failure, even though the player is idle. */
+    val playbackCompletedAtEof: Boolean
     val loadError: StateFlow<String?>
     var videoEnabled: Boolean
     var videoFrameListener: ((Any) -> Unit)?
@@ -97,13 +120,10 @@ interface AndroidPlaybackPlayer {
 
     fun setNextVolume(level: Float)
 
-    fun setCrossfadeVolumes(
-        outgoingLevel: Float,
-        incomingLevel: Float,
-    ) {
-        setTransitionVolume(outgoingLevel)
-        setNextVolume(incomingLevel)
-    }
+    fun setCrossfadeProgress(
+        progress: Float,
+        durationMs: Long,
+    )
 
     fun startNextPlayback(): Boolean
 
@@ -165,6 +185,7 @@ interface AndroidPlaybackPlayer {
         startPositionMs: Long = 0L,
         preparePlayback: Boolean = startPlaying,
         recommendationsSongsOnly: Boolean = false,
+        castAutoplay: Boolean? = null,
     )
 
     fun insertQueueItems(
@@ -215,6 +236,7 @@ interface AndroidPlaybackPlayer {
 
     var onPreloadedPlaybackCommitted: ((SongItem, PlaybackResource) -> Unit)?
     var consumePreloadedNext: (() -> Boolean)?
+    var skipDuringCrossfade: (() -> Boolean)?
     var startPreloadedNextAtEof: ((Long) -> Unit)?
 
     fun skipToNext(resumePlayback: Boolean = wantsPlayback)
@@ -232,6 +254,8 @@ interface AndroidPlaybackPlayer {
 
     fun restoreShuffleMode(enabled: Boolean)
 
+    fun setRepeatOne(enabled: Boolean)
+
     fun setPreferredDevice(device: Any?)
 
     fun getAudioSessionId(): Int
@@ -241,6 +265,13 @@ interface AndroidPlaybackPlayer {
     fun setVideoSurface(surface: Any?)
 
     fun clearVideoSurface(surface: Any? = null)
+
+    fun reconcileVideoSurfaceState() {}
+
+    fun updateCommittedSongMetadata(
+        expectedPlaybackInstanceId: Long,
+        song: SongItem,
+    ) {}
 
     fun getVideoSize(): VideoSize
 
@@ -305,6 +336,7 @@ interface AndroidPlaybackPlayer {
         resource: PlaybackResource,
         song: SongItem? = null,
         transitionGain: Float = 1f,
+        fadeOutEndPositionMs: Long? = null,
     ): Boolean
 
     fun cancelNext()

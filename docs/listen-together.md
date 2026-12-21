@@ -11,6 +11,8 @@ Coordinate schema changes upstream. Do not modify `metroproto` here. Keep these 
 
 Import shared network models rather than generated JVM types. Native targets use the hand-written portable codec. It rejects more than 16,384 fields per protobuf object. Room-entry state must have matching room identifiers.
 
+Both codecs reject negative playback positions, revisions outside the shared signed range and non-finite or out-of-range volume values before applying server state. Clock samples reject server processing times longer than the observed round trip, and position projection saturates before clamping to the track duration.
+
 `ProtocolFeatures.supported` advertises capabilities; the server returns the enabled subset. Older servers enable none. Preserve that path.
 
 | Capability | Contract |
@@ -26,6 +28,8 @@ Import shared network models rather than generated JVM types. Native targets use
 | `suggestion_ack` | Track guest suggestion IDs and confirmation. |
 
 Encode on `Dispatchers.Default` in send order, capturing negotiated compression. Decode sequentially off the caller dispatcher. Discard results after a connection-generation change before updating room or playback state.
+
+Empty legacy pongs confirm transport liveness without calibrating the clock. Host queue imports wait for the track prepared by the platform after filtering and audio counterpart selection; failed preparation keeps the import available for retry. Guests still require the host's exact track. Cancel stops the job belonging to the displayed pending import. Dismissing a newer import leaves an earlier import running.
 
 ## Queue and recovery
 
@@ -43,11 +47,17 @@ Notify hosts of automatic approvals only after confirmation. Rejection, manual d
 
 Leaving unlocks local playback. Retry after connection exhaustion resumes transport; Leave Room exits it. Reconcile disconnected queue/volume edits before republishing. Changing servers cancels pending requests and clears the old room/session rather than transferring it.
 
+If the server does not answer a tracked ping for 45 seconds, reconnect through the normal retry path and retain the room session. A matching pong confirms transport liveness even when its timing sample is unsuitable for clock calibration.
+
 ## Integration setting
+
+Custom server addresses require `wss://` for public hosts. LAN IP addresses and loopback hosts also accept `ws://` after a warning and explicit confirmation when adding or selecting the server. Plain WebSockets expose room credentials and playback controls to anyone who can inspect or change the network traffic, so use them only on trusted networks. Canceling the warning preserves the entered address. Desktop legacy import preserves custom server entries but does not automatically select an unencrypted server. Invalid addresses keep the add-server dialog open and show an error.
 
 Custom servers have an Edit server details action for a local name and maintainer. Editing these labels leaves the URL, connection and remote server metadata unchanged. Removing the server also removes its saved labels.
 
 The master switch defaults on. Disabling it disconnects, cancels requests/retries and clears the saved room session. It blocks creation, joining, restore and invitation entry. Re-enabling does not rejoin. The Integrations setting remains available.
+
+Server connections open when creating or joining a room, or recovering a saved room session. Opening Listen Together or its settings does not connect. Rejected joins, terminal room errors and kicks close the idle connection and stop pings and retries. Changing servers disconnects and waits for a new Create or Join action. Active rooms retain automatic reconnection.
 
 Settings and server management require the switch but not a username. Creating or joining requires a username. Guest preferences do not change the active host's moderation rules. On Android, guest-lock reads must not construct the manager; [playback binding](android-startup.md#service-binding) happens on demand.
 
@@ -62,7 +72,3 @@ Android and iOS validate eight-character room codes in HTTPS invitations and `me
 Packaged Windows launches register `metrolist://` per user and forward URLs to an existing instance. Both `metrolist://listen?code=ABCDEFGH` and `metrolist://listen-together/ABCDEFGH` reach the invitation handler. Development runs do not register. Relaunch after moving a portable directory to update its path. Installer registration and uninstall cleanup need companion MetrolistManager support.
 
 HTTPS handoff requires a website link to the custom scheme. iOS entitlements request `applinks:metrolist.cc`; delivery also requires the domain's Apple App Site Association document and a matching signing-team application identifier/provisioning profile. Independently re-signed IPAs are not automatically covered. Test cold and running-app delivery on native platforms.
-
-## Verification
-
-Run affected [platform checks](checks.md#platform-checks), including both codecs. Test negotiated and legacy capabilities, malformed messages, duplicate occurrences, canceled preparation, reconnect and server changes. Native checks need two clients for joins, approvals, host edits, guest locks and invitation delivery.

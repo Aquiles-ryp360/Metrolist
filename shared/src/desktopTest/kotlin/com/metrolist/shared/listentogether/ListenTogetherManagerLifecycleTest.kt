@@ -18,8 +18,10 @@ import com.metrolist.shared.listentogether.network.JoinRejectedPayload
 import com.metrolist.shared.listentogether.network.JoinRoomPayload
 import com.metrolist.shared.listentogether.network.KickUserPayload
 import com.metrolist.shared.listentogether.network.MessageTypes
+import com.metrolist.shared.listentogether.network.PingPayload
 import com.metrolist.shared.listentogether.network.PlaybackActionPayload
 import com.metrolist.shared.listentogether.network.PlaybackActions
+import com.metrolist.shared.listentogether.network.PongPayload
 import com.metrolist.shared.listentogether.network.PortableMessageCodec
 import com.metrolist.shared.listentogether.network.ProtocolFeatures
 import com.metrolist.shared.listentogether.network.ReconnectedPayload
@@ -31,8 +33,10 @@ import com.metrolist.shared.listentogether.network.SuggestTrackPayload
 import com.metrolist.shared.listentogether.network.SuggestionApprovedPayload
 import com.metrolist.shared.listentogether.network.SuggestionReceivedPayload
 import com.metrolist.shared.listentogether.network.SuggestionSubmittedPayload
+import com.metrolist.shared.listentogether.network.SyncStatePayload
 import com.metrolist.shared.listentogether.network.TrackInfo
 import com.metrolist.shared.listentogether.network.UserInfo
+import com.metrolist.shared.listentogether.network.isAllowedListenTogetherServerUrl
 import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.settings.ContentUndoHints
 import com.metrolist.shared.settings.ContentUndoPage
@@ -83,6 +87,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.CoroutineContext
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -219,6 +224,53 @@ class ListenTogetherManagerLifecycleTest {
             caller.cancel()
         }
     }
+
+    @Test
+    fun customLanServersPersistAndConnectOverPlainWebSockets() =
+        runBlocking<Unit> {
+            val server = HandoffTestServer()
+            val client = HttpClient(CIO) { install(WebSockets) }
+            val caller = CoroutineScope(coroutineContext + SupervisorJob())
+            val manager = handoffManager(caller, client, false)
+            val lanUrl = "ws://192.168.1.10:8080/ws"
+            try {
+                manager.addCustomServer(" $lanUrl ")
+                assertEquals(lanUrl, Settings.shared.listenTogetherCustomServers)
+                assertEquals(lanUrl, manager.serverUrl.value)
+                val restored = handoffManager(caller, client, false)
+                try {
+                    assertEquals(lanUrl, restored.serverUrl.value)
+                    assertTrue(restored.servers.value.any { it.url == lanUrl && it.isCustom })
+                } finally {
+                    restored.close()
+                }
+
+                for (url in listOf("ws://10.0.0.1/ws", "ws://172.16.0.1/ws", "ws://[fd00::1]:8080/ws", "wss://public.example/ws")) {
+                    assertTrue(isAllowedListenTogetherServerUrl(url), url)
+                }
+                for (url in listOf(
+                    "ws://public.example/ws",
+                    "ws://8.8.8.8/ws",
+                    "ws://192.168.1.10:0/ws",
+                    "ws://192.168.1.10:65536/ws",
+                    "https://192.168.1.10/ws",
+                )) {
+                    assertFalse(isAllowedListenTogetherServerUrl(url), url)
+                    manager.addCustomServer(url)
+                    assertEquals(lanUrl, manager.serverUrl.value)
+                    assertEquals(lanUrl, Settings.shared.listenTogetherCustomServers)
+                }
+
+                manager.addCustomServer("ws://127.0.0.1:${server.port()}/ws")
+                assertTrue(manager.createRoom("Listener"))
+                withTimeout(5_000L.milliseconds) { manager.isInRoom.first { it } }
+            } finally {
+                manager.close()
+                client.close()
+                caller.cancel()
+                server.stop()
+            }
+        }
 
     @Test
     fun backgroundEncodesPreserveCommandOrderAndDiscardAnObsoleteConnection() =
@@ -1007,7 +1059,7 @@ class ListenTogetherManagerLifecycleTest {
     }
 
     @Test
-    fun `queue actions after terminal cleanup do not change local queue`() {
+    fun `idle snapshots clear queues and terminal cleanup ignores later queue actions`() {
         runBlocking {
             val callerJob = Job()
             val callerScope = CoroutineScope(callerJob + Dispatchers.Unconfined)
@@ -1053,6 +1105,9 @@ class ListenTogetherManagerLifecycleTest {
             // this case still checks that terminal cleanup and later queue actions leave it alone.
             playback.queue.value = listOf(localSong)
             val codec = MessageCodec()
+            manager.handleBinary(codec.encode(MessageTypes.SYNC_STATE, SyncStatePayload(null, false, 0L, 0L, emptyList())))
+            assertEquals(emptyList(), playback.queue.value)
+            playback.queue.value = listOf(localSong)
             manager.handleBinary(codec.encode(MessageTypes.ERROR, ErrorPayload("session_not_found", "Session expired")))
             manager.handleBinary(
                 codec.encode(
@@ -1246,12 +1301,32 @@ class ListenTogetherManagerLifecycleTest {
             val callerScope = CoroutineScope(coroutineContext + SupervisorJob())
             val previousServerUrl = Settings.shared.listenTogetherServerUrl
             val previousUsername = Settings.shared.listenTogetherUsername
+            val selectedPlayback =
+                object : ListenTogetherPlayback by playback {
+                    override suspend fun playQueueFromRemote(
+                        songs: List<SongItem>,
+                        startIndex: Int,
+                        title: String?,
+                    ): String? {
+                        val selected = songs.lastOrNull() ?: return null
+                        playback.queue.value = listOf(selected)
+                        playback.queueIndex = 0
+                        playback.instanceId++
+                        playback.currentSong.value = selected
+                        playback.readiness.value = PlaybackReadiness.READY
+                        return selected.id
+                    }
+
+                    override suspend fun setPlayingFromRemote(playing: Boolean) {
+                        playback.playing.value = playing
+                    }
+                }
             val manager =
                 ListenTogetherManager(
                     codecDispatcher = Dispatchers.Unconfined,
                     callerScope = callerScope,
                     httpClient = client,
-                    playback = playback,
+                    playback = selectedPlayback,
                     resolver = ListenTogetherTrackResolver { null },
                     monotonicClockMs = { 0L },
                     wallClockMs = { 1_000L },
@@ -1373,6 +1448,17 @@ class ListenTogetherManagerLifecycleTest {
                     }
                 }
                 assertEquals(3, actions.value.count { it.action == PlaybackActions.CHANGE_TRACK }, "Next track: ${actions.value}")
+
+                val filtered = song.copy(id = "filtered-out")
+                val selected = song.copy(id = "selected-after-filtering")
+                manager.prepareQueueImport("Imported queue", listOf(filtered, selected))
+                manager.replaceWithPendingQueueImport()
+                withTimeout(5_000L.milliseconds) {
+                    actions.first { messages ->
+                        messages.any { it.action == PlaybackActions.PLAY && it.trackId == selected.id }
+                    }
+                }
+                assertTrue(actions.value.none { it.action == PlaybackActions.PLAY && it.trackId == filtered.id })
             } finally {
                 manager.close()
                 client.close()
@@ -1406,11 +1492,8 @@ class ListenTogetherManagerLifecycleTest {
                 assertTrue(manager.isInRoom.value)
 
                 manager.setServerUrl(newUrl)
-                withTimeout(5_000L.milliseconds) {
-                    newServer.connections.first { it == 1 }
-                    manager.connectionState.first { it == ListenTogetherConnectionState.CONNECTED }
-                    oldServer.sessionDisconnects.first { it == 1 }
-                }
+                withTimeout(5_000L.milliseconds) { oldServer.sessionDisconnects.first { it == 1 } }
+                assertEquals(0, newServer.connections.value)
                 assertFalse(manager.hasActiveOrPendingRoom)
                 assertFalse(manager.hasPersistedSession)
                 assertNull(manager.roomState.value)
@@ -1448,10 +1531,7 @@ class ListenTogetherManagerLifecycleTest {
                 assertTrue(manager.joinRequestPending.value)
 
                 manager.setServerUrl("wss://127.0.0.1:${newServer.port()}/ws")
-                withTimeout(5_000L.milliseconds) {
-                    newServer.connections.first { it == 1 }
-                    manager.connectionState.first { it == ListenTogetherConnectionState.CONNECTED }
-                }
+                assertEquals(0, newServer.connections.value)
                 assertFalse(manager.hasActiveOrPendingRoom)
                 assertFalse(manager.joinRequestPending.value)
                 assertFalse(manager.joinRequestSubmitted.value)
@@ -1486,14 +1566,11 @@ class ListenTogetherManagerLifecycleTest {
                 assertEquals(ListenTogetherConnectionState.CONNECTING, manager.connectionState.value)
 
                 manager.setServerUrl("wss://127.0.0.1:${newServer.port()}/ws")
-                withTimeout(5_000L.milliseconds) {
-                    newServer.connections.first { it == 1 }
-                    manager.connectionState.first { it == ListenTogetherConnectionState.CONNECTED }
-                }
+                assertEquals(0, newServer.connections.value)
                 capabilitiesGate.complete(Unit)
                 withTimeout(5_000L.milliseconds) { oldServer.transportDisconnects.first { it == 1 } }
                 assertFalse(manager.hasActiveOrPendingRoom)
-                assertEquals(ListenTogetherConnectionState.CONNECTED, manager.connectionState.value)
+                assertEquals(ListenTogetherConnectionState.DISCONNECTED, manager.connectionState.value)
                 assertTrue(manager.createRoom("Listener"))
                 withTimeout(5_000L.milliseconds) { manager.isInRoom.first { it } }
                 assertEquals(0, newServer.reconnectRequests.value)
@@ -1508,9 +1585,9 @@ class ListenTogetherManagerLifecycleTest {
         }
 
     @Test
-    fun `restored session clears persisted state after fifteen server rejections`() =
+    fun `restored session retries rate limits and clears persisted state after repeated rejections`() =
         runBlocking {
-            val server = HandoffTestServer()
+            val server = HandoffTestServer(rateLimitFirstReconnect = true)
             val client = loopbackClient(server.port())
             val callerScope = CoroutineScope(coroutineContext + SupervisorJob())
             val oldManager = handoffManager(callerScope, client, sessionPersistenceEnabled = true)
@@ -1554,6 +1631,10 @@ class ListenTogetherManagerLifecycleTest {
         runBlocking {
             val server = HandoffTestServer()
             val client = loopbackClient(server.port())
+            val offline = AtomicBoolean(false)
+            client.requestPipeline.intercept(HttpRequestPipeline.Before) {
+                check(!offline.get()) { "Offline" }
+            }
             val callerScope = CoroutineScope(coroutineContext + SupervisorJob())
             val oldManager = handoffManager(callerScope, client, sessionPersistenceEnabled = true)
             var restoredManager: ListenTogetherManager? = null
@@ -1563,8 +1644,9 @@ class ListenTogetherManagerLifecycleTest {
                 withTimeout(8_000L.milliseconds) { oldManager.isInRoom.first { it } }
                 val persistedSession = Settings.shared.listenTogetherDesktopSession
                 assertTrue(persistedSession.isNotBlank())
+                offline.set(true)
                 oldManager.close()
-                server.stop()
+                withTimeout(5_000L.milliseconds) { server.transportDisconnects.first { it == 1 } }
 
                 val restored =
                     handoffManager(
@@ -1587,12 +1669,19 @@ class ListenTogetherManagerLifecycleTest {
 
                 assertTrue(restored.hasPersistedSession)
                 assertEquals(persistedSession, Settings.shared.listenTogetherDesktopSession)
+
+                offline.set(false)
+                assertTrue(restored.joinRoom("OTHER123", "Listener"))
+                withTimeout(5_000L.milliseconds) { restored.joinRequestSubmitted.first { it } }
+                restored.cancelJoinRequest()
+                withTimeout(5_000L.milliseconds) { server.transportDisconnects.first { it == 2 } }
+                assertEquals(persistedSession, Settings.shared.listenTogetherDesktopSession)
             } finally {
                 oldManager.close()
                 restoredManager?.close()
                 client.close()
                 callerScope.cancel()
-                runCatching { server.stop() }
+                val _ = runCatching { server.stop() }
             }
         }
 
@@ -1634,6 +1723,91 @@ class ListenTogetherManagerLifecycleTest {
         }
 
     @Test
+    fun `missing pong reconnects without clearing the room session`() =
+        runBlocking {
+            val server = HandoffTestServer()
+            val client = loopbackClient(server.port())
+            val caller = CoroutineScope(coroutineContext + SupervisorJob())
+            val elapsed = AtomicLong(0L)
+            val manager =
+                handoffManager(
+                    caller,
+                    client,
+                    sessionPersistenceEnabled = false,
+                    reconnectDelayMillis = 60_000L,
+                    monotonicClockMs = elapsed::get,
+                )
+            try {
+                manager.setServerUrl("wss://127.0.0.1:${server.port()}/ws")
+                manager.createRoom("Listener")
+                val firstPing =
+                    withTimeout(5_000L.milliseconds) {
+                        manager.isInRoom.first { it }
+                        server.pings.first { it != null }!!
+                    }
+                manager.handleBinary(
+                    MessageCodec().encode(
+                        MessageTypes.PONG,
+                        PongPayload(
+                            clientTime = firstPing.clientTime,
+                            serverReceiveTime = 0L,
+                            serverSendTime = 0L,
+                            sequence = firstPing.sequence,
+                        ),
+                    ),
+                )
+                elapsed.set(15_000L)
+                withTimeout(5_000L.milliseconds) { server.pings.first { it?.clientTime == 15_000L } }
+                elapsed.set(45_000L)
+                withTimeout(5_000L.milliseconds) { server.pings.first { it?.clientTime == 45_000L } }
+                assertEquals(ListenTogetherConnectionState.CONNECTED, manager.connectionState.value)
+                elapsed.set(60_000L)
+                withTimeout(5_000L.milliseconds) {
+                    manager.connectionState.first { it == ListenTogetherConnectionState.RECONNECTING }
+                }
+                assertTrue(manager.hasPersistedSession)
+                assertTrue(manager.isInRoom.value)
+                assertFalse(manager.roomAuthenticated.value)
+            } finally {
+                manager.close()
+                client.close()
+                caller.cancel()
+                server.stop()
+            }
+        }
+
+    @Test
+    fun `legacy pongs retain the connection without a clock sample`() =
+        runBlocking {
+            val server = HandoffTestServer()
+            val client = loopbackClient(server.port())
+            val caller = CoroutineScope(coroutineContext + SupervisorJob())
+            val elapsed = AtomicLong(0L)
+            val manager = handoffManager(caller, client, sessionPersistenceEnabled = false, monotonicClockMs = elapsed::get)
+            try {
+                manager.setServerUrl("wss://127.0.0.1:${server.port()}/ws")
+                manager.createRoom("Listener")
+                withTimeout(5_000L.milliseconds) {
+                    manager.isInRoom.first { it }
+                    server.pings.first { it != null }
+                }
+                elapsed.set(40_000L)
+                manager.handleBinary(MessageCodec().encode(MessageTypes.PONG, PongPayload(0L, 0L, 0L, 0L)))
+                elapsed.set(60_000L)
+                val previousPings = server.pings.value
+                withTimeout(5_000L.milliseconds) { server.pings.first { (it?.sequence ?: 0L) > (previousPings?.sequence ?: 0L) } }
+                assertEquals(ListenTogetherConnectionState.CONNECTED, manager.connectionState.value)
+                assertTrue(manager.roomAuthenticated.value)
+                assertEquals(1, server.connections.value)
+            } finally {
+                manager.close()
+                client.close()
+                caller.cancel()
+                server.stop()
+            }
+        }
+
+    @Test
     fun `announced server restart reconnects after its delay without consuming a retry`() =
         runBlocking {
             val client = HttpClient(MockEngine { error("Offline") })
@@ -1669,6 +1843,7 @@ class ListenTogetherManagerLifecycleTest {
         runBlocking {
             val codec = MessageCodec()
             val requests = MutableStateFlow(0)
+            val disconnects = Channel<Unit>(Channel.UNLIMITED)
             val firstRequest = CompletableDeferred<JoinRoomPayload>()
             val rejectRequest = CompletableDeferred<Unit>()
             val server =
@@ -1676,35 +1851,39 @@ class ListenTogetherManagerLifecycleTest {
                     install(ServerWebSockets)
                     routing {
                         webSocket("/ws") {
-                            for (frame in incoming) {
-                                if (frame !is Frame.Binary) continue
-                                val (type, payload) = codec.decode(frame.data)
-                                when (type) {
-                                    MessageTypes.CLIENT_CAPABILITIES -> {
-                                        send(
-                                            Frame.Binary(
-                                                true,
-                                                codec.encode(
-                                                    MessageTypes.SERVER_CAPABILITIES,
-                                                    ServerCapabilities(true, false, "test"),
-                                                ),
-                                            ),
-                                        )
-                                    }
-
-                                    MessageTypes.JOIN_ROOM -> {
-                                        if ((++requests.value) == 1) {
-                                            firstRequest.complete(codec.decodePayload(type, payload) as JoinRoomPayload)
-                                            rejectRequest.await()
+                            try {
+                                for (frame in incoming) {
+                                    if (frame !is Frame.Binary) continue
+                                    val (type, payload) = codec.decode(frame.data)
+                                    when (type) {
+                                        MessageTypes.CLIENT_CAPABILITIES -> {
                                             send(
                                                 Frame.Binary(
                                                     true,
-                                                    codec.encode(MessageTypes.JOIN_REJECTED, JoinRejectedPayload("rejected")),
+                                                    codec.encode(
+                                                        MessageTypes.SERVER_CAPABILITIES,
+                                                        ServerCapabilities(true, false, "test"),
+                                                    ),
                                                 ),
                                             )
                                         }
+
+                                        MessageTypes.JOIN_ROOM -> {
+                                            if ((++requests.value) == 1) {
+                                                firstRequest.complete(codec.decodePayload(type, payload) as JoinRoomPayload)
+                                                rejectRequest.await()
+                                                send(
+                                                    Frame.Binary(
+                                                        true,
+                                                        codec.encode(MessageTypes.JOIN_REJECTED, JoinRejectedPayload("rejected")),
+                                                    ),
+                                                )
+                                            }
+                                        }
                                     }
                                 }
+                            } finally {
+                                disconnects.trySend(Unit)
                             }
                         }
                     }
@@ -1752,6 +1931,7 @@ class ListenTogetherManagerLifecycleTest {
                 withTimeout(5_000L.milliseconds) {
                     manager.joinRequestPending.first { !it }
                 }
+                withTimeout(5_000L.milliseconds) { disconnects.receive() }
                 assertFalse(manager.hasActiveOrPendingRoom)
                 assertFalse(manager.joinRequestPending.value)
                 withTimeout(5_000L.milliseconds) { manager.roomRequestPending.first { !it } }
@@ -1792,13 +1972,14 @@ class ListenTogetherManagerLifecycleTest {
         reconnectDelayMillis: Long = 1_000L,
         roomRequestTimeoutMs: Long = 5 * 60_000L,
         codecDispatcher: CoroutineDispatcher = Dispatchers.Unconfined,
+        monotonicClockMs: () -> Long = { 0L },
     ) = ListenTogetherManager(
         codecDispatcher = codecDispatcher,
         callerScope = callerScope,
         httpClient = client,
         playback = FakePlayback(),
         resolver = ListenTogetherTrackResolver { null },
-        monotonicClockMs = { 0L },
+        monotonicClockMs = monotonicClockMs,
         wallClockMs = { 1_000L },
         timestampFormatter = { it.toString() },
         sessionPersistenceEnabled = sessionPersistenceEnabled,
@@ -1812,6 +1993,7 @@ class ListenTogetherManagerLifecycleTest {
         private val alwaysPending: Boolean = false,
         private val closeOnJoin: Boolean = false,
         private val capabilitiesGate: CompletableDeferred<Unit>? = null,
+        private val rateLimitFirstReconnect: Boolean = false,
         private val receiveSuggestion: (suspend (SuggestionReceivedPayload) -> Unit)? = null,
         private val dropFirstSuggestionAck: Boolean = false,
     ) {
@@ -1824,6 +2006,7 @@ class ListenTogetherManagerLifecycleTest {
         private val activeSession = AtomicBoolean(false)
         private val resumableSession = AtomicBoolean(false)
         val connections = MutableStateFlow(0)
+        val pings = MutableStateFlow<PingPayload?>(null)
         val transportDisconnects = MutableStateFlow(0)
         val joinRequests = AtomicInteger(0)
         val reconnectRequests = MutableStateFlow(0)
@@ -1895,6 +2078,10 @@ class ListenTogetherManagerLifecycleTest {
                         MessageTypes.RECONNECT -> {
                             reconnectRequests.value += 1
                             if (alwaysPending) continue
+                            if (rateLimitFirstReconnect && reconnectRequests.value == 1) {
+                                session.sendProtocol(codec, MessageTypes.ERROR, ErrorPayload("rate_limited", "Too many messages"))
+                                continue
+                            }
                             val accepted =
                                 resumableSession.compareAndSet(true, false) &&
                                     activeSession.compareAndSet(false, true)
@@ -1917,6 +2104,10 @@ class ListenTogetherManagerLifecycleTest {
 
                         MessageTypes.KICK_USER -> {
                             kickedUsers.value += (codec.decodePayload(type, envelope.payload) as KickUserPayload).userId
+                        }
+
+                        MessageTypes.PING -> {
+                            pings.value = codec.decodePayload(type, envelope.payload) as PingPayload
                         }
 
                         MessageTypes.LEAVE_ROOM -> {
@@ -2038,7 +2229,7 @@ class ListenTogetherManagerLifecycleTest {
             songs: List<SongItem>,
             startIndex: Int,
             title: String?,
-        ) = Unit
+        ): String? = songs.getOrNull(startIndex)?.id
 
         override fun setQueueTitleFromRemote(title: String?) = Unit
 

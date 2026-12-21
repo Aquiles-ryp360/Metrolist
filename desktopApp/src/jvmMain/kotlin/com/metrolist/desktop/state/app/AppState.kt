@@ -157,11 +157,12 @@ object AppState {
         val composeClipboard = activeClipboard
         if (WaylandScale.isNativeWaylandActive() && composeClipboard != null) {
             scope.launch {
-                runCatching {
-                    composeClipboard.setClipEntry(ClipEntry(StringSelection(text)))
-                    onCopied()
-                    snackbarHostState.showSnackbar(getString(Res.string.copied))
-                }
+                val _ =
+                    runCatching {
+                        composeClipboard.setClipEntry(ClipEntry(StringSelection(text)))
+                        onCopied()
+                        snackbarHostState.showSnackbar(getString(Res.string.copied))
+                    }
             }
             return
         }
@@ -208,7 +209,7 @@ object AppState {
                         return@launch
                     }
                     DesktopUpdateManager
-                        .downloadAndLaunch(release.version) {
+                        .downloadAndLaunch(release.tagName, release.installer?.digest) {
                             withContext(Dispatchers.Main) { UiState.updateManagerStarted = true }
                         }.fold(
                             onSuccess = {},
@@ -246,6 +247,6 @@ object AppState {
         scope.coroutineContext[Job]?.cancelAndJoin()
         DiscordRpcManager
             .destroy()
-        runCatching { GlobalYouTube.close() }
+        val _ = runCatching { GlobalYouTube.close() }
     }
 }

@@ -78,6 +78,13 @@ class DesktopDatabaseMigrationTest {
                             assertTrue(it.step())
                             assertEquals(DATABASE_VERSION.toLong(), it.getLong(0))
                         }
+                        // Plays stored before offsets were recorded have no known local time.
+                        connection.prepare("SELECT timestamp, utcOffsetMinutes, playlistId FROM event WHERE id = 1").use {
+                            assertTrue(it.step())
+                            assertEquals(1000L, it.getLong(0))
+                            assertTrue(it.isNull(1))
+                            assertTrue(it.isNull(2))
+                        }
                         connection.prepare("PRAGMA foreign_key_check").use { assertFalse(it.step()) }
                     }
                 }

@@ -1,5 +1,6 @@
 package com.metrolist.shared.db
 
+import com.metrolist.shared.db.daos.matchesNormalizedQuery
 import com.metrolist.shared.db.entities.PlaylistEntity
 import com.metrolist.shared.db.entities.Song
 import com.metrolist.shared.db.entities.toSongItem
@@ -10,6 +11,8 @@ import com.metrolist.shared.model.ArtistItem
 import com.metrolist.shared.model.ArtistPageResult
 import com.metrolist.shared.model.PlaylistItem
 import com.metrolist.shared.model.YTItem
+import com.metrolist.shared.utils.containsNormalized
+import com.metrolist.shared.utils.normalizeForSearch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -72,18 +75,6 @@ suspend fun MusicDatabase.loadOfflinePlaylist(
     )
 }
 
-private suspend fun MusicDatabase.loadOfflinePlaylistHeader(
-    playlistId: String,
-    availableSongIds: Set<String>?,
-): PlaylistItem? =
-    withContext(Dispatchers.Default) {
-        val dao = dao()
-        val playlist =
-            dao.findPlaylistEntity(playlistId) ?: dao.findPlaylistEntity(playlistId.removePrefix("VL")) ?: return@withContext null
-        if (dao.playlistSongs(playlist.id).first().none { it.song.isAvailableOffline(availableSongIds) }) return@withContext null
-        playlist.toOfflinePlaylistHeader(playlistId)
-    }
-
 private fun PlaylistEntity.toOfflinePlaylistHeader(playlistId: String): PlaylistItem =
     PlaylistItem(
         playlistId,
@@ -97,31 +88,47 @@ suspend fun MusicDatabase.searchOfflineMedia(
     query: String,
     availableSongIds: Set<String>? = null,
 ): List<YTItem> {
-    if (query.isBlank()) return emptyList()
+    val normalized = query.trim().normalizeForSearch()
+    if (normalized.isEmpty()) return emptyList()
     return withContext(Dispatchers.Default) {
         val dao = dao()
-        val songs = dao.storedSearchSongs(query).first().filter { it.isAvailableOffline(availableSongIds) }
+        val candidateRows =
+            if (availableSongIds != null) {
+                (dao.localSongSearchRows() + dao.songSearchRowsByIds(availableSongIds.toList())).distinctBy { it.id }
+            } else {
+                dao.offlineSongSearchRows()
+            }
+        val matchedIds = candidateRows.filter { it.matchesNormalizedQuery(normalized) }.map { it.id }
+        val songs =
+            if (matchedIds.isEmpty()) {
+                emptyList()
+            } else {
+                val byId = dao.getSongsByIds(matchedIds).associateBy { it.id }
+                matchedIds.mapNotNull { byId[it] }
+            }
         val albums =
             songs
                 .mapNotNull { it.song.albumId }
                 .distinct()
                 .mapNotNull { loadOfflineAlbumHeader(it, availableSongIds) }
                 .filter {
-                    it.title.contains(query, ignoreCase = true) ||
-                        it.artists.any { artist -> artist.name.contains(query, ignoreCase = true) }
+                    it.title.containsNormalized(normalized) ||
+                        it.artists.any { artist -> artist.name.containsNormalized(normalized) }
                 }
         val artists =
             songs
                 .flatMap { it.orderedArtists }
                 .distinctBy { it.id }
-                .filter { it.name.contains(query, ignoreCase = true) }
+                .filter { it.name.containsNormalized(normalized) }
                 .map { ArtistItem(it.id, it.name, it.thumbnailUrl, channelId = it.channelId, isSubscribed = it.bookmarkedAt != null) }
         val playlists =
             dao
                 .allPlaylists()
                 .first()
-                .filter { it.name.contains(query, ignoreCase = true) }
-                .mapNotNull { loadOfflinePlaylistHeader(it.id, availableSongIds) }
+                .filter { it.name.containsNormalized(normalized) }
+                .filter { playlist ->
+                    dao.playlistSongs(playlist.id).first().any { it.song.isAvailableOffline(availableSongIds) }
+                }.map { it.toOfflinePlaylistHeader(it.browseId ?: it.id) }
         songs.map { it.toSongItem() } + albums + artists + playlists
     }
 }

@@ -117,6 +117,9 @@ interface PlaylistDao {
             PlaylistSortType.LAST_UPDATED -> playlistsByUpdatedDateAsc()
         }.map { it.reversed(descending) }
 
+    @Query("SELECT *, $PLAYLIST_SONG_COUNT AS songCount FROM playlist WHERE isLocal OR bookmarkedAt IS NOT NULL")
+    suspend fun libraryPlaylistsWithCounts(): List<Playlist>
+
     @Transaction
     @Query(
         "SELECT *, $PLAYLIST_SONG_COUNT AS songCount FROM playlist WHERE id = :playlistId",
@@ -141,6 +144,13 @@ interface PlaylistDao {
         playlistId: String,
         songId: String,
     ): Int
+
+    @Query("SELECT playlistId, songId FROM playlist_song_map WHERE playlistId IN (:playlistIds)")
+    suspend fun playlistMembersByIdsChunk(playlistIds: List<String>): List<PlaylistSongMembership>
+
+    @Transaction
+    suspend fun playlistMembersByIds(playlistIds: List<String>): List<PlaylistSongMembership> =
+        playlistIds.chunked(SQLITE_MAX_BIND_PARAMETERS).flatMap { playlistMembersByIdsChunk(it) }
 
     @Query("SELECT DISTINCT playlistId, songId FROM playlist_song_map WHERE playlistId IN (:playlistIds) AND songId IN (:songIds)")
     suspend fun playlistSongMembershipChunk(
@@ -369,8 +379,26 @@ interface PlaylistDao {
     @Query("SELECT * FROM playlist WHERE name = :name COLLATE NOCASE LIMIT 1")
     suspend fun findPlaylistByName(name: String): PlaylistEntity?
 
-    @Query("SELECT * FROM playlist WHERE name = :name COLLATE NOCASE AND browseId IS NULL AND isEditable ORDER BY rowId LIMIT 1")
-    suspend fun findEditableLocalPlaylistByName(name: String): PlaylistEntity?
+    // Older imports used random IDs and kept the YouTube ID on local copies.
+    @Query(
+        """
+        SELECT * FROM playlist WHERE importSourceId = :sourceId
+        OR (importSourceId IS NULL AND isEditable AND name = :legacyName COLLATE NOCASE
+            AND ((:browseId IS NULL AND browseId IS NULL) OR (isLocal AND browseId = :browseId)))
+        ORDER BY importSourceId IS NOT NULL DESC, rowId LIMIT 1
+        """,
+    )
+    suspend fun findImportedPlaylistCopy(
+        sourceId: String?,
+        legacyName: String?,
+        browseId: String?,
+    ): PlaylistEntity?
+
+    @Query("UPDATE playlist SET importSourceId = :sourceId WHERE id = :playlistId AND importSourceId IS NULL")
+    suspend fun bindPlaylistImportSource(
+        playlistId: String,
+        sourceId: String,
+    )
 
     @Query("SELECT * FROM playlist ORDER BY name")
     fun allPlaylists(): Flow<List<PlaylistEntity>>

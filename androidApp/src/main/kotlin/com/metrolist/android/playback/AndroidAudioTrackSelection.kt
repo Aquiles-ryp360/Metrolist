@@ -108,7 +108,7 @@ internal fun mergeSelectedQueueSong(
             selectedSong.customArtist
         }
     return applyAudioTrackMetadata(
-        song = selectedSong,
+        song = selectedSong.copy(queuePlaylistId = currentQueueSong.queuePlaylistId),
         queueSourceTitle = currentQueueSong.queueSourceTitle,
         customTitle = customTitle,
         customArtist = customArtist,
@@ -154,7 +154,6 @@ internal suspend fun resolveAndroidAudioTrackSelection(
     positionMs: Long,
     wantVideo: Boolean,
     cachedAudio: PlaybackResource? = null,
-    sourceIsDownloaded: Boolean = false,
     allowCounterpartLookup: Boolean = true,
     isCounterpartAllowed: (SongItem) -> Boolean = { true },
     lookupTimeoutMs: Long = ANDROID_MUSIC_TRACK_LOOKUP_TIMEOUT_MS,
@@ -162,7 +161,7 @@ internal suspend fun resolveAndroidAudioTrackSelection(
 ): AndroidAudioTrackSelection {
     val sourceSelection = AndroidAudioTrackSelection(sourceSong, positionMs.coerceAtLeast(0L), cachedAudio)
     if (wantVideo || !allowCounterpartLookup || !sourceSong.canSwitchToAudioTrack ||
-        (sourceIsDownloaded && cachedAudio?.videoId == sourceSong.id)
+        cachedAudio?.videoId == sourceSong.id
     ) {
         return sourceSelection
     }
@@ -179,7 +178,7 @@ internal suspend fun resolveAndroidAudioTrackSelection(
 
     val song =
         applyAudioTrackMetadata(
-            song = counterpart.song,
+            song = counterpart.song.copy(queuePlaylistId = sourceSong.queuePlaylistId),
             queueSourceTitle = sourceSong.queueSourceTitle,
             customTitle = sourceSong.customTitle ?: counterpart.song.customTitle,
             customArtist = sourceSong.customArtist ?: counterpart.song.customArtist,

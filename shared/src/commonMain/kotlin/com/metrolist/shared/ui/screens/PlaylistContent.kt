@@ -291,7 +291,8 @@ fun PlaylistContent(
 
     Box(modifier.fillMaxSize()) {
         // The header row shows its own title, so the top bar hides the collapsed one beside it.
-        var twoPane by remember { mutableStateOf(false) }
+        // Null until the content is measured, so the first frame of a two-pane layout cannot show the collapsed title.
+        var twoPane by remember { mutableStateOf<Boolean?>(null) }
         val hingeSplit = rememberHingeSplitState()
         CollectionHeaderNavigation(
             if (isSearchOpen) toggleSearch else onBackClick,
@@ -300,7 +301,7 @@ fun PlaylistContent(
                 Box(Modifier.fillMaxWidth()) {
                     AnimatedVisibility(
                         visible =
-                            !twoPane && showCollapsedTitle && !isSearchOpen &&
+                            twoPane == false && showCollapsedTitle && !isSearchOpen &&
                                 !selectionActive &&
                                 loadingHeader == null,
                         enter = fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
@@ -373,9 +374,18 @@ fun PlaylistContent(
                         if (reorderMode) songKeys.withIndex().associate { (index, key) -> key to index } else emptyMap()
                     }
                 val haptics = rememberMetrolistHaptics()
+                var dragWasActive by remember { mutableStateOf(false) }
+                val targetThresholdPadding = if (isWide) PaddingValues(0.dp) else contentPadding
+                var stableThresholdPadding by remember { mutableStateOf(targetThresholdPadding) }
+                if (!dragWasActive) {
+                    stableThresholdPadding = targetThresholdPadding
+                }
                 val reorderableState =
                     if (reorderMode) {
-                        rememberReorderableLazyListState(activeListState) { from, to ->
+                        rememberReorderableLazyListState(
+                            lazyListState = activeListState,
+                            scrollThresholdPadding = stableThresholdPadding,
+                        ) { from, to ->
                             val fromIndex = songIndexByKey[from.key]
                             val toIndex = songIndexByKey[to.key]
                             if (fromIndex != null && toIndex != null) {
@@ -386,7 +396,6 @@ fun PlaylistContent(
                     } else {
                         null
                     }
-                var dragWasActive by remember { mutableStateOf(false) }
                 LaunchedEffect((reorderableState?.isAnyItemDragging == true)) {
                     if ((reorderableState?.isAnyItemDragging == true)) {
                         dragWasActive = true

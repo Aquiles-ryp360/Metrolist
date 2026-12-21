@@ -56,11 +56,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.RectangleShape
@@ -72,7 +75,13 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.metrolist.desktop.state.app.UiState
 import com.metrolist.desktop.state.playback.PlayerState
@@ -97,10 +106,14 @@ import com.metrolist.shared.settings.PlayerBackgroundStyle
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.ui.components.ContainedLoadingIndicator
 import com.metrolist.shared.ui.components.LiquidBackground
+import com.metrolist.shared.ui.components.LocalPlayerControlBlendMode
+import com.metrolist.shared.ui.components.PlayerControlColors
 import com.metrolist.shared.ui.components.lyrics.LyricsContrastScrim
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.navigation.AdaptiveWidthBreakpoint
+import com.metrolist.shared.ui.navigation.rememberNavigationMotion
 import com.metrolist.shared.ui.navigation.widthBreakpoint
+import com.metrolist.shared.ui.player.PlayerFullscreenArtworkBackground
 import com.metrolist.shared.ui.player.PlayerGradientBackground
 import com.metrolist.shared.ui.theme.getGradientColors
 import com.metrolist.shared.ui.utils.ArtworkBlurStyle
@@ -118,7 +131,6 @@ fun FullscreenPlayerView(
 ) {
     val playerBackgroundStyle = Settings.shared.playerBackgroundStyle
     val currentTrack = PlayerState.currentTrack
-    val isPlaying = PlayerState.isPlaying
     val fullscreenFocusRequester = remember { FocusRequester() }
     LaunchedEffect(PlayerState.isExpanded) {
         if (PlayerState.isExpanded) fullscreenFocusRequester.requestFocus()
@@ -129,7 +141,8 @@ fun FullscreenPlayerView(
     fun closeExpandedPlayer() {
         PlayerState.exitExpanded()
     }
-    val isSolid = playerBackgroundStyle == PlayerBackgroundStyle.SOLID
+    val fullscreenArtwork = usesFullscreenPlayerArtwork()
+    val isSolid = playerBackgroundStyle == PlayerBackgroundStyle.SOLID && !fullscreenArtwork
     val baseBackgroundColor = if (isSolid) colorScheme.surfaceContainer else Color.Black
     val iconTint =
         when {
@@ -166,48 +179,13 @@ fun FullscreenPlayerView(
                     onClick = {},
                 ),
     ) {
-        when (playerBackgroundStyle) {
-            PlayerBackgroundStyle.GRADIENT,
-            PlayerBackgroundStyle.ANIMATED_GRADIENT,
-            -> {
-                PlayerGradientBackground(
-                    getGradientColors(seedColor),
-                    animate = playerBackgroundStyle == PlayerBackgroundStyle.ANIMATED_GRADIENT,
-                    active = PlayerState.isPlaying && !UiState.videoFullscreenObscuresPlayer,
-                )
-            }
-
-            PlayerBackgroundStyle.BLURRED_ARTWORK -> {
-                Box(modifier = Modifier.fillMaxSize()) {
-                    AsyncImage(
-                        url = PlayerState.currentArtworkUrl ?: "",
-                        artworkPreview = PlayerState.artworkPreview,
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Crop,
-                        saturation = 1.25f,
-                        blur =
-                            ArtworkBlurStyle(
-                                radius = 64.dp,
-                                backgroundColor = Color.Black,
-                                scale = 1.6f,
-                                edgeTreatment = BlurredEdgeTreatment.Unbounded,
-                                scrimColor = Color.Black.copy(alpha = 0.5f),
-                            ),
-                    )
-                }
-            }
-
-            PlayerBackgroundStyle.LIQUID -> {
-                LiquidBackground(
-                    artworkUrl = PlayerState.currentArtworkUrl,
-                    animate = PlayerState.isPlaying && !UiState.videoFullscreenObscuresPlayer,
-                )
-            }
-
-            PlayerBackgroundStyle.SOLID -> {
-            }
+        if (!fullscreenArtwork) {
+            FullscreenBackdropLayer(
+                playerBackgroundStyle = playerBackgroundStyle,
+                seedColor = seedColor,
+            )
         }
-        if (!isSolid) {
+        if (!isSolid && !fullscreenArtwork) {
             val hasArtwork =
                 playerBackgroundStyle == PlayerBackgroundStyle.BLURRED_ARTWORK ||
                     playerBackgroundStyle == PlayerBackgroundStyle.LIQUID
@@ -227,9 +205,10 @@ fun FullscreenPlayerView(
             )
         }
         BoxWithConstraints(
-            modifier = Modifier.fillMaxSize().windowInsetsPadding(captionInsets),
+            modifier = Modifier.fillMaxSize(),
         ) {
             val availableWidth = maxWidth
+            val windowSize = LocalWindowInfo.current.containerSize
             val preferredWidth =
                 when (AdaptiveWidthBreakpoint.of(currentWindowAdaptiveInfoV2().windowSizeClass.minWidthDp.dp)) {
                     AdaptiveWidthBreakpoint.COMPACT -> 320.dp
@@ -257,69 +236,153 @@ fun FullscreenPlayerView(
             BoxWithConstraints(
                 modifier = Modifier.fillMaxSize().padding(end = if (dockQueue) animatedQueueWidth.coerceAtLeast(0.dp) else 0.dp),
             ) {
-                val isWide = maxWidth >= 760.dp
+                // The window's minimum width is above the breakpoint, so the window's shape decides the layout too.
+                val isWide = maxWidth >= 760.dp && windowSize.width > windowSize.height
+                val artworkIconTint = if (fullscreenArtwork && !isWide) Color.White.copy(alpha = 0.8f) else iconTint
+                val controlsBackdrop = if (artworkIconTint.luminance() > 0.5f) Color.Black else Color.White
+                val artworkUrl = PlayerState.currentArtworkUrl
+                val animatedCoverUrl = PlayerState.animatedCoverUrl
+                var artworkCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+                var metadataBounds by remember { mutableStateOf<Rect?>(null) }
+                // The static artwork backdrop darkens behind its metadata, which stays white.
+                val metadataColor = Color.White.takeIf { fullscreenArtwork && artworkUrl != null && !isWide && animatedCoverUrl == null }
+                var hasAnimatedFrame by remember(animatedCoverUrl, fullscreenArtwork, isWide) { mutableStateOf(false) }
 
-                val content = @Composable {
-                    FullscreenContentLayout(
-                        currentTrack = currentTrack,
-                        isPlaying = isPlaying,
-                        availableHeight = maxHeight,
-                        isWide = isWide,
-                        toggleWindowFullscreen = toggleFullscreen,
-                        closeExpandedPlayer = ::closeExpandedPlayer,
-                    )
-                }
-
-                val closeButton = @Composable {
-                    if (isWide) {
-                        IconButton(
-                            onClick = ::closeExpandedPlayer,
-                            modifier =
-                                Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(24.dp)
-                                    .size(48.dp),
-                            shapes = IconButtonDefaults.shapes(),
-                        ) {
-                            Icon(
-                                imageVector = MetrolistIcons.Default.Close,
-                                contentDescription = stringResource(Res.string.close_fullscreen_player),
-                                tint = iconTint,
-                                modifier = Modifier.size(24.dp),
+                if (fullscreenArtwork && artworkUrl != null) {
+                    Box(Modifier.matchParentSize().onGloballyPositioned { artworkCoordinates = it }) {
+                        FullscreenArtworkBackdrop(
+                            artworkUrl = artworkUrl,
+                            animatedCoverUrl = animatedCoverUrl,
+                            playerBackgroundStyle = playerBackgroundStyle,
+                            baseBackgroundColor = baseBackgroundColor,
+                            seedColor = seedColor,
+                            isWide = isWide,
+                            metadataBounds = metadataBounds,
+                            hasAnimatedFrame = hasAnimatedFrame,
+                            onHasAnimatedFrameChanged = { hasAnimatedFrame = it },
+                        )
+                        if (isWide || animatedCoverUrl != null) {
+                            val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+                            val fadeHeight = with(LocalDensity.current) { 48.dp.toPx() }
+                            Box(
+                                Modifier.matchParentSize().drawBehind {
+                                    val controlsTop = (metadataBounds?.top ?: size.height * 0.5f).coerceIn(0f, size.height)
+                                    drawRect(
+                                        if (isWide) {
+                                            Brush.horizontalGradient(
+                                                0f to Color.Transparent,
+                                                0.35f to Color.Transparent,
+                                                0.5f to controlsBackdrop.copy(alpha = 0.8f),
+                                                1f to controlsBackdrop.copy(alpha = 0.8f),
+                                                startX = if (rtl) size.width else 0f,
+                                                endX = if (rtl) 0f else size.width,
+                                            )
+                                        } else {
+                                            Brush.verticalGradient(
+                                                colors = listOf(Color.Transparent, controlsBackdrop.copy(alpha = 0.8f)),
+                                                startY = controlsTop - fadeHeight,
+                                                endY = controlsTop,
+                                            )
+                                        },
+                                    )
+                                },
                             )
                         }
                     }
                 }
 
-                val backButton = @Composable {
-                    if (isWide) {
-                        IconButton(
-                            onClick = {
-                                PlayerState.toggleExpandedMode()
+                BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(captionInsets)) {
+                    val content = @Composable {
+                        // Non-solid backdrops are dark even in light theme; iconTint already tracks that.
+                        PlayerControlColors(
+                            LocalPlayerControlBlendMode provides BlendMode.SrcOver.takeIf { fullscreenArtwork },
+                            LocalFullscreenArtworkTextColor provides metadataColor,
+                            LocalFullscreenArtworkIsStacked provides (fullscreenArtwork && !isWide),
+                            LocalPlayerMetadataPlaced provides { coordinates ->
+                                val root = artworkCoordinates
+                                if (fullscreenArtwork && root?.isAttached == true && coordinates.isAttached) {
+                                    metadataBounds = root.localBoundingBoxOf(coordinates, clipBounds = false)
+                                }
                             },
-                            modifier =
-                                Modifier
-                                    .align(Alignment.TopStart)
-                                    .padding(24.dp)
-                                    .size(48.dp),
-                            shapes = IconButtonDefaults.shapes(),
+                            darkBackdrop = (metadataColor ?: artworkIconTint).luminance() > 0.5f,
                         ) {
-                            Icon(
-                                imageVector = MetrolistIcons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = stringResource(Res.string.exit_expanded_mode),
-                                tint = iconTint,
-                                modifier = Modifier.size(24.dp),
+                            FullscreenContentLayout(
+                                currentTrack = currentTrack,
+                                availableHeight = maxHeight,
+                                isWide = isWide,
+                                toggleWindowFullscreen = toggleFullscreen,
+                                closeExpandedPlayer = ::closeExpandedPlayer,
+                                iconTint = artworkIconTint,
+                                closeButtonContainerColor =
+                                    if (fullscreenArtwork && artworkUrl != null) {
+                                        controlsBackdrop.copy(alpha = 0.8f)
+                                    } else {
+                                        Color.Transparent
+                                    },
                             )
                         }
                     }
-                }
 
-                content()
-                if (!OsUtil.isWindows) {
-                    if (PlayerState.isFullscreen) {
-                        closeButton()
-                    } else {
-                        backButton()
+                    val closeButton = @Composable {
+                        if (isWide) {
+                            IconButton(
+                                onClick = ::closeExpandedPlayer,
+                                modifier =
+                                    Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(24.dp)
+                                        .size(48.dp),
+                                shapes = IconButtonDefaults.shapes(),
+                            ) {
+                                Icon(
+                                    imageVector = MetrolistIcons.Default.Close,
+                                    contentDescription = stringResource(Res.string.close_fullscreen_player),
+                                    tint = artworkIconTint,
+                                    modifier = Modifier.size(24.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    val backButton = @Composable {
+                        if (isWide) {
+                            IconButton(
+                                onClick = {
+                                    PlayerState.toggleExpandedMode()
+                                },
+                                modifier =
+                                    Modifier
+                                        .align(Alignment.TopStart)
+                                        .padding(24.dp)
+                                        .size(48.dp),
+                                colors =
+                                    IconButtonDefaults.iconButtonColors(
+                                        containerColor =
+                                            if (fullscreenArtwork && artworkUrl != null) {
+                                                controlsBackdrop.copy(alpha = 0.8f)
+                                            } else {
+                                                Color.Transparent
+                                            },
+                                    ),
+                                shapes = IconButtonDefaults.shapes(),
+                            ) {
+                                Icon(
+                                    imageVector = MetrolistIcons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = stringResource(Res.string.exit_expanded_mode),
+                                    tint = artworkIconTint,
+                                    modifier = Modifier.size(24.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    content()
+                    if (!OsUtil.isWindows) {
+                        if (PlayerState.isFullscreen) {
+                            closeButton()
+                        } else {
+                            backButton()
+                        }
                     }
                 }
             }
@@ -332,7 +395,7 @@ fun FullscreenPlayerView(
                 )
             }
             Row(
-                modifier = Modifier.fillMaxHeight().align(Alignment.CenterEnd),
+                modifier = Modifier.fillMaxHeight().windowInsetsPadding(captionInsets).align(Alignment.CenterEnd),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 AnimatedVisibility(
@@ -373,4 +436,95 @@ fun FullscreenPlayerView(
             )
         }
     }
+}
+
+@Composable
+private fun FullscreenBackdropLayer(
+    playerBackgroundStyle: PlayerBackgroundStyle,
+    seedColor: Color,
+) {
+    when (playerBackgroundStyle) {
+        PlayerBackgroundStyle.GRADIENT -> {
+            PlayerGradientBackground(
+                getGradientColors(seedColor),
+                animate = false,
+                active = false,
+            )
+        }
+
+        PlayerBackgroundStyle.ANIMATED_GRADIENT -> {
+            PlayerGradientBackground(
+                getGradientColors(seedColor),
+                animate = true,
+                active = PlayerState.isPlaying && !UiState.videoFullscreenObscuresPlayer,
+            )
+        }
+
+        PlayerBackgroundStyle.BLURRED_ARTWORK -> {
+            Box(modifier = Modifier.fillMaxSize()) {
+                AsyncImage(
+                    url = PlayerState.currentArtworkUrl ?: "",
+                    artworkPreview = PlayerState.artworkPreview,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                    saturation = 1.25f,
+                    blur =
+                        ArtworkBlurStyle(
+                            radius = 64.dp,
+                            backgroundColor = Color.Black,
+                            scale = 1.6f,
+                            edgeTreatment = BlurredEdgeTreatment.Unbounded,
+                            scrimColor = Color.Black.copy(alpha = 0.5f),
+                        ),
+                )
+            }
+        }
+
+        PlayerBackgroundStyle.LIQUID -> {
+            LiquidBackground(
+                artworkUrl = PlayerState.currentArtworkUrl,
+                animate = PlayerState.isPlaying && !UiState.videoFullscreenObscuresPlayer,
+            )
+        }
+
+        PlayerBackgroundStyle.SOLID -> {
+        }
+    }
+}
+
+@Composable
+private fun FullscreenArtworkBackdrop(
+    artworkUrl: String,
+    animatedCoverUrl: String?,
+    playerBackgroundStyle: PlayerBackgroundStyle,
+    baseBackgroundColor: Color,
+    seedColor: Color,
+    isWide: Boolean,
+    metadataBounds: Rect?,
+    hasAnimatedFrame: Boolean,
+    onHasAnimatedFrameChanged: (Boolean) -> Unit,
+) {
+    val artworkAnimating = PlayerState.isPlaying && !UiState.videoFullscreenObscuresPlayer && rememberNavigationMotion().enabled
+    PlayerFullscreenArtworkBackground(
+        thumbnailUrl = artworkUrl,
+        playerBackground = playerBackgroundStyle,
+        backgroundColor = baseBackgroundColor,
+        gradientColors = getGradientColors(seedColor),
+        isLandscape = isWide,
+        active = artworkAnimating,
+        textBounds = metadataBounds,
+        canvasKey = animatedCoverUrl?.let { artworkUrl to it },
+        canvasReady = hasAnimatedFrame,
+        canvasContent =
+            animatedCoverUrl?.let { url ->
+                @Composable { modifier ->
+                    AnimatedCover(
+                        url = url,
+                        modifier = modifier,
+                        active = artworkAnimating,
+                        onFrameAvailabilityChanged = onHasAnimatedFrameChanged,
+                    )
+                }
+            },
+    )
 }

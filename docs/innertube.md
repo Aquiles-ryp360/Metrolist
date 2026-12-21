@@ -21,6 +21,12 @@ Only the InnerTube locale maps the language to a YouTube-accepted `hl`, trying t
 
 If no tag is accepted, `hl` is blank and InnerTubeX v0.13.1 or later leaves it out of the request context, so YouTube picks the language from the IP address and request headers.
 
+## AI-generated music
+
+When Hide AI-generated music is on, Metrolist checks visible songs in the background. Search and batch queue responses omit the label. An anonymous Android Music `next` request asks only for the current video ID and the disclosure links on player badges. Metrolist checks the ID and YouTube's audio disclosure link, which stays the same across languages.
+
+A tagged song can appear briefly before the check finishes. The app remembers tagged songs for the session and caches negative results for an hour. If a check fails, the song stays visible. The app retries once after a minute if the row is still on screen. The separate AiSList artist cache still works offline. Turning the switch off disables both filters.
+
 ## Pagination
 
 App callers use `shared/src/commonMain/kotlin/com/metrolist/shared/api/YouTubeRepository.kt`.
@@ -40,13 +46,15 @@ Greyed browse rows with a title and duration remain eligible for playback, inclu
 
 ## Search
 
+Content-region changes clear the previous visitor ID. Metrolist does not leave InnerTube's region-override flag set afterward, so authenticated search can send the replacement visitor with account cookies. Without that visitor, signed-in search often ranks covers and remixes above catalog originals. When search history recording signs the request in and the session still has no visitor, search fetches one before the query.
+
 Home and submitted searches distinguish HTTP failures from transport failures. InnerTube HTTP errors show the response status without connection advice; I/O failures and request timeouts keep connection advice. Other failures use a generic retry message. Home and Search retain an error category and format its text when displayed, so changing app language does not require another request. Search keeps local fallback results alongside the online error. HTTP 400 alone does not establish that the selected content country is unsupported, so these messages do not diagnose a region or change content settings.
 
 Spotify account imports first search with the source album in the query, then retry without it if no exact title, artist and duration match is found. This handles YouTube Music catalog entries whose album metadata differs while keeping the match checks unchanged.
 
 Android, desktop and iOS request suggestions after a 300 ms typing debounce and load results on submit. Only an empty field shows the search start page. Nonempty input keeps the suggestions page, with the typed query available as a search action while suggestions are unavailable. Existing suggestions stay visible while their replacement loads or fails. Clearing, submission and edits shorter than two characters discard remote suggestions; cancelled requests cannot publish old suggestions.
 
-Verify typing after submitted results, rapid edits, deletion to one character, clearing, failed requests, submission and Back. Desktop inline search uses the shared debounce and does not start a separate preview search.
+Desktop inline search uses the shared debounce and does not start a separate preview search.
 
 ## Home
 
@@ -86,7 +94,15 @@ Account discovery accepts the initial visitor-data publication while rejecting a
 
 Session restoration reads and publishes the stored page under discovery's installation lock. The library forces a refresh for an already installed page when its observer starts, as well as for later page changes.
 
+Cookie-only restores recover their account identity in the background. Resolving a personal account preserves cookie-scoped likes, pending votes and custom ordering, then refreshes likes for the resolved session.
+
 Isolated playlist edits and search-history clearing retain the selected account when delegation installs. Completed edits stay successful, without retrying their writes, and membership caches use the accepted session. Duplicate checks retry their membership read once after that installation. Playlist deletion uses the isolated edit path so a successful remote deletion can complete local cleanup.
+
+## Publisher-hosted podcast episodes
+
+For signed-in Android playback, the player requests the episode through WEB_REMIX with the watch page signature timestamp while normal extraction runs. If YouTube Music returns publisher audio for that episode, Media3 streams it over HTTPS without YouTube cookies. The player checks each redirect and requires public addresses. Publishers that ignore range requests can still play, but resuming may require reading the skipped audio.
+
+Android skips automatic caching for publisher audio. Casting and downloads still require supported YouTube streams or local files.
 
 ## Audio counterparts
 
@@ -111,6 +127,8 @@ A CDN 403 for an explicitly untokenized `_nopo` profile excludes that profile wi
 After a web-token rejection, audio requests try tokenless VISIONOS first. A failed probe continues through the normal clients. Video and YouTube canvas requests keep their video requirement and skip this audio-only preference.
 
 Android and desktop playback allow InnerTubeX's progressive transport, which iOS, downloads and canvas requests do not. `IOS_PRODUCER` needs no PO token, but YouTube only returns muxed 360p itag 18 for it, so selection tries it after every other healthy client. `PlaybackResource.isMuxedProgressive` keeps those files out of the persistent song caches, so a later play resolves a full-quality stream again.
+
+iOS playback capabilities exclude WebM video for AVPlayer. The format constraint applies before ranking and cipher processing, so a WebM stream cannot displace compatible MP4 video when available. HLS remains available, and video selection does not change the active audio stream's quality.
 
 YouTube Music video canvas over SABR plays from the start only. Short-clip seeks and clip preparation stay disabled for SABR because mid-video requests often stay on protection status 2 with no media and fail as `ATTESTATION_REQUIRED`. Direct video canvas can still use short clips.
 

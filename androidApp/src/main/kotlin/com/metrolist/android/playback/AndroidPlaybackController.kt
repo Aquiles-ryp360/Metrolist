@@ -23,6 +23,10 @@ class AndroidPlaybackController(
     override val playbackVolume = connection.volume
     override val playbackCommandGeneration: Long get() = connection.playbackCommandGeneration
     override val playbackCommands = connection.playbackCommands
+    override val explicitPlaybackGeneration: Long get() = connection.explicitPlaybackGeneration
+
+    override fun reserveExplicitPlaybackGeneration(): Long = connection.reserveExplicitPlaybackGeneration()
+
     override val wrappedSoundtrackAllowed =
         combine(
             connection.castState,
@@ -87,9 +91,21 @@ class AndroidPlaybackController(
         songsOnly: Boolean,
     ) = connection.shuffleQueue(songs, queueTitle, songsOnly = songsOnly)
 
+    override fun playQueueAtGeneration(
+        expectedGeneration: Long,
+        songs: List<SongItem>,
+        shuffle: Boolean,
+    ) = connection.playQueueAtGeneration(expectedGeneration, songs, shuffle)
+
     override fun currentPositionMs(): Long = connection.currentPositionMs()
 
     override fun togglePlayPause() = connection.togglePlayPause()
+
+    override fun pausePlayback() = connection.pausePlayback()
+
+    override fun resumePlayback() = connection.resumePlayback()
+
+    override val wantsPlayback: Boolean get() = connection.wantsPlayback
 
     override fun seekTo(positionMs: Long) = connection.seekTo(positionMs)
 
@@ -98,9 +114,17 @@ class AndroidPlaybackController(
         source: PlaybackSeekSource,
     ) = connection.seekTo(positionMs, source)
 
+    override val canSkipNext get() = connection.canSkipNext.value
+    override val canSkipNextFlow get() = connection.canSkipNext
+    override val podcastSeekActive get() = connection.podcastSeekActive
+
     override fun skipToNext() = connection.skipToNext()
 
     override fun skipToPrevious() = connection.skipToPrevious()
+
+    override fun skipToNextTrack() = connection.skipToNextTrack()
+
+    override fun skipToPreviousTrack() = connection.skipToPreviousTrack()
 
     override fun setPlaybackSpeed(speed: Float) = connection.setPlaybackSpeed(speed)
 
@@ -126,6 +150,10 @@ class AndroidPlaybackController(
 
     override fun stopSleepTimerAfterCurrentSong(fadeOut: Boolean) {
         connection.stopAfterCurrentSong(fadeOut)
+    }
+
+    override fun stopSleepTimerAtEndOfPlaylist(fadeOut: Boolean) {
+        connection.stopAtEndOfPlaylist(fadeOut)
     }
 
     override fun cancelSleepTimer() {

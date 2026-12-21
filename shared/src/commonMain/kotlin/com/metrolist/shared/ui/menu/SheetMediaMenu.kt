@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 
 package com.metrolist.shared.ui.menu
 
@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalIconButton
@@ -41,16 +42,32 @@ import com.metrolist.shared.generated.resources.show_more
 import com.metrolist.shared.ui.components.AutoPlaylistThumbnail
 import com.metrolist.shared.ui.components.ContainedLoadingIndicator
 import com.metrolist.shared.ui.components.ExpandableText
+import com.metrolist.shared.ui.components.MenuBottomSheet
+import com.metrolist.shared.ui.components.ModalSheetState
 import com.metrolist.shared.ui.components.PlayerMenuActionGroup
+import com.metrolist.shared.ui.components.PlayerMenuActionPair
 import com.metrolist.shared.ui.components.PlayerMenuPrimaryActions
 import com.metrolist.shared.ui.components.images.AsyncImage
 import com.metrolist.shared.ui.components.isAutoPlaylistIcon
 import com.metrolist.shared.ui.components.playbackMarquee
+import com.metrolist.shared.ui.components.rememberModalSheetState
 import com.metrolist.shared.ui.components.squareArtworkSlot
 import com.metrolist.shared.ui.icons.SongStatusIcons
 import com.metrolist.shared.ui.tv.tvFocusHighlight
 import com.metrolist.shared.ui.utils.artistArtworkShape
 import org.jetbrains.compose.resources.stringResource
+
+/** A media item's menu in a modal bottom sheet. */
+@Composable
+fun MediaMenuSheet(
+    model: MediaMenuModel,
+    onDismiss: () -> Unit,
+    sheetState: ModalSheetState = rememberModalSheetState(),
+) {
+    MenuBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        MediaMenuSheetContent(model)
+    }
+}
 
 @Composable
 fun MediaMenuSheetContent(model: MediaMenuModel) {
@@ -85,20 +102,27 @@ fun MediaMenuSheetContent(model: MediaMenuModel) {
             modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
         )
     }
-    if (model.primaryActions.isEmpty()) {
+    // More than four tiles cannot fit their labels on a phone, so the rest lead the list instead.
+    val tiles = model.primaryActions.take(MAX_SHEET_TILES)
+    val spilledTiles = model.primaryActions.drop(MAX_SHEET_TILES)
+    if (tiles.isEmpty()) {
         Spacer(Modifier.height(12.dp))
     }
     PlayerMenuPrimaryActions(
-        actions = model.primaryActions,
+        actions = tiles,
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
     )
-    model.actionGroups.filter { it.isNotEmpty() }.forEach { actions ->
-        PlayerMenuActionGroup(
-            actions = actions,
-            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
-        )
+    (listOf(spilledTiles) + model.actionGroups).filter { it.isNotEmpty() }.forEach { actions ->
+        val groupModifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
+        if (actions.size == 2 && actions.all { it.description == null }) {
+            PlayerMenuActionPair(actions = actions, modifier = groupModifier)
+        } else {
+            PlayerMenuActionGroup(actions = actions, modifier = groupModifier)
+        }
     }
 }
+
+private const val MAX_SHEET_TILES = 4
 
 @Composable
 fun ExpressiveMediaMenuHeader(
@@ -153,6 +177,10 @@ fun ExpressiveMediaMenuHeader(
 
         Column(modifier = Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (isExplicit && subtitle.isNullOrBlank()) {
+                    MediaMenuExplicitBadge()
+                    Spacer(Modifier.width(6.dp))
+                }
                 Text(
                     text = title,
                     style = if (artistId != null) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleMedium,
@@ -166,13 +194,13 @@ fun ExpressiveMediaMenuHeader(
                                 fill = false,
                             ).playbackMarquee(iterations = 1, initialDelayMillis = 3000, velocity = 30.dp),
                 )
-                if (isExplicit && subtitle.isNullOrBlank()) {
-                    Spacer(Modifier.width(6.dp))
-                    MediaMenuExplicitBadge()
-                }
             }
             subtitle?.takeIf { it.isNotBlank() }?.let {
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (isExplicit) {
+                        MediaMenuExplicitBadge()
+                        Spacer(Modifier.width(6.dp))
+                    }
                     Text(
                         text = subtitleLinks ?: AnnotatedString(it),
                         style = MaterialTheme.typography.bodyMedium,
@@ -190,10 +218,6 @@ fun ExpressiveMediaMenuHeader(
                                     },
                                 ),
                     )
-                    if (isExplicit) {
-                        Spacer(Modifier.width(6.dp))
-                        MediaMenuExplicitBadge()
-                    }
                 }
             }
         }

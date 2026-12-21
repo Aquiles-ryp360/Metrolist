@@ -7,6 +7,7 @@ import com.metrolist.shared.cast.CastState
 import com.metrolist.shared.model.RadioQueueChip
 import com.metrolist.shared.model.RepeatMode
 import com.metrolist.shared.model.SongItem
+import com.metrolist.shared.playback.MusicQueueEntry
 import com.metrolist.shared.playback.PlaybackSeekSource
 import com.metrolist.shared.playback.QueueRemoval
 import com.metrolist.shared.playback.SleepTimerState
@@ -25,6 +26,8 @@ data class PlaybackUiState(
     val positionMs: Long = 0,
     val durationMs: Long = 0,
     val queue: List<SongItem> = emptyList(),
+    val queueEntries: List<MusicQueueEntry>? = null,
+    val backwardDestination: Long? = null,
     val currentQueueIndex: Int = -1,
     val isShuffled: Boolean = false,
     val repeatMode: RepeatMode = RepeatMode.OFF,
@@ -50,13 +53,17 @@ data class PlaybackUiState(
     val playbackResource: PlaybackResource? = null,
     val playbackPitch: Float = 1f,
     val isPitchProcessingAvailable: Boolean = true,
+    val canExtendQueue: Boolean = false,
 ) {
     val currentPlaybackResource: PlaybackResource?
         get() = playbackResource?.takeIf { it.videoId == currentSong?.id }
 
     fun canSkipNext(allowSuggestions: Boolean = true): Boolean =
         currentQueueIndex in queue.indices &&
-            (currentQueueIndex < queue.lastIndex || repeatMode == RepeatMode.ALL || (allowSuggestions && suggestedTracks.isNotEmpty()))
+            (
+                currentQueueIndex < queue.lastIndex || repeatMode == RepeatMode.ALL || canExtendQueue ||
+                    (allowSuggestions && suggestedTracks.isNotEmpty())
+            )
 
     val canSkipPrevious: Boolean
         get() =
@@ -67,15 +74,22 @@ data class PlaybackUiState(
 interface PlaybackController {
     val state: StateFlow<PlaybackUiState>
     val presentationState: Flow<PlaybackUiState> get() = state
+    val positionFlow: StateFlow<Long>? get() = null
+    val bufferedPositionFlow: StateFlow<Long>? get() = null
     val wrappedSoundtrackAllowed: Flow<Boolean> get() = flowOf(false)
     val playbackVolume: StateFlow<Float>? get() = null
+
+    fun setPlaybackVolume(volume: Float) = Unit
+
     val playbackCommandGeneration: Long get() = 0L
     val playbackCommands: Flow<Long> get() = flowOf(0L)
-    val listState: Flow<PlaybackListState> get() = state.listStates()
+    val listState: Flow<PlaybackListState> get() = presentationState.listStates()
     val canSkipNext: Boolean get() = state.value.canSkipNext()
+    val canSkipNextFlow: Flow<Boolean>? get() = null
     val canSkipPrevious: Boolean get() = state.value.canSkipPrevious
     val supportsVideoPlayback: Boolean get() = true
     val supportsCasting: Boolean get() = true
+    val castingRequiresForeground: Boolean get() = false
     val explicitPlaybackGeneration: Long get() = 0L
     val playbackReplacementGeneration: Long get() = explicitPlaybackGeneration
 
@@ -134,7 +148,32 @@ interface PlaybackController {
         if (explicitPlaybackGeneration == expectedGeneration) shuffleQueue(songs, queueTitle, songsOnly)
     }
 
+    /**
+     * Replaces the queue for an API request while [expectedGeneration] is still current. Playback always starts,
+     * whatever the "keep paused" preference says, and shuffle is forced on or off instead of following the current mode.
+     */
+    fun playQueueAtGeneration(
+        expectedGeneration: Long,
+        songs: List<SongItem>,
+        shuffle: Boolean,
+    ) {
+        if (shuffle) shuffleQueueAtGeneration(expectedGeneration, songs) else playQueueAtGeneration(expectedGeneration, songs)
+    }
+
     fun togglePlayPause()
+
+    /** Whether playback should be running, which stays true while a track loads, unlike [PlaybackUiState.isPlaying]. */
+    val wantsPlayback: Boolean get() = state.value.isPlaying
+
+    /** Pauses only when playback is wanted. Call it on the main thread so the check and the toggle see the same intent. */
+    fun pausePlayback() {
+        if (wantsPlayback) togglePlayPause()
+    }
+
+    /** Starts playback only when it is not wanted. Call it on the main thread so the check and the toggle see the same intent. */
+    fun resumePlayback() {
+        if (!wantsPlayback) togglePlayPause()
+    }
 
     fun seekTo(positionMs: Long)
 
@@ -146,9 +185,15 @@ interface PlaybackController {
         seekTo(positionMs)
     }
 
+    val podcastSeekActive: StateFlow<Boolean>? get() = null
+
     fun skipToNext()
 
     fun skipToPrevious()
+
+    fun skipToNextTrack() = skipToNext()
+
+    fun skipToPreviousTrack() = skipToPrevious()
 
     fun setPlaybackSpeed(speed: Float)
 
@@ -183,11 +228,22 @@ interface PlaybackController {
         play(song, state.value.queue + song)
     }
 
+    /**
+     * Captures the current track and returns an action that stops playback and clears the queue if that track is still current.
+     * The action returns false when it did nothing because playback moved on.
+     */
+    fun prepareDismissal(): (() -> Boolean)? = null
+
     fun removeQueueItem(index: Int) = Unit
 
     fun removeQueueItems(indices: Set<Int>): QueueRemoval? = null
 
+    /** Non-null when the controller owns the active Undo batch. */
+    fun pendingQueueRemovals(): List<QueueRemoval>? = null
+
     fun restoreQueueItems(removals: List<QueueRemoval>) = Unit
+
+    fun discardQueueUndo(removals: List<QueueRemoval>) = Unit
 
     fun moveQueueItem(
         from: Int,
@@ -210,6 +266,8 @@ interface PlaybackController {
 
     fun stopSleepTimerAfterCurrentSong(fadeOut: Boolean) = Unit
 
+    fun stopSleepTimerAtEndOfPlaylist(fadeOut: Boolean) = Unit
+
     fun cancelSleepTimer() = Unit
 
     fun toggleVideoMode() = Unit
@@ -217,6 +275,8 @@ interface PlaybackController {
     fun setVideoMode(wantVideo: Boolean) = Unit
 
     fun reportVideoPlaybackFailure() = setVideoMode(false)
+
+    val addManualCastDevice: ((String) -> Unit)? get() = null
 
     fun startCastDiscovery() = Unit
 

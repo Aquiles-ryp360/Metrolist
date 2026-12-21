@@ -37,6 +37,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.metrolist.android.car.isCarTemplatesEnabled
+import com.metrolist.android.car.setCarTemplatesEnabled
 import com.metrolist.android.playback.MusicService
 import com.metrolist.shared.db.MusicDatabase
 import com.metrolist.shared.generated.resources.Res
@@ -54,9 +56,16 @@ import com.metrolist.shared.generated.resources.android_auto_play_radio
 import com.metrolist.shared.generated.resources.android_auto_play_single_song
 import com.metrolist.shared.generated.resources.android_auto_playlists_load_failed
 import com.metrolist.shared.generated.resources.android_auto_quick_add_playlist
+import com.metrolist.shared.generated.resources.android_auto_show_tracks
 import com.metrolist.shared.generated.resources.android_auto_song_playback_mode
 import com.metrolist.shared.generated.resources.android_auto_song_playback_mode_desc
+import com.metrolist.shared.generated.resources.android_auto_templates
+import com.metrolist.shared.generated.resources.android_auto_templates_desc
 import com.metrolist.shared.generated.resources.android_auto_title
+import com.metrolist.shared.generated.resources.android_auto_voice_search_name_conflict
+import com.metrolist.shared.generated.resources.android_auto_voice_search_name_conflict_desc
+import com.metrolist.shared.generated.resources.android_auto_voice_search_prefer_artist
+import com.metrolist.shared.generated.resources.android_auto_voice_search_prefer_song
 import com.metrolist.shared.generated.resources.android_auto_youtube_playlist
 import com.metrolist.shared.generated.resources.cached_playlist
 import com.metrolist.shared.generated.resources.cancel
@@ -77,6 +86,7 @@ import com.metrolist.shared.settings.AutomotivePinnedPlaylist
 import com.metrolist.shared.settings.AutomotivePinnedPlaylistPlaybackMode
 import com.metrolist.shared.settings.AutomotivePlaylistSource
 import com.metrolist.shared.settings.AutomotiveSongPlaybackMode
+import com.metrolist.shared.settings.AutomotiveVoiceSearchNameConflict
 import com.metrolist.shared.settings.MAX_AUTOMOTIVE_PINNED_PLAYLISTS
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.settings.getAutomotivePinnedPlaylists
@@ -104,6 +114,7 @@ fun AndroidAutoScreen(onNavigateBack: () -> Unit) {
     var refreshKey by remember { mutableIntStateOf(0) }
     var showPlaylistDialog by remember { mutableStateOf(false) }
     var draftPins by remember { mutableStateOf(pinnedPlaylists) }
+    var carTemplatesEnabled by remember { mutableStateOf(isCarTemplatesEnabled(context)) }
 
     LaunchedEffect(refreshKey) {
         loadingYoutubePlaylists = true
@@ -162,6 +173,10 @@ fun AndroidAutoScreen(onNavigateBack: () -> Unit) {
             ),
         )
     val availablePlaylists = (automaticChoices + localChoices + youtubeChoices).distinctBy { it.source to it.id }
+    val localizedPinnedPlaylists =
+        pinnedPlaylists.map { pin ->
+            automaticChoices.firstOrNull { it.source == pin.source && it.id == pin.id } ?: pin
+        }
     val pinnedDescription =
         "${stringResource(Res.string.android_auto_pinned_playlists_desc)} ${
             stringResource(
@@ -206,6 +221,16 @@ fun AndroidAutoScreen(onNavigateBack: () -> Unit) {
         SettingsSubScreenGroup(
             items =
                 listOf(
+                    switchSettingsItem(
+                        title = stringResource(Res.string.android_auto_templates),
+                        description = stringResource(Res.string.android_auto_templates_desc),
+                        checked = carTemplatesEnabled,
+                        onCheckedChange = { enabled ->
+                            setCarTemplatesEnabled(context, enabled)
+                            carTemplatesEnabled = enabled
+                        },
+                        isBeta = true,
+                    ),
                     listChooserSettingsItem(
                         title = stringResource(Res.string.android_auto_quick_add_playlist),
                         options = listOf("") + editablePlaylists.map { it.id },
@@ -220,7 +245,7 @@ fun AndroidAutoScreen(onNavigateBack: () -> Unit) {
                         title = stringResource(Res.string.android_auto_pinned_playlists),
                         description = pinnedDescription,
                         onClick = {
-                            draftPins = pinnedPlaylists
+                            draftPins = localizedPinnedPlaylists
                             showPlaylistDialog = true
                         },
                     ),
@@ -233,6 +258,7 @@ fun AndroidAutoScreen(onNavigateBack: () -> Unit) {
                             when (mode) {
                                 AutomotivePinnedPlaylistPlaybackMode.IN_ORDER -> stringResource(Res.string.android_auto_play_in_order)
                                 AutomotivePinnedPlaylistPlaybackMode.SHUFFLE -> stringResource(Res.string.shuffle)
+                                AutomotivePinnedPlaylistPlaybackMode.SHOW_TRACKS -> stringResource(Res.string.android_auto_show_tracks)
                             }
                         },
                         onOptionSelected = { mode ->
@@ -253,6 +279,26 @@ fun AndroidAutoScreen(onNavigateBack: () -> Unit) {
                             }
                         },
                         onOptionSelected = { mode -> Settings.shared.androidAutoSongPlaybackMode = mode },
+                    ),
+                    listChooserSettingsItem(
+                        title = stringResource(Res.string.android_auto_voice_search_name_conflict),
+                        description = stringResource(Res.string.android_auto_voice_search_name_conflict_desc),
+                        options = AutomotiveVoiceSearchNameConflict.entries,
+                        selectedOption = Settings.shared.androidAutoVoiceSearchNameConflict,
+                        optionToString = { preference ->
+                            when (preference) {
+                                AutomotiveVoiceSearchNameConflict.PREFER_SONG -> {
+                                    stringResource(Res.string.android_auto_voice_search_prefer_song)
+                                }
+
+                                AutomotiveVoiceSearchNameConflict.PREFER_ARTIST -> {
+                                    stringResource(Res.string.android_auto_voice_search_prefer_artist)
+                                }
+                            }
+                        },
+                        onOptionSelected = { preference ->
+                            Settings.shared.androidAutoVoiceSearchNameConflict = preference
+                        },
                     ),
                 ),
         )

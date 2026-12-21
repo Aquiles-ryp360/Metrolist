@@ -75,6 +75,8 @@ fun VintagePlayerControls(
     onSkipPrevious: (() -> Unit)?,
     onTogglePlay: () -> Unit,
     onSkipNext: (() -> Unit)?,
+    onLongSkipPrevious: (() -> Unit)? = null,
+    onLongSkipNext: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     sideButtonColor: Color = MaterialTheme.colorScheme.onSurface,
@@ -147,7 +149,7 @@ fun VintagePlayerControls(
                     enabled = enabled,
                     colors =
                         IconButtonDefaults.iconToggleButtonColors(
-                            contentColor = sideButtonColor.copy(alpha = 0.6f),
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                             checkedContentColor = MaterialTheme.colorScheme.primary,
                         ),
                     modifier = Modifier.tvFocusHighlight(CircleShape),
@@ -165,7 +167,11 @@ fun VintagePlayerControls(
                 onClick = { onSkipPrevious?.invoke() },
                 enabled = enabled && onSkipPrevious != null,
                 colors = IconButtonDefaults.iconButtonColors(contentColor = sideButtonColor),
-                modifier = primaryButtonModifier.size(buttonSize).tvFocusHighlight(CircleShape),
+                modifier =
+                    primaryButtonModifier
+                        .size(buttonSize)
+                        .tvFocusHighlight(CircleShape)
+                        .episodeLongPress(enabled && onSkipPrevious != null, forward = false, action = onLongSkipPrevious),
                 shapes = IconButtonDefaults.shapes(),
             ) {
                 Icon(
@@ -216,7 +222,11 @@ fun VintagePlayerControls(
                 onClick = { onSkipNext?.invoke() },
                 enabled = enabled && onSkipNext != null,
                 colors = IconButtonDefaults.iconButtonColors(contentColor = sideButtonColor),
-                modifier = primaryButtonModifier.size(buttonSize).tvFocusHighlight(CircleShape),
+                modifier =
+                    primaryButtonModifier
+                        .size(buttonSize)
+                        .tvFocusHighlight(CircleShape)
+                        .episodeLongPress(enabled && onSkipNext != null, forward = true, action = onLongSkipNext),
                 shapes = IconButtonDefaults.shapes(),
             ) {
                 Icon(
@@ -237,7 +247,7 @@ fun VintagePlayerControls(
                                 if (repeatMode != RepeatMode.OFF) {
                                     MaterialTheme.colorScheme.primary
                                 } else {
-                                    sideButtonColor.copy(alpha = 0.6f)
+                                    MaterialTheme.colorScheme.onSurfaceVariant
                                 },
                         ),
                     modifier = Modifier.tvFocusHighlight(CircleShape).semantics { stateDescription = repeatDescription },

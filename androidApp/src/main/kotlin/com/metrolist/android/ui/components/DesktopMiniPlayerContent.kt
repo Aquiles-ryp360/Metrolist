@@ -58,7 +58,7 @@ import com.metrolist.shared.model.isLive
 import com.metrolist.shared.playback.PendingSeekPosition
 import com.metrolist.shared.settings.MiniPlayerType
 import com.metrolist.shared.settings.Settings
-import com.metrolist.shared.settings.displayName
+import com.metrolist.shared.settings.displayNames
 import com.metrolist.shared.ui.components.LiveBadge
 import com.metrolist.shared.ui.components.PlayerPrimaryControls
 import com.metrolist.shared.ui.components.sliders.PlaybackProgressSlider
@@ -96,7 +96,7 @@ internal fun DesktopMiniPlayerContent(
 ) {
     val player = LocalPlayerConnection.current ?: return
     val canSkipPrevious by player.canSkipPrevious.collectAsState()
-    val canSkipNext by player.canSkipNext.collectAsState()
+    val canSkipNext by player.canPressNext.collectAsState()
     val shuffled by player.shuffleModeEnabled.collectAsState()
     val repeatMode by player.repeatMode.collectAsState()
     val volume by player.volume.collectAsState()
@@ -127,7 +127,7 @@ internal fun DesktopMiniPlayerContent(
                         Text(song.title, modifier = marqueeModifier, color = contentColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Text(
-                        song.artists.joinToString { it.displayName },
+                        song.artists.displayNames(),
                         modifier = marqueeModifier,
                         color = secondaryContentColor,
                         style = MaterialTheme.typography.bodySmall,
@@ -205,6 +205,13 @@ private fun DesktopMiniPlayerProgress(
     val position = if (active) player.currentPosition.collectAsState() else remember { mutableLongStateOf(player.currentPosition.value) }
     val duration by player.duration.collectAsState()
     val buffered by player.bufferedProgress.collectAsState()
+    val queueState by player.queueState.collectAsState()
+    val occurrenceId =
+        queueState.entries
+            .getOrNull(queueState.currentIndex)
+            ?.takeIf { it.song.id == songId }
+            ?.key
+            ?.toString()
     var draggedFraction by remember(songId) { mutableStateOf<Float?>(null) }
     var pendingSeek by rememberPendingSeekPosition(
         songId = songId,
@@ -216,6 +223,7 @@ private fun DesktopMiniPlayerProgress(
         Text(formatDuration(pendingSeek?.targetMs ?: position.value), color = contentColor, style = MaterialTheme.typography.labelSmall)
         PlaybackProgressSlider(
             value = 0f,
+            songId = occurrenceId,
             valueProvider = {
                 if (isLive) {
                     1f

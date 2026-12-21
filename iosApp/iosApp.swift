@@ -23,11 +23,14 @@ struct MetrolistApp: App {
         NSSetUncaughtExceptionHandler { exception in
             IosCrashRecovery.shared.recordNative(message: "\(exception.name.rawValue): \(exception.reason ?? "")\n\(exception.callStackSymbols.joined(separator: "\n"))")
         }
+        IosCastNetwork.shared.register(provider: IosCastNetworkHost())
         configureAppAudioSession()
         IosNowPlayingAnimatedArtworkBridge.shared.register(provider: IosNowPlayingAnimatedArtworkHost())
-        IosNowPlayingWidget.shared.register(reloader: WidgetTimelineReloader())
+        IosDisplayRegions.shared.register(provider: IosDisplayRegionHost())
+        IosWidgets.shared.register(reloader: WidgetTimelineReloader())
         if #available(iOS 17.0, *) {
             PlaybackControlIntent.handler = { IosNowPlayingWidget.shared.handle(command: $0) }
+            PlayPlaylistIntent.handler = { IosPlaylistWidget.shared.play(type: $0, id: $1, title: $2) }
         }
         if UserDefaults.standard.object(forKey: "iosOnboardingComplete") == nil {
             let existingDatabase = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
@@ -65,11 +68,13 @@ struct MetrolistApp: App {
 private final class AutomaticBackupAppDelegate: NSObject, UIApplicationDelegate {
     private static let taskIdentifier = "com.metrolist.automatic-backup"
     private let settingsChanged = Notification.Name("com.metrolist.automaticBackupSettingsChanged")
+    private var sentryConsentObserver: SentryConsentObserver?
 
     func application(
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil,
     ) -> Bool {
+        sentryConsentObserver = SentryConsentObserver()
         BGTaskScheduler.shared.register(forTaskWithIdentifier: Self.taskIdentifier, using: nil) { [weak self] task in
             guard let task = task as? BGProcessingTask else {
                 task.setTaskCompleted(success: false)
@@ -130,41 +135,76 @@ private final class WidgetTimelineReloader: NSObject, IosWidgetTimelineReloader 
     }
 }
 
+private final class SentryConsentObserver: NSObject, @unchecked Sendable {
+    private static let key = "sentryEnabled"
+    private let lock = NSLock()
+    private var enabled: Bool
+
+    override init() {
+        enabled = UserDefaults.standard.bool(forKey: Self.key)
+        super.init()
+        UserDefaults.standard.addObserver(self, forKeyPath: Self.key, options: [.new], context: nil)
+    }
+
+    deinit {
+        UserDefaults.standard.removeObserver(self, forKeyPath: Self.key)
+    }
+
+    override func observeValue(
+        forKeyPath keyPath: String?,
+        of object: Any?,
+        change: [NSKeyValueChangeKey: Any]?,
+        context: UnsafeMutableRawPointer?
+    ) {
+        guard keyPath == Self.key else { return }
+        DispatchQueue.main.async { [weak self] in
+            self?.sync()
+        }
+    }
+
+    func sync() {
+        let consent = UserDefaults.standard.bool(forKey: Self.key)
+        lock.lock()
+        let changed = consent != enabled
+        if changed { enabled = consent }
+        lock.unlock()
+        guard changed else { return }
+        if consent {
+            startSentryReporting()
+        } else {
+            SentrySDK.close()
+        }
+    }
+}
+
 private struct AppHostView: View {
     @State private var statusBarHidden = false
-    @State private var sentryEnabled = UserDefaults.standard.bool(forKey: "sentryEnabled")
 
     var body: some View {
         ComposeView()
             .ignoresSafeArea()
             .statusBarHidden(statusBarHidden)
-            .onAppear {
-                syncSentryConsent()
-            }
-            .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).receive(on: RunLoop.main)) { _ in
-                syncSentryConsent()
-            }
             .onReceive(NotificationCenter.default.publisher(for: Notification.Name("com.metrolist.statusBarVisibilityChanged"))) { notification in
                 statusBarHidden = (notification.object as? NSNumber)?.boolValue ?? false
             }
             .onOpenURL { url in
+                // The recognizer widget opens this link because recording needs the app in the foreground.
+                // Links from anywhere else only open the app.
+                if url.scheme == "metrolist", url.host == "recognize" {
+                    guard IosWidgets.shared.isRecognizeLink(url: url.absoluteString) else { return }
+                    IosRecognitionWidget.shared.showListening()
+                    Task {
+                        let message = await IosRecognitionManager.shared.recognize()
+                        IosRecognitionWidget.shared.showResult(message: message)
+                    }
+                    return
+                }
                 MainViewControllerKt.handleOpenUrl(url: url.absoluteString)
             }
             .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
                 guard let url = activity.webpageURL else { return }
                 MainViewControllerKt.handleOpenUrl(url: url.absoluteString)
             }
-    }
-
-    private func syncSentryConsent() {
-        let consent = UserDefaults.standard.bool(forKey: "sentryEnabled")
-        guard consent != sentryEnabled else { return }
-        sentryEnabled = consent
-        if consent {
-            startSentryReporting()
-        } else {
-            SentrySDK.close()
-        }
     }
 }
 
@@ -242,6 +282,28 @@ struct ComposeView: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ uiViewController: UIViewController, context: Context) {}
+}
+
+/// Reads the iPhone Duo fold and bar placement for the shared layout, which is built against an older iOS SDK.
+private final class IosDisplayRegionHost: NSObject, IosDisplayRegionProvider {
+    func activeFoldFrames(view: UIView) -> [IosDisplayRect] {
+        guard #available(iOS 27.1, *) else { return [] }
+        return MainActor.assumeIsolated {
+            view.reservedRegions(kind: .division).map { region in
+                IosDisplayRect(
+                    x: Double(region.frame.minX),
+                    y: Double(region.frame.minY),
+                    width: Double(region.frame.width),
+                    height: Double(region.frame.height)
+                )
+            }
+        }
+    }
+
+    func usesVerticalBars(view: UIView) -> Bool {
+        guard #available(iOS 27.1, *) else { return false }
+        return MainActor.assumeIsolated { view.traitCollection.verticalBarEdge != .unspecified }
+    }
 }
 
 private final class IosNowPlayingAnimatedArtworkHost: NSObject, IosNowPlayingAnimatedArtworkProvider {

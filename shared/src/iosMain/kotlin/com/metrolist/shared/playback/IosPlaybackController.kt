@@ -6,13 +6,36 @@ import com.metrolist.shared.api.YouTubeRepository
 import com.metrolist.shared.api.musicvideo.CounterpartPositionMap
 import com.metrolist.shared.api.musicvideo.MusicVideoResolver
 import com.metrolist.shared.api.musicvideo.MusicVideoResult
+import com.metrolist.shared.cast.CastConnectionStatus
+import com.metrolist.shared.cast.CastDevice
+import com.metrolist.shared.cast.CastError
+import com.metrolist.shared.cast.CastMedia
+import com.metrolist.shared.cast.CastState
+import com.metrolist.shared.cast.IosCastManager
+import com.metrolist.shared.cast.IosCastNetwork
+import com.metrolist.shared.cast.discardIosCastFile
+import com.metrolist.shared.cast.resolveIosCastResource
+import com.metrolist.shared.cast.shouldHandleCastPlaybackEnd
 import com.metrolist.shared.db.MusicDatabase
 import com.metrolist.shared.db.entities.Event
 import com.metrolist.shared.db.entities.RelatedSongMap
+import com.metrolist.shared.db.localUtcOffsetMinutes
 import com.metrolist.shared.db.upsertHistorySong
 import com.metrolist.shared.db.withDatabaseTransaction
+import com.metrolist.shared.deviceconnect.DcLocalPlaybackState
+import com.metrolist.shared.deviceconnect.DcPlaybackAction
+import com.metrolist.shared.deviceconnect.DcPlaybackCommand
+import com.metrolist.shared.deviceconnect.DcPlaybackSnapshot
+import com.metrolist.shared.deviceconnect.DcRepeatMode
 import com.metrolist.shared.deviceconnect.DcScrobbleSession
+import com.metrolist.shared.deviceconnect.DcSyncError
+import com.metrolist.shared.deviceconnect.DeviceConnectPlaybackPort
+import com.metrolist.shared.deviceconnect.DeviceConnectRemote
+import com.metrolist.shared.deviceconnect.sameDcQueue
+import com.metrolist.shared.generated.resources.Res
+import com.metrolist.shared.generated.resources.sponsorblock_skipped
 import com.metrolist.shared.listentogether.ListenTogetherManager
+import com.metrolist.shared.listentogether.PlaybackReadiness
 import com.metrolist.shared.listentogether.listenTogetherControls
 import com.metrolist.shared.model.RadioQueueChip
 import com.metrolist.shared.model.RadioQueuePage
@@ -26,6 +49,7 @@ import com.metrolist.shared.model.isPodcast
 import com.metrolist.shared.model.isVideoSong
 import com.metrolist.shared.model.selectRadioQueueChip
 import com.metrolist.shared.playback.QUEUE_SOURCE_AUTO_MIX
+import com.metrolist.shared.playback.sponsorblock.observeSponsorBlockSkipping
 import com.metrolist.shared.scrobble.ScrobbleManager
 import com.metrolist.shared.settings.ResumeOnOpenMode
 import com.metrolist.shared.settings.Settings
@@ -49,25 +73,35 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.ExperimentalForInheritanceCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -92,10 +126,13 @@ import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSOperationQueue
 import platform.UIKit.UIApplication
 import platform.UIKit.UIApplicationDidEnterBackgroundNotification
+import platform.UIKit.UIApplicationWillEnterForegroundNotification
 import platform.UIKit.UIApplicationWillTerminateNotification
 import platform.UIKit.UIBackgroundTaskIdentifier
 import platform.UIKit.UIBackgroundTaskInvalid
 import platform.UIKit.UIDevice
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeMark
@@ -135,20 +172,106 @@ internal class IosPlaybackController(
     private val repository: () -> YouTubeRepository = { GlobalYouTubeRepository.instance },
 ) : PlaybackController {
     override val supportsVideoPlayback = true
-    override val supportsCasting = false
-    override val playbackVolume = player.volume
+    private val castManager = IosCastManager(scope)
+    internal val castOwnsPlayback: Boolean get() = castManager.state.value.status != CastConnectionStatus.DISCONNECTED
+    override val supportsCasting: Boolean get() = IosCastNetwork.provider != null
+    override val castingRequiresForeground = true
+    override val playbackVolume: StateFlow<Float>
+        get() = effectivePlaybackVolume
     override val canSkipNext: Boolean
-        get() = !guestLocked && state.value.canSkipNext(allowSuggestions = !isFiniteQueue || canAutoLoadMore)
+        get() = !guestLocked && presentationState.value.canSkipNext(allowSuggestions = !isFiniteQueue || canAutoLoadMore)
     override val canSkipPrevious: Boolean
-        get() = !guestLocked && state.value.canSkipPrevious
+        get() {
+            if (guestLocked) return false
+            val base = presentationState.value
+            return base.currentQueueIndex in base.queue.indices &&
+                (base.currentQueueIndex > 0 || positionFlow.value > 3000L || base.repeatMode == RepeatMode.ALL)
+        }
 
     private var listenTogether: ListenTogetherManager? = null
+    private val mutableGuestLocked = MutableStateFlow(false)
+    internal val guestLockedFlow: StateFlow<Boolean> = mutableGuestLocked.asStateFlow()
+    override val canSkipNextFlow: Flow<Boolean>
+        get() =
+            combine(
+                presentationState,
+                guestLockedFlow,
+                snapshotFlow { Settings.shared.autoLoadMore to Settings.shared.disableLoadMoreWhenRepeatAll },
+            ) { _, _, _ -> canSkipNext }.distinctUntilChanged()
     private val wrappedSharedPlayback = MutableStateFlow(false)
-    override val wrappedSoundtrackAllowed = wrappedSharedPlayback.map { !it }
+    override val wrappedSoundtrackAllowed =
+        combine(wrappedSharedPlayback, castManager.state) { shared, cast ->
+            !shared && cast.status == CastConnectionStatus.DISCONNECTED
+        }
     override val playbackCommandGeneration: Long get() = player.playbackCommands.value
     override val playbackCommands = player.playbackCommands
+    private val selectionGeneration = MutableStateFlow(0L)
+    override val explicitPlaybackGeneration: Long get() = selectionGeneration.value
+
+    override fun reserveExplicitPlaybackGeneration(): Long = selectionGeneration.updateAndGet { it + 1 }
+
     internal val guestLocked: Boolean get() = listenTogether?.isGuestPlaybackLocked == true
     private val inListenTogether: Boolean get() = listenTogether?.isInRoom?.value == true
+    internal var deviceConnectRemote: DeviceConnectRemote? = null
+        private set
+    internal val deviceConnectOwnsPlayback: Boolean get() = deviceConnectRemote?.willStartRemotePlayback == true
+    private val controllerPlayback = MutableStateFlow<DcLocalPlaybackState?>(null)
+    private var controllerPlaybackProvisional = false
+    private var playbackBeforeController: DcLocalPlaybackState? = null
+    private val deviceVolume = MutableStateFlow(player.volume.value)
+    private val effectivePlaybackVolume =
+        combine(castManager.state, deviceVolume) { cast, local ->
+            if (cast.isConnected) cast.volume else local
+        }.stateIn(scope, SharingStarted.Eagerly, player.volume.value)
+    private var deviceAudioOutputEnabled = true
+    private var deviceDesiredPlaying = false
+    internal val externalReportingEnabled = MutableStateFlow(true)
+    internal val isFollowingDeviceConnect = MutableStateFlow(false)
+    private var appliedDeviceSession: String? = null
+    private var appliedDeviceTrackRevision = -1L
+
+    internal fun bindDeviceConnect(remote: DeviceConnectRemote) {
+        deviceConnectRemote = remote
+        player.isDeviceConnectFollower = { remote.isFollowing }
+        deviceDesiredPlaying = player.wantsPlayback
+        remote.attach(deviceConnectPlayback)
+        scope.launch {
+            remote.state.collect {
+                isFollowingDeviceConnect.value = remote.isFollowing
+                wrappedSharedPlayback.value = remote.isActive || listenTogether?.hasActiveOrPendingRoom == true
+            }
+        }
+        scope.launch {
+            combine(
+                presentationState,
+                player.readiness,
+                snapshotFlow { Settings.shared.autoLoadMore to Settings.shared.disableLoadMoreWhenRepeatAll },
+            ) { _, _, _ -> Unit }.collect { remote.localStateChanged() }
+        }
+        scope.launch {
+            player.volume.collect { if (controllerPlayback.value == null) deviceVolume.value = it }
+        }
+    }
+
+    private fun connectedQueue(): MusicQueueSnapshot =
+        controllerPlayback.value?.queue ?: pendingPlayback.value?.queueSnapshot ?: player.queueSnapshot()
+
+    private fun interceptDeviceCommand(
+        command: DcPlaybackCommand,
+        expectedQueue: MusicQueueSnapshot = connectedQueue(),
+    ): Boolean {
+        // Count selections before Device Connect can intercept them. Automatic advances go straight to requestPlayback.
+        when (command.action) {
+            DcPlaybackAction.NEXT,
+            DcPlaybackAction.PREVIOUS,
+            DcPlaybackAction.SELECT,
+            DcPlaybackAction.REPLACE_QUEUE,
+            -> reserveExplicitPlaybackGeneration()
+
+            else -> Unit
+        }
+        return !castOwnsPlayback && deviceConnectRemote?.intercept(command, expectedQueue = expectedQueue) == true
+    }
 
     internal fun bindListenTogether(manager: ListenTogetherManager) {
         listenTogether = manager
@@ -157,11 +280,13 @@ internal class IosPlaybackController(
         scope.launch {
             combine(manager.isInRoom, manager.roomRequestPending, manager.persistedRoomSession) { active, pending, persisted ->
                 active || pending || persisted
-            }.collect { wrappedSharedPlayback.value = it }
+            }.collect { wrappedSharedPlayback.value = it || deviceConnectRemote?.isActive == true }
         }
         scope.launch {
             combine(manager.role, manager.isInRoom) { _, active -> active }.collect { active ->
+                mutableGuestLocked.value = manager.isGuestPlaybackLocked
                 if (active) {
+                    if (castOwnsPlayback) stopCastForRemotePlayback()
                     preResolveJob?.cancel()
                     preResolveKey = null
                     player.cancelCrossfadeTransition()
@@ -188,6 +313,321 @@ internal class IosPlaybackController(
     }
 
     private val scrobbleManager = ScrobbleManager(scope)
+    private var explicitDeviceRadio = false
+    private var deviceRecommendationsLocked = false
+    private var pendingExplicitDeviceRadio = false
+    private val canLoadDeviceRecommendations: Boolean
+        get() =
+            deviceAudioOutputEnabled && !guestLocked && !inListenTogether && !castOwnsPlayback &&
+                !deviceRecommendationsLocked && (!isFiniteQueue || canAutoLoadMore)
+
+    private fun SongItem.isUsableDeviceRecommendation(): Boolean = !isUnavailable && !isLocal && !id.startsWith("local_")
+
+    private val deviceConnectPlayback =
+        object : DeviceConnectPlaybackPort {
+            override fun onRemoteSelection() {
+                reserveExplicitPlaybackGeneration()
+            }
+
+            override fun onExplicitRadioRequest() {
+                pendingExplicitDeviceRadio = true
+                radioJob?.cancel()
+            }
+
+            override val canStartDefaultPlayback: Boolean
+                get() = !guestLocked && !inListenTogether && !castOwnsPlayback
+
+            override val canExtendFiniteQueue: Boolean
+                get() = canAutoLoadMore && !deviceRecommendationsLocked
+
+            override suspend fun snapshot(): DcLocalPlaybackState =
+                withContext(Dispatchers.Main) {
+                    controllerPlayback.value?.let { return@withContext it }
+                    val preserveEndedIntent =
+                        deviceConnectRemote?.isActive == true &&
+                            player.readiness.value == PlaybackReadiness.IDLE && pendingPlayback.value == null
+                    val failed = playbackError.value != null
+                    val playing =
+                        if (failed) {
+                            false
+                        } else if (preserveEndedIntent) {
+                            deviceDesiredPlaying
+                        } else {
+                            (pendingPlayback.value?.startPlaying ?: player.wantsPlayback).also { deviceDesiredPlaying = it }
+                        }
+                    DcLocalPlaybackState(
+                        queue = connectedQueue(),
+                        title = queueTitle.value,
+                        repeatMode = DcRepeatMode.valueOf(repeatMode.value.name),
+                        playing = playing,
+                        positionMs = currentPositionMs(),
+                        durationMs = state.value.durationMs,
+                        speed = player.playbackSpeed.value,
+                        pitch = player.playbackPitch.value,
+                        ready = !failed && pendingPlayback.value == null && player.readiness.value == PlaybackReadiness.READY,
+                        finite = isFiniteQueue,
+                        scrobbleSession = scrobbleManager.session(),
+                        volume = player.volume.value,
+                        explicitRadioQueue = explicitDeviceRadio,
+                        recommendationsLocked = deviceRecommendationsLocked,
+                        canExtendQueue =
+                            canLoadDeviceRecommendations && activeSong?.startsRadio == true &&
+                                suggestedTracks.value.any { it.isUsableDeviceRecommendation() },
+                        playbackError = DcSyncError.UNAVAILABLE.takeIf { failed },
+                    )
+                }
+
+            override suspend fun apply(
+                snapshot: DcPlaybackSnapshot,
+                positionMs: Long,
+                shouldCommit: () -> Boolean,
+            ) {
+                withContext(Dispatchers.Main) {
+                    if (!shouldCommit() || !deviceAudioOutputEnabled || guestLocked || inListenTogether) return@withContext
+                    if (castOwnsPlayback) stopCastForRemotePlayback()
+                    if (!shouldCommit() || !deviceAudioOutputEnabled || guestLocked || inListenTogether) return@withContext
+                    val playback = snapshot.playback
+                    if (deviceConnectRemote?.isActive == true && appliedDeviceSession != snapshot.sessionId) cancelLocalPreloading()
+                    deviceDesiredPlaying = playback.playing
+                    val song = playback.queue.displayedItems.getOrNull(playback.queue.currentIndex)
+                    val trackChanged = appliedDeviceSession != snapshot.sessionId || appliedDeviceTrackRevision != snapshot.trackRevision
+                    if (song == null) {
+                        cancelDeviceLocalPlayback(clearSelection = true)
+                        player.editQueue { restore(playback.queue) }
+                        queueTitle.value = playback.title
+                        savePlaybackState()
+                        return@withContext
+                    }
+                    val needsLoad =
+                        trackChanged || player.currentSong.value?.id != song.id ||
+                            player.currentPlaybackResource.value == null || player.loadError.value != null || pendingPlayback.value != null
+                    if (needsLoad) {
+                        clearRadioState()
+                        requestPlayback(
+                            song,
+                            playback.queue.displayedItems,
+                            playback.queue.currentIndex,
+                            startPositionMs = positionMs,
+                            startPlaying = false,
+                            preserveShuffle = false,
+                            deviceQueue = playback.queue,
+                            shouldCommit = shouldCommit,
+                        ) ?: error("Device Connect queue could not be loaded")
+                        val loading = resolveJob
+                        try {
+                            loading?.join()
+                        } catch (cancelled: CancellationException) {
+                            if (resolveJob === loading) {
+                                ++requestGeneration
+                                loading?.cancel()
+                                discardPendingPlayback()
+                            }
+                            throw cancelled
+                        }
+                        if (!shouldCommit()) return@withContext
+                        check(pendingPlayback.value == null && player.loadError.value == null && player.currentSong.value?.id == song.id) {
+                            "Device Connect playback failed"
+                        }
+                    }
+                    if (!shouldCommit()) return@withContext
+                    player.editQueue { restore(playback.queue) }
+                    isShuffled.value = playback.queue.isShuffled
+                    repeatMode.value = RepeatMode.valueOf(playback.repeatMode.name)
+                    queueTitle.value = playback.title
+                    isFiniteQueue = playback.finite
+                    explicitDeviceRadio = playback.explicitRadioQueue
+                    deviceRecommendationsLocked = playback.recommendationsLocked
+                    recommendationsSongsOnly = playback.queue.recommendationsSongsOnly
+                    player.setPlaybackSpeed(playback.speed)
+                    playback.pitch?.let(player::setPlaybackPitch)
+                    if (needsLoad || abs(player.currentPositionMs() - positionMs) > 1_500L) player.seekTo(positionMs)
+                    if (trackChanged) {
+                        playback.scrobbleSession?.let { scrobbleManager.resumePlaybackSession(song, it, playing = false) }
+                    }
+                    appliedDeviceSession = snapshot.sessionId
+                    appliedDeviceTrackRevision = snapshot.trackRevision
+                    setPlayingFromListenTogether(playback.playing)
+                    if (!deviceRecommendationsLocked &&
+                        (pendingExplicitDeviceRadio || (suggestedTracks.value.isEmpty() && radioJob?.isActive != true)) && song.startsRadio
+                    ) {
+                        pendingExplicitDeviceRadio = false
+                        bootstrapRecommendations(song.id)
+                    }
+                    savePlaybackState()
+                }
+            }
+
+            override suspend fun setControllerPlayback(
+                playback: DcLocalPlaybackState?,
+                provisional: Boolean,
+            ) {
+                withContext(Dispatchers.Main) {
+                    val wasProvisional = controllerPlaybackProvisional
+                    if (playback != null && provisional && !wasProvisional) {
+                        controllerPlayback.value?.let { playbackBeforeController = it }
+                    }
+                    val previous =
+                        if (playback == null && wasProvisional) {
+                            playbackBeforeController ?: controllerPlayback.value?.takeUnless { it.queue.displayedItems.isEmpty() }
+                        } else {
+                            controllerPlayback.value
+                        }
+                    if (playback == null && previous != null) {
+                        if (!wasProvisional) clearRadioState()
+                        val song = previous.queue.displayedItems.getOrNull(previous.queue.currentIndex)
+                        player.editQueue { restore(previous.queue) }
+                        pendingPlayback.value =
+                            song?.let {
+                                PendingPlayback(
+                                    ++requestGeneration,
+                                    it,
+                                    previous.queue,
+                                    previous.positionMs,
+                                    isLoading = false,
+                                    startPlaying = false,
+                                )
+                            }
+                        player.pause()
+                        queueTitle.value = previous.title
+                        repeatMode.value = RepeatMode.valueOf(previous.repeatMode.name)
+                        isShuffled.value = previous.queue.isShuffled
+                        isFiniteQueue = previous.finite
+                        explicitDeviceRadio = previous.explicitRadioQueue
+                        deviceRecommendationsLocked = previous.recommendationsLocked
+                        recommendationsSongsOnly = previous.queue.recommendationsSongsOnly
+                    }
+                    controllerPlaybackProvisional = playback != null && provisional
+                    controllerPlayback.value = playback
+                    player.updateDeviceConnectPlayback(playback)
+                    deviceVolume.value = playback?.volume ?: player.volume.value
+                    if (playback != null) {
+                        val song = playback.queue.displayedItems.getOrNull(playback.queue.currentIndex)
+                        scrobbleManager.setReportingEnabled(false, song, playback.playing, playback.scrobbleSession)
+                    }
+                    if (!provisional) playbackBeforeController = null
+                    val changed =
+                        wasProvisional || playback == null || previous?.copy(positionMs = playback.positionMs) != playback ||
+                            (!playback.playing && previous?.positionMs != playback.positionMs)
+                    if (!provisional && changed) savePlaybackState()
+                }
+            }
+
+            override suspend fun setPlaying(playing: Boolean): Unit =
+                withContext(Dispatchers.Main) {
+                    if (!deviceAudioOutputEnabled) return@withContext
+                    deviceDesiredPlaying = playing
+                    if (playing && player.currentPlaybackResource.value == null) {
+                        val pending = pendingPlayback.value
+                        val song = pending?.song ?: activeSong ?: return@withContext
+                        requestPlayback(song, activeQueue, activeIndex, currentPositionMs(), startPlaying = true)
+                    } else {
+                        setPlayingFromListenTogether(playing)
+                    }
+                }
+
+            override suspend fun seekTo(positionMs: Long) = withContext(Dispatchers.Main) { seekFromListenTogether(positionMs) }
+
+            override suspend fun setSpeed(speed: Float) = withContext(Dispatchers.Main) { player.setPlaybackSpeed(speed) }
+
+            override suspend fun setVolume(volume: Float) =
+                withContext(Dispatchers.Main) {
+                    if (volume.isFinite()) player.setVolume((volume.coerceIn(0f, 1f) * 100).roundToInt())
+                }
+
+            override suspend fun setAudioOutputEnabled(enabled: Boolean) =
+                withContext(Dispatchers.Main) {
+                    val enteringControllerMode = !enabled && deviceAudioOutputEnabled
+                    if (enteringControllerMode) playbackBeforeController = snapshot()
+                    if (!enabled && castOwnsPlayback) stopCastForRemotePlayback()
+                    deviceAudioOutputEnabled = enabled
+                    isFollowingDeviceConnect.value = !enabled
+                    if (enteringControllerMode) cancelDeviceLocalPlayback()
+                }
+
+            override suspend fun extendQueue(
+                shouldCommit: () -> Boolean,
+                acceptCandidate: (DcLocalPlaybackState) -> Boolean,
+            ): DcLocalPlaybackState? =
+                withContext(Dispatchers.Main) {
+                    if (!shouldCommit() || !canLoadDeviceRecommendations) return@withContext null
+                    val song = activeSong?.takeIf { it.startsRadio } ?: return@withContext null
+                    if (suggestedTracks.value.none { it.isUsableDeviceRecommendation() }) {
+                        radioJob?.takeIf { it.isActive }?.await()?.let { throw it }
+                        if (!shouldCommit() || !canLoadDeviceRecommendations) return@withContext null
+                        if (suggestedTracks.value.none { it.isUsableDeviceRecommendation() }) {
+                            val seedId = currentRadioSeedId ?: song.id
+                            val previous = radioJob
+                            if (radioContinuation == null) {
+                                bootstrapRecommendations(seedId, currentRadioPlaylistId, currentRadioParams)
+                            } else {
+                                continueRadioIfNeeded(seedId)
+                            }
+                            radioJob?.takeIf { it !== previous }?.await()?.let { throw it }
+                        }
+                    }
+                    if (!shouldCommit() || !canLoadDeviceRecommendations) return@withContext null
+                    val songs = suggestedTracks.value.filter { it.isUsableDeviceRecommendation() }.take(6)
+                    if (songs.isEmpty()) return@withContext null
+                    val queue =
+                        MusicQueue().apply {
+                            restore(connectedQueue())
+                            addToQueue(songs, false)
+                        }
+                    val candidate = snapshot().copy(queue = queue.snapshot())
+                    if (!shouldCommit() || !acceptCandidate(candidate)) return@withContext null
+                    suggestedTracks.value = suggestedTracks.value.filterNot { it in songs }
+                    editQueue { restore(candidate.queue) }
+                    snapshot()
+                }
+
+            override suspend fun acknowledge(snapshot: DcPlaybackSnapshot) {
+                withContext(Dispatchers.Main) {
+                    if (appliedDeviceSession != snapshot.sessionId) cancelLocalPreloading()
+                    appliedDeviceSession = snapshot.sessionId
+                    appliedDeviceTrackRevision = snapshot.trackRevision
+                    deviceDesiredPlaying = snapshot.playback.playing
+                }
+            }
+
+            override fun setExternalReportingEnabled(
+                enabled: Boolean,
+                session: DcScrobbleSession?,
+            ) {
+                if (externalReportingEnabled.value != enabled) {
+                    takeListeningRecord(listeningSession)?.let(::recordListeningPlay)
+                    listeningSession = null
+                }
+                externalReportingEnabled.value = enabled
+                scrobbleManager.setReportingEnabled(enabled, activeSong, player.isPlaying.value, session)
+            }
+        }
+
+    private fun cancelLocalPreloading() {
+        preResolveJob?.cancel()
+        preResolveKey = null
+        player.cancelCrossfadeTransition()
+    }
+
+    private fun cancelDeviceLocalPlayback(clearSelection: Boolean = false) {
+        ++requestGeneration
+        resolveJob?.cancel()
+        audioQualityReloadJob?.cancel()
+        queuedContinuePlayback?.cancel()
+        queuedContinuePlayback = null
+        preResolveJob?.cancel()
+        preResolveKey = null
+        radioJob?.cancel()
+        sleepTimerController.cancel()
+        videoModeRequestId++
+        videoModeJob?.cancel()
+        clearVideoMode()
+        player.cancelCrossfadeTransition()
+        revokePromotedSuggestion()
+        pendingPlayback.value = null
+        playbackError.value = null
+        if (clearSelection) player.clearSelection() else player.stop()
+    }
+
     private val podcastProgress =
         PodcastPlaybackProgress(
             CoroutineScope(scope.coroutineContext + persistenceDispatcher),
@@ -256,6 +696,7 @@ internal class IosPlaybackController(
         val startPositionMs: Long,
         val isLoading: Boolean = true,
         val startPlaying: Boolean = true,
+        val resumePositionPending: Boolean = false,
     ) {
         val queue: List<SongItem>
             get() = queueSnapshot.displayedItems
@@ -263,38 +704,56 @@ internal class IosPlaybackController(
             get() = queueSnapshot.currentIndex
     }
 
+    private fun MusicQueueSnapshot.entriesOrNull(): List<MusicQueueEntry>? {
+        val keys = displayedEntryKeys?.takeIf { it.size == displayedItems.size } ?: return null
+        return displayedItems.mapIndexed { index, song -> MusicQueueEntry(keys[index], song) }
+    }
+
     private val baseState =
         combine(
             player.currentSong,
             player.isPlaying,
-            player.currentPosition,
             player.duration,
-            player.songQueue,
-        ) { song, isPlaying, position, duration, queue ->
-            PlaybackUiState(song, isPlaying, position, duration, queue)
-        }.combine(player.bufferedPosition) { state, buffered ->
-            state.copy(bufferedPositionMs = buffered)
-        }.combine(player.currentPlaybackResource) { state, resource ->
-            state.copy(
+            player.queueState,
+            player.currentPlaybackResource,
+        ) { song, isPlaying, duration, queueState, resource ->
+            PlaybackUiState(
+                currentSong = song,
+                isPlaying = isPlaying,
+                durationMs = duration,
+                queue = queueState.entries.map { it.song },
+                queueEntries = queueState.entries,
+                currentQueueIndex = queueState.currentIndex,
                 isAudioProcessingAvailable = canUseIosAudioProcessingTap(resource, resource?.url.orEmpty()),
                 playbackResource = resource,
             )
-        }.combine(player.playbackSpeed) { state, speed ->
-            state.copy(playbackSpeed = speed)
-        }.combine(player.playbackPitch) { state, pitch ->
-            state.copy(playbackPitch = pitch)
-        }.combine(player.isPitchProcessingAvailable) { state, available ->
-            state.copy(isPitchProcessingAvailable = available)
-        }.combine(player.isWaitingToPlay) { state, waiting ->
-            state.copy(isLoading = waiting && state.isPlaying)
+        }.combine(
+            combine(
+                player.playbackSpeed,
+                player.playbackPitch,
+                player.isPitchProcessingAvailable,
+                player.isWaitingToPlay,
+            ) { speed, pitch, pitchAvailable, waiting ->
+                listOf(speed, pitch, pitchAvailable, waiting)
+            },
+        ) { state, meta ->
+            state.copy(
+                playbackSpeed = meta[0] as Float,
+                playbackPitch = meta[1] as Float,
+                isPitchProcessingAvailable = meta[2] as Boolean,
+                isLoading = (meta[3] as Boolean) && state.isPlaying,
+            )
         }
     private val pendingPlayback = MutableStateFlow<PendingPlayback?>(null)
+    private var backwardDestination: Long? = null
     private val activeSong: SongItem?
-        get() = pendingPlayback.value?.song ?: player.currentSong.value
+        get() =
+            controllerPlayback.value?.let { it.queue.displayedItems.getOrNull(it.queue.currentIndex) }
+                ?: pendingPlayback.value?.song ?: player.currentSong.value
     private val activeQueue: List<SongItem>
-        get() = pendingPlayback.value?.queue ?: player.songQueue.value
+        get() = controllerPlayback.value?.queue?.displayedItems ?: pendingPlayback.value?.queue ?: player.songQueue.value
     private val activeIndex: Int
-        get() = pendingPlayback.value?.index ?: player.currentMediaItemIndex.value
+        get() = controllerPlayback.value?.queue?.currentIndex ?: pendingPlayback.value?.index ?: player.currentMediaItemIndex.value
     private val failureSkipBudget = PlaybackFailureSkipBudget()
     private val playbackError = MutableStateFlow<PlaybackError?>(null)
     private val canApplyListenTogetherPlayback: Boolean
@@ -332,42 +791,76 @@ internal class IosPlaybackController(
     private var videoSurfaceHeaders: Map<String, String>? = null
 
     private val coreState =
-        combine(baseState, player.currentMediaItemIndex, pendingPlayback, playbackError) { base, index, pending, error ->
+        combine(baseState, pendingPlayback, playbackError) { base, pending, error ->
             base.copy(
                 currentSong = pending?.song ?: base.currentSong,
                 isPlaying = base.isPlaying && pending == null,
-                positionMs = pending?.startPositionMs ?: base.positionMs,
-                bufferedPositionMs = if (pending != null) 0L else base.bufferedPositionMs,
                 durationMs = if (pending != null) (pending.song.duration?.times(1000L) ?: 0L) else base.durationMs,
                 queue = pending?.queue ?: base.queue,
-                currentQueueIndex = pending?.index ?: index,
+                queueEntries = if (pending != null) pending.queueSnapshot.entriesOrNull() else base.queueEntries,
+                currentQueueIndex = pending?.index ?: base.currentQueueIndex,
+                backwardDestination = backwardDestination,
                 isLoading = pending?.isLoading == true || (pending == null && base.isLoading),
                 error = error,
             )
         }
 
+    private val videoState =
+        combine(
+            videoPlaybackResource,
+            videoPositionMap,
+            isVideoModeActive,
+            isVideoResolving,
+        ) { resource, positionMap, active, resolving ->
+            listOf(resource, positionMap, active, resolving)
+        }
+
     private val extendedState =
         combine(coreState, queueTitle, queueChips, isQueueLoading, suggestedTracks) { base, title, chips, loading, suggested ->
             base.copy(queueTitle = title, queueChips = chips, isQueueLoading = loading, suggestedTracks = suggested)
-        }.combine(videoPlaybackResource) { state, resource -> state.copy(videoPlaybackResource = resource) }
-            .combine(videoPositionMap) { state, positionMap -> state.copy(videoPositionMap = positionMap) }
-            .combine(isVideoModeActive) { state, active ->
-                state.copy(isVideoModeActive = active, retimeLyricsOnVideoMode = false)
-            }.combine(isVideoResolving) { state, resolving -> state.copy(isVideoResolving = resolving) }
+        }.combine(castManager.state) { base, cast ->
+            base.copy(
+                castState = cast,
+                isPlaying = if (cast.isConnected && pendingPlayback.value == null) cast.isPlaying else base.isPlaying,
+                isLoading = if (castOwnsPlayback) pendingPlayback.value?.isLoading == true || cast.isBuffering else base.isLoading,
+                durationMs = if (cast.isConnected && pendingPlayback.value == null) cast.durationMs else base.durationMs,
+                playbackSpeed = if (castOwnsPlayback) 1f else base.playbackSpeed,
+                isAudioProcessingAvailable = base.isAudioProcessingAvailable && !castOwnsPlayback,
+                isPitchProcessingAvailable = base.isPitchProcessingAvailable && !castOwnsPlayback,
+            )
+        }.combine(castManager.devices) { base, devices -> base.copy(castDevices = devices) }
+            .combine(videoState) { state, video ->
+                state.copy(
+                    videoPlaybackResource = video[0] as PlaybackResource?,
+                    videoPositionMap = video[1] as CounterpartPositionMap?,
+                    isVideoModeActive = video[2] as Boolean,
+                    retimeLyricsOnVideoMode = false,
+                    isVideoResolving = video[3] as Boolean,
+                )
+            }
 
     private val sleepTimerPlayer =
         object : SleepTimerPlayer {
             override val isAvailable: Boolean
                 get() = player.currentSong.value != null
             override val currentPositionMs: Long
-                get() = player.currentPositionMs()
+                get() = currentPositionMs()
             override val durationMs: Long
-                get() = player.duration.value
-            override val playbackProgress = player.sleepTimerProgress
+                get() = if (castOwnsPlayback) castManager.state.value.durationMs else player.duration.value
+            override val playbackProgress =
+                combine(player.sleepTimerProgress, castManager.state) { local, cast ->
+                    if (cast.isConnected) cast.positionMs to cast.durationMs else local
+                }
+            override val queueState = player.queueState
             override var pauseAtEndOfMediaItems: Boolean = false
 
             override fun pause() {
-                player.pause()
+                if (castOwnsPlayback) {
+                    pendingPlayback.value = pendingPlayback.value?.copy(startPlaying = false)
+                    scope.launch { castManager.pause() }
+                } else {
+                    player.pause()
+                }
             }
 
             override fun cancelCrossfadeTransition() {
@@ -384,7 +877,7 @@ internal class IosPlaybackController(
 
     private val sleepTimerController = SleepTimerController(scope, sleepTimerPlayer)
 
-    override val state: StateFlow<PlaybackUiState> =
+    override val presentationState: StateFlow<PlaybackUiState> =
         combine(
             extendedState,
             isShuffled,
@@ -396,17 +889,97 @@ internal class IosPlaybackController(
                 repeatMode = repeat,
                 sleepTimerState = sleepState,
             )
+        }.combine(controllerPlayback) { local, remote ->
+            if (remote == null) {
+                local
+            } else {
+                local.copy(
+                    currentSong = remote.queue.displayedItems.getOrNull(remote.queue.currentIndex),
+                    queue = remote.queue.displayedItems,
+                    queueEntries = remote.queue.entriesOrNull(),
+                    currentQueueIndex = remote.queue.currentIndex,
+                    backwardDestination = null,
+                    queueTitle = remote.title,
+                    isPlaying = remote.playing,
+                    durationMs = remote.durationMs,
+                    isLoading = !remote.ready && remote.playbackError == null,
+                    isShuffled = remote.queue.isShuffled,
+                    repeatMode = RepeatMode.valueOf(remote.repeatMode.name),
+                    playbackSpeed = remote.speed,
+                    playbackPitch = remote.pitch ?: local.playbackPitch,
+                    isPitchProcessingAvailable = deviceConnectRemote?.targetSupportsPlaybackPitch == true,
+                    playbackResource = null,
+                    isAudioProcessingAvailable = false,
+                    queueChips = emptyList(),
+                    suggestedTracks = emptyList(),
+                    canExtendQueue = remote.canExtendQueue,
+                    error = remote.playbackError?.let { PlaybackError.STREAM_UNAVAILABLE },
+                    isVideoModeActive = false,
+                    isVideoResolving = false,
+                    videoPlaybackResource = null,
+                )
+            }
         }.stateIn(scope, SharingStarted.Eagerly, PlaybackUiState())
+
+    override val positionFlow: StateFlow<Long> =
+        combine(pendingPlayback, player.currentPosition, controllerPlayback, castManager.state) { pending, position, remote, cast ->
+            remote?.positionMs ?: pending?.startPositionMs
+                ?: if (cast.isConnected && cast.mediaVideoId == player.currentSong.value?.id &&
+                    player.currentPlaybackResource.value == null
+                ) {
+                    cast.positionMs
+                } else {
+                    position
+                }
+        }.stateIn(scope, SharingStarted.Eagerly, 0L)
+
+    override val bufferedPositionFlow: StateFlow<Long> =
+        combine(pendingPlayback, player.bufferedPosition, controllerPlayback) { pending, buffered, remote ->
+            if (remote != null || pending != null) 0L else buffered
+        }.stateIn(scope, SharingStarted.Eagerly, 0L)
+
+    // Keep synchronous snapshots current without copying the full state on unobserved position samples.
+    @OptIn(ExperimentalForInheritanceCoroutinesApi::class)
+    override val state: StateFlow<PlaybackUiState> =
+        object : StateFlow<PlaybackUiState> {
+            override val value: PlaybackUiState
+                get() =
+                    presentationState.value.copy(
+                        positionMs = positionFlow.value,
+                        bufferedPositionMs = bufferedPositionFlow.value,
+                    )
+
+            override val replayCache: List<PlaybackUiState>
+                get() = listOf(value)
+
+            override suspend fun collect(collector: FlowCollector<PlaybackUiState>): Nothing {
+                combine(presentationState, positionFlow, bufferedPositionFlow) { base, position, buffered ->
+                    base.copy(positionMs = position, bufferedPositionMs = buffered)
+                }.distinctUntilChanged().collect(collector)
+                awaitCancellation()
+            }
+        }
 
     private var resolveJob: Job? = null
     private val audioRecovery = IosAudioRecovery()
 
-    override fun currentPositionMs(): Long = pendingPlayback.value?.startPositionMs ?: player.currentPositionMs()
+    override fun currentPositionMs(): Long {
+        controllerPlayback.value?.let { return it.positionMs }
+        pendingPlayback.value?.let { return it.startPositionMs }
+        val cast = castManager.state.value
+        return if (cast.isConnected && cast.mediaVideoId != null && cast.mediaVideoId == player.currentSong.value?.id &&
+            player.currentPlaybackResource.value == null
+        ) {
+            cast.positionMs
+        } else {
+            player.currentPositionMs()
+        }
+    }
 
     private var audioQualityReloadJob: Job? = null
     private var preResolveJob: Job? = null
     private val recommendationHistory = RadioRecommendationHistory()
-    private var radioJob: Job? = null
+    private var radioJob: Deferred<Exception?>? = null
     private var radioContinuation: String? = null
     private var radioContinuationClassic: Boolean = Settings.shared.classicRecommendations
     private var radioExplicitFeed = false
@@ -422,7 +995,12 @@ internal class IosPlaybackController(
                 repeatMode.value != RepeatMode.ONE &&
                 !(repeatMode.value == RepeatMode.ALL && Settings.shared.disableLoadMoreWhenRepeatAll)
     private var preResolveKey: String? = null
+    private val hasPromotedSuggestion = MutableStateFlow(false)
     private var promotedSuggestion: PromotedSuggestion? = null
+        set(value) {
+            field = value
+            hasPromotedSuggestion.value = value != null
+        }
     private var requestGeneration = 0L
 
     private data class ListeningSession(
@@ -441,10 +1019,45 @@ internal class IosPlaybackController(
     private var crossfadeOutgoingListeningSession: ListeningSession? = null
     private var crossfadeScrobbleSnapshot: CrossfadeScrobbleSnapshot? = null
     private var queuedContinuePlayback: Job? = null
+    internal var isLocalPlaybackOwner: () -> Boolean = { !castOwnsPlayback && !deviceConnectOwnsPlayback }
 
     init {
         player.playbackCache = audioStorage?.playbackCache
-        player.onRemotePlay = {
+        player.canResumeOnBluetoothConnect = {
+            scope.isActive && !guestLocked && isLocalPlaybackOwner() &&
+                presentationState.value.castState.status == CastConnectionStatus.DISCONNECTED &&
+                pendingPlayback.value == null && queuedContinuePlayback?.isActive != true &&
+                resolveJob?.isActive != true && audioQualityReloadJob?.isActive != true &&
+                !isVideoResolving.value && playbackError.value == null
+        }
+        player.onRemoteCastPlayPause = { playing ->
+            if (castOwnsPlayback) {
+                Settings.shared.pendingContinuePlayback = false
+                val pending = pendingPlayback.value
+                if (playing == null) {
+                    togglePlayPause()
+                } else if (pending != null) {
+                    pendingPlayback.value = pending.copy(startPlaying = playing)
+                } else {
+                    scope.launch { if (playing) castManager.play() else castManager.pause() }
+                }
+                true
+            } else {
+                false
+            }
+        }
+        player.onRemoteTogglePlayPause = {
+            if (deviceConnectRemote?.isActive == true) {
+                togglePlayPause()
+                true
+            } else {
+                false
+            }
+        }
+        player.onRemotePlay = remotePlay@{
+            if (castOwnsPlayback) return@remotePlay true
+            if (interceptDeviceCommand(DcPlaybackCommand(DcPlaybackAction.PLAY))) return@remotePlay true
+            if (!deviceAudioOutputEnabled) return@remotePlay true
             Settings.shared.pendingContinuePlayback = false
             val pending = pendingPlayback.value
             if (pending != null && pending.isLoading) {
@@ -462,7 +1075,9 @@ internal class IosPlaybackController(
                 false
             }
         }
-        player.onRemotePause = {
+        player.onRemotePause = remotePause@{
+            if (castOwnsPlayback) return@remotePause false
+            if (interceptDeviceCommand(DcPlaybackCommand(DcPlaybackAction.PAUSE))) return@remotePause true
             val cancelledQueued = queuedContinuePlayback?.isActive == true
             queuedContinuePlayback?.cancel()
             queuedContinuePlayback = null
@@ -471,6 +1086,76 @@ internal class IosPlaybackController(
             val handled = cancelledQueued || pending != null
             if (handled) savePlaybackState()
             handled
+        }
+        scope.launch {
+            var handledEnd: CastState? = null
+            var hadReceiver = false
+            castManager.state.collect { cast ->
+                sleepTimerController.setFadeOutAvailable(cast.status == CastConnectionStatus.DISCONNECTED)
+                player.updateCastPlayback(cast)
+                if (cast.status == CastConnectionStatus.DISCONNECTED && hadReceiver) {
+                    updateCastPodcastProgress(cast)
+                    podcastProgress.flush()
+                } else {
+                    updatePodcastProgress()
+                }
+                hadReceiver = cast.status != CastConnectionStatus.DISCONNECTED && cast.mediaGeneration > 0L
+                if (cast.isConnected && cast.isPlaying && !cast.hasEnded) handledEnd = null
+                if (shouldHandleCastPlaybackEnd(cast, handledEnd?.mediaGeneration) && pendingPlayback.value == null &&
+                    !guestLocked && !inListenTogether && !deviceConnectOwnsPlayback
+                ) {
+                    handledEnd = cast
+                    savePlaybackState()
+                    if (sleepTimerController.isStopAfterCurrentSong) {
+                        sleepTimerController.onEndOfMediaItem()
+                    } else if (repeatMode.value ==
+                        RepeatMode.ONE
+                    ) {
+                        activeSong?.let { requestPlayback(it, activeQueue, activeIndex, startPlaying = true) }
+                    } else {
+                        if (activeIndex == activeQueue.lastIndex && repeatMode.value != RepeatMode.ALL && canAutoLoadMore &&
+                            suggestedTracks.value.isEmpty()
+                        ) {
+                            val generation = requestGeneration
+                            scope.launch {
+                                fun completionIsCurrent(): Boolean {
+                                    val current = castManager.state.value
+                                    return handledEnd === cast && generation == requestGeneration &&
+                                        pendingPlayback.value == null && current.isConnected &&
+                                        current.mediaGeneration == cast.mediaGeneration && current.hasEnded &&
+                                        current.queueEntry == cast.queueEntry && !guestLocked && !inListenTogether &&
+                                        !deviceConnectOwnsPlayback
+                                }
+
+                                if (!completionIsCurrent()) return@launch
+                                radioJob?.join()
+                                if (!completionIsCurrent()) return@launch
+                                if (suggestedTracks.value.isEmpty() && canAutoLoadMore) {
+                                    currentRadioSeedId?.let { seedId ->
+                                        if (radioContinuation != null) {
+                                            continueRadioIfNeeded(seedId)
+                                        } else {
+                                            bootstrapRecommendations(seedId, currentRadioPlaylistId, currentRadioParams)
+                                        }
+                                        radioJob?.join()
+                                    }
+                                }
+                                if (!completionIsCurrent()) return@launch
+                                if (sleepTimerController.isStopAfterCurrentSong) {
+                                    sleepTimerController.onEndOfMediaItem()
+                                } else {
+                                    skipToNextFromListenTogether(startPlaying = true)
+                                }
+                            }
+                            return@collect
+                        }
+                        skipToNextFromListenTogether(startPlaying = true)
+                    }
+                }
+            }
+        }
+        scope.launch {
+            snapshotFlow { Settings.shared.castEnabled }.collect { enabled -> if (!enabled && castOwnsPlayback) disconnectCast() }
         }
         restorePersistedPlayback()
         scope.launch {
@@ -518,6 +1203,7 @@ internal class IosPlaybackController(
             val center = NSNotificationCenter.defaultCenter
             val observer =
                 center.addObserverForName(UIApplicationDidEnterBackgroundNotification, null, NSOperationQueue.mainQueue) {
+                    castManager.enterBackground()
                     var task = UIBackgroundTaskInvalid
 
                     fun finish() {
@@ -541,12 +1227,16 @@ internal class IosPlaybackController(
                         }
                     }
                 }
+            val foregroundObserver =
+                center.addObserverForName(UIApplicationWillEnterForegroundNotification, null, NSOperationQueue.mainQueue) {
+                    castManager.enterForeground()
+                }
             val terminationObserver =
                 center.addObserverForName(UIApplicationWillTerminateNotification, null, NSOperationQueue.mainQueue) {
                     val checkpoint = savePlaybackState()
                     val podcastWrite = podcastProgress.flush()
                     runBlocking {
-                        runCatching { checkpoint.await() }
+                        val _ = runCatching { checkpoint.await() }
                         podcastWrite?.join()
                     }
                 }
@@ -555,13 +1245,38 @@ internal class IosPlaybackController(
             } finally {
                 center.removeObserver(observer)
                 center.removeObserver(terminationObserver)
+                center.removeObserver(foregroundObserver)
+                castManager.closeImmediately()
             }
+        }
+        scope.launch {
+            observeSponsorBlockSkipping(
+                currentSong = player.currentSong,
+                currentPosition = player.currentPosition,
+                duration = player.duration,
+                isPlaying = player.isPlaying,
+                enabled = snapshotFlow { Settings.shared.sponsorBlockEnabled },
+                canSeek = {
+                    Settings.shared.sponsorBlockEnabled && !guestLocked && !castOwnsPlayback && !isFollowingDeviceConnect.value &&
+                        presentationState.value.castState.status == CastConnectionStatus.DISCONNECTED &&
+                        !player.queueTransitionPending && !player.crossfadeTransitionPending &&
+                        pendingPlayback.value == null &&
+                        player.currentPlaybackResource.value?.videoId == player.currentSong.value?.id
+                },
+                seekTo = { position -> seekToAutomatic(position) },
+                onSkipped = { PlaybackSnackbarEvents.emit(Res.string.sponsorblock_skipped) },
+                onSegmentStartsChanged = player::setSponsorBlockSegmentStarts,
+                currentPositionMs = player::currentPositionMs,
+            )
         }
         scope.launch {
             TokenlessStreamRenewal.observe(
                 player.currentPlaybackResource,
                 player.currentPosition,
-                isActive = { player.isPlaying.value && pendingPlayback.value == null && !player.isCrossfadeReportingActive.value },
+                isActive = {
+                    !castOwnsPlayback && player.isPlaying.value && pendingPlayback.value == null &&
+                        !player.isCrossfadeReportingActive.value
+                },
             ) { resource ->
                 val song = player.currentSong.value ?: return@observe false
                 val instance = player.playbackInstance.value?.first
@@ -602,6 +1317,10 @@ internal class IosPlaybackController(
             var lastAudioQuality = Settings.shared.audioQuality
             snapshotFlow { Settings.shared.audioQuality }.distinctUntilChanged().collect { quality ->
                 if (quality == lastAudioQuality) return@collect
+                if (castOwnsPlayback) {
+                    lastAudioQuality = quality
+                    return@collect
+                }
                 lastAudioQuality = quality
                 preResolveJob?.cancel()
                 preResolveKey = null
@@ -641,15 +1360,30 @@ internal class IosPlaybackController(
             combine(player.isPlaying, player.currentSong, player.isCrossfadeReportingActive) { playing, song, overlapping ->
                 Triple(playing, song, overlapping)
             }.collectLatest { (playing, song, overlapping) ->
-                if (!overlapping && crossfadeScrobbleSnapshot == null) scrobbleManager.onPlayerStateChanged(playing, song)
+                if (externalReportingEnabled.value && !overlapping && crossfadeScrobbleSnapshot == null) {
+                    scrobbleManager.onPlayerStateChanged(playing, song)
+                }
             }
         }
+        @OptIn(ExperimentalCoroutinesApi::class)
         scope.launch {
-            combine(player.currentSong, player.currentPosition, player.isPlaying) { _, _, _ -> Unit }
-                .collect { updatePodcastProgress() }
+            player.currentSong
+                .map { it?.isPodcast == true }
+                .distinctUntilChanged()
+                .flatMapLatest { isPodcast ->
+                    if (!isPodcast) {
+                        emptyFlow()
+                    } else {
+                        combine(player.currentSong, player.currentPosition, player.isPlaying) { _, _, _ -> Unit }
+                    }
+                }.collect { updatePodcastProgress() }
         }
         scope.launch {
-            observePlaybackCheckpoints(player.isPlaying, snapshotFlow { Settings.shared.persistentQueue }) {
+            val ownerPlaying =
+                combine(player.isPlaying, castManager.state) { localPlaying, cast ->
+                    if (cast.status != CastConnectionStatus.DISCONNECTED) cast.isConnected && cast.isPlaying else localPlaying
+                }.distinctUntilChanged()
+            observePlaybackCheckpoints(ownerPlaying, snapshotFlow { Settings.shared.persistentQueue }) {
                 try {
                     savePlaybackState().await()
                 } catch (error: CancellationException) {
@@ -658,10 +1392,12 @@ internal class IosPlaybackController(
                 }
             }
         }
+        @OptIn(ExperimentalCoroutinesApi::class)
         scope.launch {
-            combine(player.isPlaying, player.currentPosition) { playing, position -> position.takeUnless { playing } }
-                .distinctUntilChanged()
-                .collect { position -> if (position != null) savePlaybackState() }
+            player.isPlaying
+                .flatMapLatest { playing ->
+                    if (playing) emptyFlow() else player.currentPosition
+                }.collect { savePlaybackState() }
         }
         scope.launch {
             combine(
@@ -798,10 +1534,12 @@ internal class IosPlaybackController(
                     preResolveKey = null
                     preResolveInstance = instance
                 }
-                if (!inListenTogether && !sleepTimerController.isStopAfterCurrentSong && dur > 0L &&
+                if (deviceConnectRemote?.isActive != true && deviceAudioOutputEnabled && !inListenTogether &&
+                    !sleepTimerController.isStopAfterCurrentSong &&
+                    dur > 0L &&
                     (pos >= 15_000L || pos >= dur - 30_000L)
                 ) {
-                    val queueState = state.value
+                    val queueState = presentationState.value
                     val queue = queueState.queue
                     val outgoingIndex = queueState.currentQueueIndex
                     val nextIndex = outgoingIndex + 1
@@ -814,7 +1552,7 @@ internal class IosPlaybackController(
                     val nextQueueIndex = if (nextIndex <= queue.lastIndex) nextIndex else 0
                     val playbackInstanceId = instance ?: return@collect
                     val nextSongKey = nextSong?.let { "$playbackInstanceId:$outgoingIndex:$nextQueueIndex:${it.id}" }
-                    if (nextSong != null && (nextQueuedSong == null || nextQueueIndex != state.value.currentQueueIndex) &&
+                    if (nextSong != null && (nextQueuedSong == null || nextQueueIndex != presentationState.value.currentQueueIndex) &&
                         nextSongKey != preResolveKey
                     ) {
                         preResolveKey = nextSongKey
@@ -823,7 +1561,7 @@ internal class IosPlaybackController(
                             scope.launch {
                                 val expectedCurrentSongId = player.currentSong.value?.id ?: return@launch
                                 val expectedIndex = player.currentMediaItemIndex.value
-                                var preparedQueueIndex = if (nextIndex <= state.value.queue.lastIndex) nextIndex else 0
+                                var preparedQueueIndex = if (nextIndex <= presentationState.value.queue.lastIndex) nextIndex else 0
                                 try {
                                     var resource = resolveAudioResource(nextSong)
                                     currentCoroutineContext().ensureActive()
@@ -910,26 +1648,34 @@ internal class IosPlaybackController(
                     }
                 }
         }
+        @OptIn(ExperimentalCoroutinesApi::class)
         scope.launch {
-            combine(player.playbackInstance, player.currentPosition, player.duration) { instance, position, duration ->
-                Triple(instance?.first, position, duration)
-            }.collect { (instance, position, duration) ->
-                val promoted = promotedSuggestion ?: return@collect
-                val leadMs = (Settings.shared.crossfadeDuration * 1000f).toLong() + SUGGESTION_PREPARE_LEAD_MS
-                // Replaying an earlier entry or seeking back leaves the preparation window.
-                // The extra lead allows small duration corrections before demoting the suggestion.
-                if (instance != null &&
-                    (
-                        instance != promoted.playbackInstanceId ||
-                            (duration > 0L && duration - position > leadMs + SUGGESTION_PREPARE_LEAD_MS)
-                    ) &&
-                    pendingPlayback.value == null && !player.isCrossfadeReportingActive.value
-                ) {
-                    revokePromotedSuggestion()
-                    preResolveJob?.cancel()
-                    preResolveKey = null
+            hasPromotedSuggestion
+                .flatMapLatest { active ->
+                    if (!active) {
+                        emptyFlow()
+                    } else {
+                        combine(player.playbackInstance, player.currentPosition, player.duration) { instance, position, duration ->
+                            Triple(instance?.first, position, duration)
+                        }
+                    }
+                }.collect { (instance, position, duration) ->
+                    val promoted = promotedSuggestion ?: return@collect
+                    val leadMs = (Settings.shared.crossfadeDuration * 1000f).toLong() + SUGGESTION_PREPARE_LEAD_MS
+                    // Replaying an earlier entry or seeking back leaves the preparation window.
+                    // The extra lead allows small duration corrections before demoting the suggestion.
+                    if (instance != null &&
+                        (
+                            instance != promoted.playbackInstanceId ||
+                                (duration > 0L && duration - position > leadMs + SUGGESTION_PREPARE_LEAD_MS)
+                        ) &&
+                        pendingPlayback.value == null && !player.isCrossfadeReportingActive.value
+                    ) {
+                        revokePromotedSuggestion()
+                        preResolveJob?.cancel()
+                        preResolveKey = null
+                    }
                 }
-            }
         }
         scope.launch {
             combine(player.currentMediaItemIndex, pendingPlayback) { _, pending -> pending?.queueSnapshot ?: player.queueSnapshot() }
@@ -954,7 +1700,12 @@ internal class IosPlaybackController(
             }
         }
         scope.launch {
-            combine(state, snapshotFlow { Settings.shared.autoLoadMore to Settings.shared.disableLoadMoreWhenRepeatAll }) { _, _ ->
+            combine(
+                presentationState,
+                positionFlow.map { it > 3_000L }.distinctUntilChanged(),
+                guestLockedFlow,
+                snapshotFlow { Settings.shared.autoLoadMore to Settings.shared.disableLoadMoreWhenRepeatAll },
+            ) { _, _, _, _ ->
                 (!guestLocked && canSkipNext) to (!guestLocked && canSkipPrevious)
             }.distinctUntilChanged().collect { (next, previous) ->
                 player.updateRemoteSkipAvailability(next, previous)
@@ -967,14 +1718,30 @@ internal class IosPlaybackController(
             }
         }
         scope.launch {
-            player.nextTrackRequests.collect { if (!guestLocked) skipToNextFromListenTogether() }
+            player.nextTrackRequests.collect {
+                if (interceptDeviceCommand(
+                        DcPlaybackCommand(DcPlaybackAction.NEXT, startPlaying = localSongChangeStartsPlayback()),
+                    )
+                ) {
+                    return@collect
+                }
+                if (!guestLocked && !(pendingPlayback.value == null && canApplyListenTogetherPlayback && player.finishCrossfadeForSkip())) {
+                    skipToNextFromListenTogether()
+                }
+            }
         }
         scope.launch {
-            player.previousTrackRequests.collect { if (!guestLocked) skipToPreviousFromListenTogether() }
+            player.previousTrackRequests.collect {
+                if (!interceptDeviceCommand(DcPlaybackCommand(DcPlaybackAction.PREVIOUS, startPlaying = localSongChangeStartsPlayback())) &&
+                    !guestLocked
+                ) {
+                    skipToPreviousFromListenTogether()
+                }
+            }
         }
         scope.launch {
             player.seekRequests.collect { (position, relative) ->
-                val base = if (relative) pendingPlayback.value?.startPositionMs ?: player.currentPositionMs() else 0L
+                val base = if (relative) currentPositionMs() else 0L
                 seekTo(base + position.coerceIn(-base, Long.MAX_VALUE - base))
             }
         }
@@ -982,9 +1749,16 @@ internal class IosPlaybackController(
             player.onEOF.collect { endedPlaybackInstanceId ->
                 if (!player.consumePendingEof(endedPlaybackInstanceId)) return@collect
                 savePlaybackState()
-                if (guestLocked) return@collect
+                if (guestLocked || !deviceAudioOutputEnabled) return@collect
                 if (sleepTimerController.isStopAfterCurrentSong) {
+                    if (deviceConnectRemote?.isActive == true) {
+                        interceptDeviceCommand(DcPlaybackCommand(DcPlaybackAction.PAUSE))
+                    }
                     sleepTimerController.onEndOfMediaItem()
+                    return@collect
+                }
+                if (deviceConnectRemote?.isActive == true) {
+                    deviceConnectRemote?.playbackEnded()
                     return@collect
                 }
                 if (pendingPlayback.value != null) return@collect
@@ -1027,6 +1801,7 @@ internal class IosPlaybackController(
                 repeatMode,
                 snapshotFlow { Settings.shared.autoLoadMore to Settings.shared.disableLoadMoreWhenRepeatAll },
             ) { idx, q, _, _ -> idx to q }.collect { (idx, q) ->
+                if (!deviceAudioOutputEnabled || deviceRecommendationsLocked) return@collect
                 if (deferredRadioBootstrap && canAutoLoadMore && radioJob?.isActive != true) {
                     currentRadioSeedId?.let { seedId ->
                         bootstrapRecommendations(seedId, currentRadioPlaylistId, currentRadioParams)
@@ -1041,13 +1816,21 @@ internal class IosPlaybackController(
         }
         scope.launch {
             player.sabrPreparationFailures.collect { failure ->
-                reportAudioCaptureFailure(failure)
                 val song = player.currentSong.value ?: return@collect
                 if (song.id != failure.resource.videoId || pendingPlayback.value != null) return@collect
                 audioRecovery.select(song.id)
-                if (!audioRecovery.retry(failure)) return@collect
+                val retry = audioRecovery.retry(failure)
+                val generation = requestGeneration
                 val instance = player.playbackInstance.value?.first
                 val current = player.currentPlaybackResource.value
+                val reloadJob = audioQualityReloadJob
+                val isCurrent = {
+                    requestGeneration == generation && player.currentSong.value?.id == song.id &&
+                        player.playbackInstance.value?.first == instance && player.currentPlaybackResource.value === current &&
+                        pendingPlayback.value == null
+                }
+                reportAudioCaptureFailure(failure)
+                if (!retry || !isCurrent() || audioQualityReloadJob !== reloadJob) return@collect
                 audioQualityReloadJob?.cancel()
                 audioQualityReloadJob =
                     scope.launch {
@@ -1056,12 +1839,9 @@ internal class IosPlaybackController(
                                 resolveAudioResource(
                                     song,
                                     skipCachedAudio = true,
-                                    refresh = failure.category == PlaybackFailureCategory.URL_EXPIRED,
+                                    refresh = PlaybackRecoveryPolicy.requiresFreshUrl(failure.category),
                                 )
-                            player.replacePlaybackResourceInBackground(song, fresh) {
-                                player.playbackInstance.value?.first == instance && player.currentPlaybackResource.value === current &&
-                                    pendingPlayback.value == null
-                            }
+                            player.replacePlaybackResourceInBackground(song, fresh, isCurrent)
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (_: Exception) {
@@ -1143,7 +1923,9 @@ internal class IosPlaybackController(
         shouldPlayAfterSongChange(
             keepPaused = Settings.shared.keepPausedOnSongChange,
             hasCurrentSong = activeSong != null,
-            playbackRequested = pendingPlayback.value?.startPlaying ?: player.wantsPlayback,
+            playbackRequested =
+                controllerPlayback.value?.playing ?: pendingPlayback.value?.startPlaying
+                    ?: if (castOwnsPlayback) castManager.state.value.isPlaying else player.wantsPlayback,
         )
 
     override fun play(
@@ -1165,10 +1947,29 @@ internal class IosPlaybackController(
         songsOnly: Boolean,
         index: Int,
         shuffle: Boolean = false,
+        title: String? = null,
     ) {
         if (guestLocked) return
         val songs = queue.ifEmpty { listOf(song) }
         if (songs.none { !it.isUnavailable }) return
+        if (interceptDeviceCommand(
+                DcPlaybackCommand(
+                    DcPlaybackAction.REPLACE_QUEUE,
+                    songs = songs,
+                    index = index,
+                    title = title,
+                    finite = queue.isNotEmpty(),
+                    songsOnly = songsOnly,
+                    enabled = shuffle,
+                    preserveHistory = false,
+                    startPlaying = localSongChangeStartsPlayback(),
+                ),
+            )
+        ) {
+            return
+        }
+        explicitDeviceRadio = false
+        deviceRecommendationsLocked = false
         clearRadioState()
         recommendationsSongsOnly = songsOnly
         isFiniteQueue = queue.isNotEmpty()
@@ -1185,7 +1986,20 @@ internal class IosPlaybackController(
         if (songs.none { !it.isUnavailable }) return
         val adjustedIndex = startIndex.coerceIn(0, songs.lastIndex.coerceAtLeast(0))
         val seed = songs.getOrNull(adjustedIndex) ?: return
-        play(seed, songs, songsOnly = false, index = adjustedIndex)
+        if (interceptDeviceCommand(
+                DcPlaybackCommand(
+                    DcPlaybackAction.REPLACE_QUEUE,
+                    songs = songs,
+                    index = adjustedIndex,
+                    title = queueTitle,
+                    finite = true,
+                    startPlaying = localSongChangeStartsPlayback(),
+                ),
+            )
+        ) {
+            return
+        }
+        play(seed, songs, songsOnly = false, index = adjustedIndex, title = queueTitle)
         this.queueTitle.value = queueTitle
         if (songs.size > 1) activeSong?.let { bootstrapRecommendations(it.id) }
     }
@@ -1197,15 +2011,45 @@ internal class IosPlaybackController(
     ) {
         val playable = songs.filterNot { it.isUnavailable }
         val index = playable.indices.randomOrNull() ?: return
-        play(playable[index], playable, songsOnly, index, shuffle = true)
+        if (guestLocked) return
+        if (interceptDeviceCommand(
+                DcPlaybackCommand(
+                    DcPlaybackAction.REPLACE_QUEUE,
+                    songs = playable,
+                    index = index,
+                    title = queueTitle,
+                    enabled = true,
+                    finite = true,
+                    songsOnly = songsOnly,
+                    preserveHistory = false,
+                    startPlaying = localSongChangeStartsPlayback(),
+                ),
+            )
+        ) {
+            return
+        }
+        play(playable[index], playable, songsOnly, index, shuffle = true, title = queueTitle)
         this.queueTitle.value = queueTitle
         if (playable.size > 1) activeSong?.let { bootstrapRecommendations(it.id) }
     }
 
+    override val wantsPlayback: Boolean get() = pendingPlayback.value?.startPlaying ?: player.wantsPlayback
+
     override fun togglePlayPause() {
         if (guestLocked) return
+        if (castOwnsPlayback) {
+            val pending = pendingPlayback.value
+            if (pending != null) {
+                pendingPlayback.value = pending.copy(startPlaying = !pending.startPlaying)
+            } else {
+                scope.launch { if (castManager.state.value.isPlaying) castManager.pause() else castManager.play() }
+            }
+            return
+        }
+        val playing = controllerPlayback.value?.playing ?: pendingPlayback.value?.startPlaying ?: player.isPlaying.value
+        if (interceptDeviceCommand(DcPlaybackCommand(if (playing) DcPlaybackAction.PAUSE else DcPlaybackAction.PLAY))) return
         if (pendingPlayback.value?.isLoading == true) return
-        val snapshot = state.value
+        val snapshot = presentationState.value
         if (snapshot.error == null && player.isPlaying.value) {
             player.pause()
         } else if (snapshot.error == null && player.currentPlaybackResource.value != null && player.loadError.value == null) {
@@ -1217,7 +2061,7 @@ internal class IosPlaybackController(
                     it,
                     activeQueue,
                     activeIndex.coerceAtLeast(0),
-                    pendingPlayback.value?.startPositionMs ?: player.currentPositionMs(),
+                    currentPositionMs(),
                 )
             }
         }
@@ -1239,6 +2083,7 @@ internal class IosPlaybackController(
     }
 
     override fun setVideoMode(wantVideo: Boolean) {
+        if (castOwnsPlayback || controllerPlayback.value != null || !deviceAudioOutputEnabled) return
         videoModeRequestId++
         val requestId = videoModeRequestId
         videoModeJob?.cancel()
@@ -1279,10 +2124,11 @@ internal class IosPlaybackController(
                         if (resolvedVideo.videoId == song.id) {
                             song
                         } else {
-                            withContext(videoPlaybackDispatcher) {
-                                videoSongLookup?.invoke(resolvedVideo.videoId)
-                                    ?: repository().getSongMetadata(resolvedVideo.videoId)
-                            }
+                            resolvedVideo.targetSong
+                                ?: withContext(videoPlaybackDispatcher) {
+                                    videoSongLookup?.invoke(resolvedVideo.videoId)
+                                        ?: repository().getSongMetadata(resolvedVideo.videoId)
+                                }
                         } ?: return@launch
                     val hints =
                         videoSong.toContentHints(wantVideo = true).withIosAudioCapabilities(
@@ -1343,29 +2189,59 @@ internal class IosPlaybackController(
 
     override fun seekTo(positionMs: Long) {
         if (guestLocked) return
+        if (interceptDeviceCommand(DcPlaybackCommand(DcPlaybackAction.SEEK, positionMs = positionMs.coerceAtLeast(0L)))) return
         seekFromListenTogether(positionMs)
-        listenTogether?.sendSeek(pendingPlayback.value?.startPositionMs ?: player.currentPositionMs())
+        listenTogether?.sendSeek(currentPositionMs())
     }
 
-    internal fun seekFromListenTogether(positionMs: Long) {
+    internal fun seekToAutomatic(positionMs: Long) {
+        if (guestLocked) return
+        seekFromListenTogether(positionMs, publishCommand = false)
+        listenTogether?.sendSeek(player.currentPositionMs())
+    }
+
+    internal fun seekFromListenTogether(
+        positionMs: Long,
+        publishCommand: Boolean = true,
+    ) {
         if (!canApplyListenTogetherPlayback) return
+        if (castOwnsPlayback) {
+            val duration = presentationState.value.durationMs
+            val target = positionMs.coerceIn(0L, duration.takeIf { it > 0L } ?: Long.MAX_VALUE)
+            val pending = pendingPlayback.value
+            if (pending != null) {
+                pendingPlayback.value = pending.copy(startPositionMs = target, resumePositionPending = false)
+            } else {
+                scope.launch {
+                    castManager.seekTo(target)
+                    savePlaybackState()
+                }
+            }
+            return
+        }
         val pending = pendingPlayback.value
         val duration = if (pending != null) pending.song.duration?.times(1000L) else player.duration.value
         val target = positionMs.coerceIn(0L, duration?.takeIf { it > 0L } ?: Long.MAX_VALUE)
         if (pending != null) {
             pendingPlayback.value = pending.copy(startPositionMs = target)
         } else {
-            player.seekTo(target)
+            player.seekTo(target, publishCommand = publishCommand)
         }
         savePlaybackState()
     }
 
     override fun skipToNext() {
         if (guestLocked) return
+        if (interceptDeviceCommand(DcPlaybackCommand(DcPlaybackAction.NEXT, startPlaying = localSongChangeStartsPlayback()))) return
+        if (!castOwnsPlayback && pendingPlayback.value == null && canApplyListenTogetherPlayback && player.finishCrossfadeForSkip()) return
         skipToNextFromListenTogether(startPlaying = localSongChangeStartsPlayback())
     }
 
-    internal fun skipToNextFromListenTogether(startPlaying: Boolean = pendingPlayback.value?.startPlaying ?: player.isPlaying.value) {
+    internal fun skipToNextFromListenTogether(
+        startPlaying: Boolean =
+            pendingPlayback.value?.startPlaying
+                ?: if (castOwnsPlayback) castManager.state.value.isPlaying else player.isPlaying.value,
+    ) {
         if (!canApplyListenTogetherPlayback) return
         val queue = activeQueue
         val index = activeIndex + 1
@@ -1382,16 +2258,21 @@ internal class IosPlaybackController(
 
     override fun skipToPrevious() {
         if (guestLocked) return
-        if ((pendingPlayback.value?.startPositionMs ?: player.currentPositionMs()) > 3000L) {
+        if (interceptDeviceCommand(DcPlaybackCommand(DcPlaybackAction.PREVIOUS, startPlaying = localSongChangeStartsPlayback()))) return
+        if ((currentPositionMs()) > 3000L) {
             seekTo(0L)
         } else {
             skipToPreviousFromListenTogether(startPlaying = localSongChangeStartsPlayback())
         }
     }
 
-    internal fun skipToPreviousFromListenTogether(startPlaying: Boolean = pendingPlayback.value?.startPlaying ?: player.isPlaying.value) {
+    internal fun skipToPreviousFromListenTogether(
+        startPlaying: Boolean =
+            pendingPlayback.value?.startPlaying
+                ?: if (castOwnsPlayback) castManager.state.value.isPlaying else player.isPlaying.value,
+    ) {
         if (!canApplyListenTogetherPlayback) return
-        if ((pendingPlayback.value?.startPositionMs ?: player.currentPositionMs()) > 3000L) {
+        if ((currentPositionMs()) > 3000L) {
             seekFromListenTogether(0L)
             return
         }
@@ -1402,31 +2283,69 @@ internal class IosPlaybackController(
                 ?: if (repeatMode.value == RepeatMode.ALL) queue.lastOrNull() else null
         val prevIndex = if (index >= 0) index else queue.lastIndex
         prevSong?.let {
-            requestPlayback(it, queue, prevIndex, startPlaying = startPlaying)
+            requestPlayback(it, queue, prevIndex, startPlaying = startPlaying, backward = prevIndex != activeIndex)
         }
     }
 
     override fun setPlaybackSpeed(speed: Float) {
-        if (inListenTogether) return
+        if (inListenTogether || castOwnsPlayback) return
         val normalized = normalizePlaybackTempo(speed) ?: return
+        val remote = deviceConnectRemote
+        val linkedPitch =
+            normalized.takeIf {
+                Settings.shared.varispeed && (remote?.isFollowing != true || remote?.targetSupportsPlaybackPitch == true)
+            }
+        if (interceptDeviceCommand(DcPlaybackCommand(DcPlaybackAction.SPEED, speed = normalized))) {
+            if (linkedPitch != null) interceptDeviceCommand(DcPlaybackCommand(DcPlaybackAction.PITCH, pitch = linkedPitch))
+            return
+        }
         Settings.shared.playbackSpeed = normalized
         player.setPlaybackSpeed(normalized)
         if (Settings.shared.varispeed) setPlaybackPitch(normalized)
     }
 
+    override fun setPlaybackVolume(volume: Float) {
+        if (!volume.isFinite() || guestLocked) return
+        val normalized = volume.coerceIn(0f, 1f)
+        if (castOwnsPlayback) {
+            scope.launch { castManager.setVolume(normalized) }
+            return
+        }
+        if (interceptDeviceCommand(DcPlaybackCommand(DcPlaybackAction.VOLUME, volume = normalized))) return
+        player.setVolume((normalized * 100).roundToInt())
+    }
+
     override fun setPlaybackPitch(pitch: Float) {
+        if (castOwnsPlayback) return
         val normalized = normalizePlaybackTempo(pitch) ?: return
+        if (interceptDeviceCommand(DcPlaybackCommand(DcPlaybackAction.PITCH, pitch = normalized))) return
         Settings.shared.playbackPitch = normalized
         player.setPlaybackPitch(normalized)
     }
 
     override fun startRadio(song: SongItem) {
         if (guestLocked) return
-        val current = player.currentSong.value
-        if (pendingPlayback.value != null || current?.id != song.id || player.currentPlaybackResource.value == null ||
-            player.loadError.value != null
+        if (interceptDeviceCommand(
+                DcPlaybackCommand(
+                    DcPlaybackAction.REPLACE_QUEUE,
+                    songs = listOf(song),
+                    index = 0,
+                    finite = false,
+                    explicitRadioQueue = true,
+                    preserveCurrentTrack = true,
+                    startPlaying = localSongChangeStartsPlayback(),
+                ),
+            )
         ) {
+            return
+        }
+        explicitDeviceRadio = true
+        deviceRecommendationsLocked = false
+        val current = player.currentSong.value
+        val localResourceMissing = !castOwnsPlayback && player.currentPlaybackResource.value == null
+        if (pendingPlayback.value != null || current?.id != song.id || localResourceMissing || player.loadError.value != null) {
             play(song, emptyList())
+            explicitDeviceRadio = true
             return
         }
         preResolveJob?.cancel()
@@ -1439,10 +2358,10 @@ internal class IosPlaybackController(
     }
 
     override fun selectQueueChip(chipId: String) {
-        if (guestLocked) return
+        if (guestLocked || controllerPlayback.value != null) return
         val chip = queueChips.value.firstOrNull { it.id == chipId } ?: return
         if (chip.isSelected) return
-        val seedId = currentRadioSeedId ?: state.value.currentSong?.id ?: return
+        val seedId = currentRadioSeedId ?: presentationState.value.currentSong?.id ?: return
         bootstrapRecommendations(
             seedSongId = seedId,
             playlistId = chip.playlistId,
@@ -1469,12 +2388,28 @@ internal class IosPlaybackController(
 
     override fun playNext(songs: List<SongItem>) {
         if (guestLocked) return
+        if (interceptDeviceCommand(
+                DcPlaybackCommand(
+                    DcPlaybackAction.PLAY_NEXT,
+                    songs = songs,
+                    preventDuplicates = Settings.shared.preventDuplicateTracksInQueue,
+                ),
+            )
+        ) {
+            return
+        }
         editQueue { playNext(songs, Settings.shared.preventDuplicateTracksInQueue) }
         selectIdleQueue()
     }
 
     override fun addToQueue(songs: List<SongItem>) {
         if (guestLocked) return
+        if (interceptDeviceCommand(
+                DcPlaybackCommand(DcPlaybackAction.ADD, songs = songs, preventDuplicates = Settings.shared.preventDuplicateTracksInQueue),
+            )
+        ) {
+            return
+        }
         editQueue { addToQueue(songs, Settings.shared.preventDuplicateTracksInQueue) }
         selectIdleQueue()
     }
@@ -1515,9 +2450,11 @@ internal class IosPlaybackController(
         songs: List<SongItem>,
         startIndex: Int,
         title: String?,
-    ) {
-        val song = songs.getOrNull(startIndex) ?: return
-        requestPlayback(song, songs, startIndex, startPositionMs = 0L, startPlaying = false, preserveShuffle = false) ?: return
+    ): String? {
+        deviceConnectRemote?.stopAndAwait(clearPeers = false)
+        val song = songs.getOrNull(startIndex) ?: return null
+        val selected =
+            requestPlayback(song, songs, startIndex, startPositionMs = 0L, startPlaying = false, preserveShuffle = false) ?: return null
         val job = resolveJob
         job?.invokeOnCompletion { error ->
             if (error == null && resolveJob === job) {
@@ -1542,6 +2479,7 @@ internal class IosPlaybackController(
             }
             throw error
         }
+        return selected.id
     }
 
     private fun discardPendingPlayback() {
@@ -1582,59 +2520,186 @@ internal class IosPlaybackController(
 
     override fun playQueueIndex(index: Int) {
         if (guestLocked) return
+        if (interceptDeviceCommand(
+                DcPlaybackCommand(DcPlaybackAction.SELECT, index = index, startPlaying = localSongChangeStartsPlayback()),
+            )
+        ) {
+            return
+        }
         val queue = activeQueue
         queue.getOrNull(index)?.let { requestPlayback(it, queue, index, startPlaying = localSongChangeStartsPlayback()) }
     }
 
-    override fun playSuggestedTrack(song: SongItem) = playSuggestedTrack(song, startPlaying = localSongChangeStartsPlayback())
+    override fun playSuggestedTrack(song: SongItem) {
+        reserveExplicitPlaybackGeneration()
+        playSuggestedTrack(song, startPlaying = localSongChangeStartsPlayback())
+    }
 
     private fun playSuggestedTrack(
         song: SongItem,
         startPlaying: Boolean,
     ) {
-        if (guestLocked) return
+        if (guestLocked || controllerPlayback.value != null) return
         if (suggestedTracks.value.none { it.id == song.id }) return
         val queue = activeQueue
         suggestedTracks.value = suggestedTracks.value.filterNot { it.id == song.id }
         requestPlayback(song, queue + song, queue.size, startPlaying = startPlaying)
     }
 
+    // Device Connect applies CLEAR asynchronously and can reject it, so a swipe there snaps back rather than hide live playback.
+    private val canDismissLocally: Boolean
+        get() = !guestLocked && deviceConnectRemote?.isActive != true && controllerPlayback.value == null
+
+    override fun prepareDismissal(): (() -> Boolean)? {
+        if (!canDismissLocally) return null
+        val expectedGeneration = requestGeneration
+        val expectedSongId = activeSong?.id ?: return null
+        return {
+            val current = canDismissLocally && requestGeneration == expectedGeneration && activeSong?.id == expectedSongId
+            if (current) stop()
+            current
+        }
+    }
+
+    private fun stop() {
+        reserveExplicitPlaybackGeneration()
+        if (castOwnsPlayback) scope.launch { castManager.stop() }
+        flushPodcastProgress()
+        cancelDeviceLocalPlayback(clearSelection = true)
+        clearRadioState()
+        player.editQueue { restore(MusicQueueSnapshot()) }
+        backwardDestination = null
+        Settings.shared.pendingContinuePlayback = false
+        savePlaybackState()
+    }
+
     override fun removeQueueItem(index: Int) {
         removeQueueItems(setOf(index))
     }
 
-    override fun removeQueueItems(indices: Set<Int>): QueueRemoval? =
-        if (guestLocked) null else editQueue { removeAt(indices - currentIndex.value) }
+    private data class DeviceQueueUndo(
+        val removals: List<QueueRemoval>,
+        val sessionId: String,
+        val before: MusicQueueSnapshot,
+        val after: MusicQueueSnapshot,
+        val queueRevision: Long,
+    ) {
+        fun originalRemovalIndices(): Set<Int> {
+            val remaining = before.displayedItems.indices.toMutableList()
+            return buildSet {
+                removals.forEach { removal ->
+                    removal.items.sortedByDescending { it.index }.forEach { add(remaining.removeAt(it.index)) }
+                }
+            }
+        }
+    }
+
+    private var deviceQueueUndo: DeviceQueueUndo? = null
+
+    override fun removeQueueItems(indices: Set<Int>): QueueRemoval? {
+        if (guestLocked) return null
+        val remote = deviceConnectRemote
+        if (remote?.isActive == true) {
+            val sessionId = remote.state.value.sessionId ?: return null
+            val revision = remote.queueRevision ?: return null
+            val before = connectedQueue()
+            val valid = indices.filterTo(mutableSetOf()) { it in before.displayedItems.indices && it != before.currentIndex }
+            if (valid.isEmpty()) return null
+            val queue = MusicQueue().apply { restore(before) }
+            val removal = queue.removeAt(valid) ?: return null
+            if (interceptDeviceCommand(
+                    DcPlaybackCommand(DcPlaybackAction.REMOVE, indices = valid, expectedTrackRevision = remote.trackRevision),
+                    expectedQueue = before,
+                )
+            ) {
+                val batch =
+                    deviceQueueUndo?.takeIf {
+                        it.sessionId == sessionId && it.queueRevision == revision && sameDcQueue(it.after, before)
+                    }
+                deviceQueueUndo =
+                    DeviceQueueUndo(
+                        batch?.removals.orEmpty() + removal,
+                        sessionId,
+                        batch?.before ?: before,
+                        queue.snapshot(),
+                        revision + 1L,
+                    )
+                return removal
+            }
+        }
+        deviceQueueUndo = null
+        return editQueue { removeAt(indices - currentIndex.value) }
+    }
+
+    override fun pendingQueueRemovals(): List<QueueRemoval>? = deviceQueueUndo?.removals
+
+    override fun discardQueueUndo(removals: List<QueueRemoval>) {
+        if (deviceQueueUndo?.removals?.any { pending -> removals.any { it === pending } } == true) deviceQueueUndo = null
+    }
 
     override fun restoreQueueItems(removals: List<QueueRemoval>) {
-        if (!guestLocked) editQueue { restore(removals) }
+        if (guestLocked) return
+        val undo = deviceQueueUndo
+        if (undo != null) {
+            deviceQueueUndo = null
+            val remote = deviceConnectRemote ?: return
+            if (removals.size != undo.removals.size || removals.zip(undo.removals).any { (left, right) -> left !== right } ||
+                remote.state.value.sessionId != undo.sessionId
+            ) {
+                remote.reportError(DcSyncError.STALE_QUEUE)
+                return
+            }
+            val _ =
+                remote.intercept(
+                    DcPlaybackCommand(
+                        DcPlaybackAction.RESTORE_QUEUE,
+                        queue = undo.before,
+                        indices = undo.originalRemovalIndices(),
+                        preserveCurrentTrack = true,
+                    ),
+                    expectedQueueRevision = undo.queueRevision,
+                    expectedSessionId = undo.sessionId,
+                    expectedQueue = undo.after,
+                )
+            return
+        }
+        if (deviceConnectRemote?.isActive == true) return
+        editQueue { restore(removals) }
     }
 
     override fun moveQueueItem(
         from: Int,
         to: Int,
     ) {
-        if (!guestLocked) editQueue { move(from, to) }
+        if (!guestLocked && !interceptDeviceCommand(DcPlaybackCommand(DcPlaybackAction.MOVE, index = from, toIndex = to))) {
+            editQueue { move(from, to) }
+        }
     }
 
     override fun reorderQueue(order: List<Int>): Boolean {
         if (guestLocked) return false
+        if (interceptDeviceCommand(DcPlaybackCommand(DcPlaybackAction.REORDER, order = order))) return true
         editQueue { reorder(order) }
         return true
     }
 
     override fun toggleShuffle() {
-        if (!guestLocked) editQueue { toggleShuffle(legacyShuffle = Settings.shared.useLegacyShuffle) }
+        if (!guestLocked &&
+            !interceptDeviceCommand(DcPlaybackCommand(DcPlaybackAction.SHUFFLE, enabled = !presentationState.value.isShuffled))
+        ) {
+            editQueue { toggleShuffle(legacyShuffle = Settings.shared.useLegacyShuffle) }
+        }
     }
 
     override fun toggleRepeat() {
         if (guestLocked) return
         val newMode =
-            when (repeatMode.value) {
+            when (presentationState.value.repeatMode) {
                 RepeatMode.OFF -> RepeatMode.ALL
                 RepeatMode.ALL -> RepeatMode.ONE
                 RepeatMode.ONE -> RepeatMode.OFF
             }
+        if (interceptDeviceCommand(DcPlaybackCommand(DcPlaybackAction.REPEAT, repeatMode = DcRepeatMode.valueOf(newMode.name)))) return
         repeatMode.value = newMode
     }
 
@@ -1643,13 +2708,21 @@ internal class IosPlaybackController(
         fadeOut: Boolean,
         finishCurrentSong: Boolean,
     ) {
-        if (guestLocked) return
+        if (guestLocked || controllerPlayback.value != null) return
+        sleepTimerController.setFadeOutAvailable(!castOwnsPlayback)
         sleepTimerController.start(durationMs, fadeOut, finishCurrentSong)
     }
 
     override fun stopSleepTimerAfterCurrentSong(fadeOut: Boolean) {
-        if (guestLocked) return
+        if (guestLocked || controllerPlayback.value != null) return
+        sleepTimerController.setFadeOutAvailable(!castOwnsPlayback)
         sleepTimerController.stopAfterCurrentSong(fadeOut)
+    }
+
+    override fun stopSleepTimerAtEndOfPlaylist(fadeOut: Boolean) {
+        if (guestLocked || controllerPlayback.value != null) return
+        sleepTimerController.setFadeOutAvailable(!castOwnsPlayback)
+        sleepTimerController.stopAtEndOfPlaylist(fadeOut)
     }
 
     override fun cancelSleepTimer() {
@@ -1699,7 +2772,7 @@ internal class IosPlaybackController(
             }
         }
         radioJob =
-            scope.launch {
+            scope.async {
                 isQueueLoading.value = true
                 try {
                     val page =
@@ -1717,7 +2790,7 @@ internal class IosPlaybackController(
                             isBootstrap = true,
                             requestClassic = requestClassic,
                             finiteQueue = selectedChipId == null && isFiniteQueue,
-                        ) ?: return@launch
+                        ) ?: return@async null
                     currentRadioSeedId = seedSongId
                     currentRadioPlaylistId = requestPlaylistId
                     currentRadioParams = params
@@ -1741,9 +2814,11 @@ internal class IosPlaybackController(
                 } catch (e: Exception) {
                     logIosPlaybackError("Failed to load radio recommendations", e)
                     Logger.w("IosPlaybackController", "Failed to load radio recommendations type=${e::class.simpleName}")
+                    return@async e
                 } finally {
                     if (currentCoroutineContext().isActive) isQueueLoading.value = false
                 }
+                null
             }
     }
 
@@ -1760,7 +2835,7 @@ internal class IosPlaybackController(
         if (radioJob?.isActive == true) return
         val requestClassic = Settings.shared.classicRecommendations
         radioJob =
-            scope.launch {
+            scope.async {
                 isQueueLoading.value = true
                 try {
                     val page =
@@ -1770,7 +2845,7 @@ internal class IosPlaybackController(
                             isBootstrap = false,
                             requestClassic = requestClassic,
                         )
-                            ?: return@launch
+                            ?: return@async null
                     suggestedTracks.value += page.songs
                     recommendationHistory.remember(page.songs)
                     radioContinuation = page.continuation
@@ -1780,9 +2855,11 @@ internal class IosPlaybackController(
                 } catch (e: Exception) {
                     logIosPlaybackError("Failed to continue radio queue", e)
                     Logger.w("IosPlaybackController", "Failed to continue radio queue type=${e::class.simpleName}")
+                    return@async e
                 } finally {
                     if (currentCoroutineContext().isActive) isQueueLoading.value = false
                 }
+                null
             }
     }
 
@@ -1839,6 +2916,7 @@ internal class IosPlaybackController(
         instance: Pair<Long, SongItem>?,
         playing: Boolean,
     ) {
+        if (!externalReportingEnabled.value) return
         val current = listeningSession
         val record = if (instance?.first != current?.instanceId) takeListeningRecord(current) else null
         if (instance?.first != current?.instanceId) {
@@ -1936,6 +3014,8 @@ internal class IosPlaybackController(
         val (song, playTimeMs) = record ?: return
         if (!isQualifiedLocalPlay(playTimeMs, Settings.shared.historyDuration, Settings.shared.pauseListenHistory)) return
         try {
+            val playedAt = Clock.System.now()
+            val utcOffsetMinutes = localUtcOffsetMinutes(playedAt.toEpochMilliseconds())
             database.withDatabaseTransaction {
                 val dao = database.dao()
                 dao.upsertHistorySong(song)
@@ -1943,9 +3023,11 @@ internal class IosPlaybackController(
                 dao.insert(
                     Event(
                         songId = song.id,
-                        timestamp = Clock.System.now().toLocalDateTime(TimeZone.UTC),
+                        timestamp = playedAt.toLocalDateTime(TimeZone.UTC),
                         playTime = playTimeMs,
                         source = "LOCAL",
+                        utcOffsetMinutes = utcOffsetMinutes,
+                        playlistId = song.queuePlaylistId,
                     ),
                 )
             }
@@ -1997,12 +3079,18 @@ internal class IosPlaybackController(
         startPlaying: Boolean = true,
         preserveShuffle: Boolean = true,
         shuffle: Boolean = false,
+        backward: Boolean = false,
+        deviceQueue: MusicQueueSnapshot? = null,
+        shouldCommit: () -> Boolean = { true },
     ): SongItem? {
+        if (!shouldCommit() || !deviceAudioOutputEnabled) return null
         val pendingQueue =
             MusicQueue().apply {
                 restore(pendingPlayback.value?.queueSnapshot ?: player.queueSnapshot())
                 val songs = queue.ifEmpty { listOf(requestedSong) }
-                if (shuffle) {
+                if (deviceQueue != null) {
+                    restore(deviceQueue)
+                } else if (shuffle) {
                     setQueue(songs, index)
                     toggleShuffle(preserveHistory = false, legacyShuffle = Settings.shared.useLegacyShuffle)
                 } else if (preserveShuffle) {
@@ -2012,6 +3100,12 @@ internal class IosPlaybackController(
                 }
             }
         val song = pendingQueue.currentItem() ?: return null
+        if (castOwnsPlayback && !inListenTogether) {
+            val device = castManager.state.value.device ?: return null
+            requestCastPlayback(device, pendingQueue.snapshot(), startPositionMs, startPlaying, backward)
+            return song
+        }
+
         audioRecovery.select(song.id)
         if (song.id != player.currentSong.value?.id && deferredVideoModeSongId != song.id) {
             deferredVideoModeSongId = null
@@ -2032,11 +3126,14 @@ internal class IosPlaybackController(
         val previousSong = player.currentSong.value
         val failedResource = player.currentPlaybackResource.value.takeIf { player.loadError.value != null }
         val failedCaptureResource = player.audioCaptureFailure?.resource
-        val refreshExpiredUrl =
-            failedResource === failedCaptureResource && player.audioCaptureFailure?.category == PlaybackFailureCategory.URL_EXPIRED
+        val refreshFailedUrl =
+            failedResource?.videoId == song.id && failedResource === failedCaptureResource &&
+                player.audioCaptureFailure?.category?.let(PlaybackRecoveryPolicy::requiresFreshUrl) == true
         player.suspendForQueueTransition(song.id)
+        val snapshot = pendingQueue.snapshot()
+        backwardDestination = if (backward) snapshot.displayedEntryKeys?.getOrNull(snapshot.currentIndex) else null
         pendingPlayback.value =
-            PendingPlayback(generation, song, pendingQueue.snapshot(), initialPosition, startPlaying = startPlaying)
+            PendingPlayback(generation, song, snapshot, initialPosition, startPlaying = startPlaying)
         isShuffled.value = pendingQueue.isShuffled
         playbackError.value = null
         resolveJob =
@@ -2050,10 +3147,11 @@ internal class IosPlaybackController(
                                 bgTaskId = UIBackgroundTaskInvalid
                             }
                         }
+                    if (castOwnsPlayback && inListenTogether) castManager.disconnect()
                     podcastWrite?.join()
                     val resumePosition = PodcastLibrary.resumePosition(database, song, startPositionMs ?: 0L.takeIf { guestLocked })
                     currentCoroutineContext().ensureActive()
-                    if (generation != requestGeneration) return@launch
+                    if (generation != requestGeneration || !shouldCommit() || !deviceAudioOutputEnabled) return@launch
                     pendingPlayback.value =
                         pendingPlayback.value?.let { pending ->
                             if (pending.startPositionMs == initialPosition) {
@@ -2080,27 +3178,26 @@ internal class IosPlaybackController(
                             ?.takeUnless {
                                 it === failedCaptureResource && player.audioCaptureFailure?.shouldExcludeProfile != true
                             }?.let { failed ->
-                                resolver.reportPlaybackFailure(
-                                    videoId = failed.videoId,
-                                    clientName = failed.clientName,
-                                    responseCode =
-                                        player.audioCaptureFailure
-                                            ?.takeIf { it.resource === failed }
-                                            ?.cause
-                                            ?.findPlaybackHttpStatusCode(),
-                                    profileId = failed.profileId,
-                                    hints =
-                                        (previousSong?.toContentHints(wantVideo = false) ?: ContentHints())
-                                            .withIosAudioCapabilities(allowHls = !failed.isDirectFile && !failed.isSabr),
-                                    category =
-                                        player.audioCaptureFailure?.takeIf { it.resource === failed }?.category
-                                            ?: PlaybackFailureCategory.UNKNOWN,
-                                )
+                                val captureFailure = player.audioCaptureFailure?.takeIf { it.resource === failed }
+                                if (captureFailure != null) {
+                                    reportAudioCaptureFailure(captureFailure)
+                                } else {
+                                    resolver.reportPlaybackFailure(
+                                        videoId = failed.videoId,
+                                        clientName = failed.clientName,
+                                        responseCode = null,
+                                        profileId = failed.profileId,
+                                        hints =
+                                            (previousSong?.toContentHints(wantVideo = false) ?: ContentHints())
+                                                .withIosAudioCapabilities(allowHls = !failed.isDirectFile && !failed.isSabr),
+                                        category = PlaybackFailureCategory.UNKNOWN,
+                                    )
+                                }
                             }
                     }
-                    var resource = resolveAudioResource(song, skipCachedAudio = failedCachedVideoId == song.id, refresh = refreshExpiredUrl)
+                    var resource = resolveAudioResource(song, skipCachedAudio = failedCachedVideoId == song.id, refresh = refreshFailedUrl)
                     currentCoroutineContext().ensureActive()
-                    if (generation != requestGeneration) return@launch
+                    if (generation != requestGeneration || !shouldCommit() || !deviceAudioOutputEnabled) return@launch
                     if (song.isPodcast && song.duration == null && pendingPlayback.value?.startPositionMs == resumePosition &&
                         startPositionMs == null && !guestLocked
                     ) {
@@ -2112,7 +3209,7 @@ internal class IosPlaybackController(
                                     resource.durationSeconds?.times(1000L) ?: 0L,
                             )
                         currentCoroutineContext().ensureActive()
-                        if (generation != requestGeneration) return@launch
+                        if (generation != requestGeneration || !shouldCommit() || !deviceAudioOutputEnabled) return@launch
                         pendingPlayback.value = pendingPlayback.value?.copy(startPositionMs = position)
                     }
                     var pending = pendingPlayback.value?.takeIf { it.generation == generation } ?: return@launch
@@ -2125,10 +3222,10 @@ internal class IosPlaybackController(
                             resolveAudioResource(
                                 song,
                                 skipCachedAudio = true,
-                                refresh = failure.category == PlaybackFailureCategory.URL_EXPIRED,
+                                refresh = PlaybackRecoveryPolicy.requiresFreshUrl(failure.category),
                             )
                         currentCoroutineContext().ensureActive()
-                        if (generation != requestGeneration) return@launch
+                        if (generation != requestGeneration || !shouldCommit() || !deviceAudioOutputEnabled) return@launch
                         pending = pendingPlayback.value?.takeIf { it.generation == generation } ?: return@launch
                         player.play(song, resource, startPlaying = pending.startPlaying, startPositionMs = pending.startPositionMs)
                     }
@@ -2143,7 +3240,7 @@ internal class IosPlaybackController(
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
-                    if (generation != requestGeneration) return@launch
+                    if (generation != requestGeneration || !shouldCommit() || !deviceAudioOutputEnabled) return@launch
                     if (deferredVideoModeSongId == song.id) deferredVideoModeSongId = null
                     logIosPlaybackError("Playback resolution failed for ${song.id}", error)
                     handleTerminalPlaybackFailure(
@@ -2198,6 +3295,10 @@ internal class IosPlaybackController(
 
     private suspend fun reportAudioCaptureFailure(failure: IosAudioCaptureFailure) {
         if (!failure.shouldExcludeProfile) return
+        if (audioRecovery.reloadPlayerConfig) {
+            resolver.refreshPlayerConfigAfterStreamRejection()
+            return
+        }
         val resource = failure.resource
         val song = player.songQueue.value.firstOrNull { it.id == resource.videoId }
         resolver.reportPlaybackFailure(
@@ -2208,6 +3309,166 @@ internal class IosPlaybackController(
             hints = (song?.toContentHints(wantVideo = false) ?: ContentHints()).withIosAudioCapabilities(),
             category = failure.category,
         )
+    }
+
+    override val addManualCastDevice: ((String) -> Unit)?
+        get() = if (supportsCasting) castManager::addManualDevice else null
+
+    override fun startCastDiscovery() = castManager.startDiscovery()
+
+    override fun stopCastDiscovery() = castManager.stopDiscovery()
+
+    override fun castTo(device: CastDevice) {
+        if (guestLocked || deviceConnectRemote?.isActive == true || !Settings.shared.castEnabled || !supportsCasting) return
+        if (inListenTogether) {
+            castManager.showError(CastError.LISTEN_TOGETHER_ACTIVE)
+            return
+        }
+        val queue = pendingPlayback.value?.queueSnapshot ?: player.queueSnapshot()
+        if (queue.displayedItems.getOrNull(queue.currentIndex) == null) {
+            castManager.showError(CastError.NO_MEDIA)
+            return
+        }
+        val position = currentPositionMs().takeUnless { pendingPlayback.value?.resumePositionPending == true }
+        val playing = pendingPlayback.value?.startPlaying ?: presentationState.value.isPlaying
+        // Reserve ownership before any resolver suspension, so route recovery cannot resume local output.
+        castManager.reserve(device)
+        videoModeRequestId++
+        videoModeJob?.cancel()
+        clearVideoMode()
+        requestCastPlayback(device, queue, position, playing)
+    }
+
+    private fun requestCastPlayback(
+        device: CastDevice,
+        queue: MusicQueueSnapshot,
+        positionMs: Long?,
+        autoplay: Boolean,
+        backward: Boolean = false,
+    ) {
+        val song = queue.displayedItems.getOrNull(queue.currentIndex) ?: return
+        val progress = flushPodcastProgress()
+        val storedResource = player.currentPlaybackResource.value?.takeIf { it.videoId == song.id }
+        val reservation = castManager.reserve(device)
+        sleepTimerController.setFadeOutAvailable(false)
+        Settings.shared.pendingContinuePlayback = false
+        queuedContinuePlayback?.cancel()
+        queuedContinuePlayback = null
+        resolveJob?.cancel()
+        audioQualityReloadJob?.cancel()
+        preResolveJob?.cancel()
+        preResolveKey = null
+        player.cancelCrossfadeTransition()
+        if (player.currentPlaybackResource.value != null) player.stop()
+        val generation = ++requestGeneration
+        backwardDestination = if (backward) queue.displayedEntryKeys?.getOrNull(queue.currentIndex) else null
+        pendingPlayback.value =
+            PendingPlayback(generation, song, queue, positionMs ?: 0L, startPlaying = autoplay, resumePositionPending = positionMs == null)
+        playbackError.value = null
+        isShuffled.value = queue.isShuffled
+        resolveJob =
+            scope.launch {
+                var resource: PlaybackResource? = null
+                var delivered = false
+                try {
+                    progress?.join()
+                    resource = resolveIosCastResource(song, device.protocol, resolver, audioStorage, storedResource)
+                    currentCoroutineContext().ensureActive()
+                    if (generation != requestGeneration || !castOwnsPlayback) return@launch
+                    if (resource == null) {
+                        castManager.showError(CastError.UNSUPPORTED_STREAM)
+                        castManager.disconnect()
+                        return@launch
+                    }
+                    val requested = pendingPlayback.value?.takeIf { it.generation == generation } ?: return@launch
+                    val resumePosition =
+                        PodcastLibrary.resumePosition(
+                            database,
+                            song,
+                            requested.startPositionMs.takeUnless { requested.resumePositionPending },
+                            durationMs = song.duration?.times(1_000L) ?: resource.durationSeconds?.times(1_000L) ?: 0L,
+                        )
+                    currentCoroutineContext().ensureActive()
+                    if (generation != requestGeneration || !castOwnsPlayback) return@launch
+                    val pending =
+                        pendingPlayback.value?.takeIf { it.generation == generation }?.let {
+                            if (it.resumePositionPending) it.copy(startPositionMs = resumePosition, resumePositionPending = false) else it
+                        } ?: return@launch
+                    pendingPlayback.value = pending
+                    val entry =
+                        MusicQueue()
+                            .apply { restore(pending.queueSnapshot) }
+                            .state.value
+                            .let { it.entries.getOrNull(it.currentIndex) }
+                    val media = CastMedia(song, song.thumbnail, resource, song.duration?.times(1_000L) ?: 0L, entry)
+                    if (!castManager.load(device, media, pending.startPositionMs, pending.startPlaying, reservation)) return@launch
+                    delivered = true
+                    if (generation != requestGeneration) return@launch
+                    val latest = pendingPlayback.value?.takeIf { it.generation == generation } ?: return@launch
+                    if (player.currentPlaybackResource.value != null) player.stop()
+                    player.restoreQueue(latest.queueSnapshot)
+                    pendingPlayback.value = null
+                    player.updateCastPlayback(castManager.state.value)
+                    if (latest.startPositionMs != pending.startPositionMs) castManager.seekTo(latest.startPositionMs)
+                    if (latest.startPlaying != pending.startPlaying) {
+                        if (latest.startPlaying) castManager.play() else castManager.pause()
+                    }
+                    updatePodcastProgress()
+                    savePlaybackState()
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    if (generation == requestGeneration) {
+                        castManager.disconnect()
+                        castManager.showError(CastError.PLAYBACK_FAILED)
+                        logIosPlaybackError("Cast playback resolution failed", error)
+                    }
+                } finally {
+                    if (!delivered) resource?.takeUnless(castManager::ownsResource)?.discardIosCastFile()
+                    if (generation == requestGeneration &&
+                        !delivered
+                    ) {
+                        pendingPlayback.value = pendingPlayback.value?.copy(isLoading = false, startPlaying = false)
+                    }
+                }
+            }
+    }
+
+    internal suspend fun stopCastForRemotePlayback() {
+        if (!castOwnsPlayback) return
+        val disconnectTarget = castManager.captureDisconnectTarget()
+        val progress = flushPodcastProgress()
+        val pending = pendingPlayback.value
+        val generation = ++requestGeneration
+        resolveJob?.cancel()
+        progress?.join()
+        castManager.disconnect(expectedTarget = disconnectTarget)
+        if (generation != requestGeneration) return
+        pending?.queueSnapshot?.let(player::restoreQueue)
+        pendingPlayback.value = null
+        player.updateCastPlayback(castManager.state.value)
+    }
+
+    override fun disconnectCast() {
+        if (!castOwnsPlayback) return
+        val disconnectTarget = castManager.captureDisconnectTarget()
+        val progress = flushPodcastProgress()
+        val queue = pendingPlayback.value?.queueSnapshot ?: player.queueSnapshot()
+        val song = queue.displayedItems.getOrNull(queue.currentIndex)
+        val position = currentPositionMs().takeUnless { pendingPlayback.value?.resumePositionPending == true }
+        val autoplay = pendingPlayback.value?.startPlaying ?: castManager.state.value.isPlaying
+        val generation = ++requestGeneration
+        resolveJob?.cancel()
+        resolveJob =
+            scope.launch {
+                progress?.join()
+                castManager.disconnect(expectedTarget = disconnectTarget)
+                if (generation != requestGeneration || song == null) return@launch
+                player.restoreQueue(queue)
+                pendingPlayback.value = null
+                player.updateCastPlayback(castManager.state.value)
+                requestPlayback(song, queue.displayedItems, queue.currentIndex, position, autoplay)
+            }
     }
 
     private suspend fun resolveAudioResource(
@@ -2250,7 +3511,23 @@ internal class IosPlaybackController(
         }
     }
 
+    private fun updateCastPodcastProgress(cast: CastState): Boolean {
+        if (!deviceAudioOutputEnabled || !externalReportingEnabled.value) return false
+        val receiverSong = cast.queueEntry?.song ?: return false
+        if (cast.mediaVideoId != receiverSong.id || cast.mediaGeneration <= 0L) return false
+        podcastProgress.update(
+            receiverSong,
+            cast.positionMs,
+            cast.durationMs,
+            cast.status != CastConnectionStatus.DISCONNECTED && cast.isPlaying && !cast.isBuffering,
+        )
+        return true
+    }
+
     private fun updatePodcastProgress() {
+        if (!deviceAudioOutputEnabled || !externalReportingEnabled.value) return
+        val cast = castManager.state.value
+        if (cast.status != CastConnectionStatus.DISCONNECTED && updateCastPodcastProgress(cast)) return
         if (pendingPlayback.value != null || player.playbackInstance.value == null) return
         podcastProgress.update(player.currentSong.value, player.currentPositionMs(), player.duration.value, player.isPlaying.value)
     }
@@ -2261,12 +3538,14 @@ internal class IosPlaybackController(
     }
 
     private fun savePlaybackState(): CompletableDeferred<Unit> {
+        if (controllerPlaybackProvisional) return CompletableDeferred(Unit)
         flushPodcastProgress()
         if (!Settings.shared.persistentQueue) {
             return submitCheckpoint(null)
         }
         val pending = pendingPlayback.value
-        val queue = queueForPersistence(pending?.queueSnapshot ?: player.queueSnapshot())
+        val remote = controllerPlayback.value
+        val queue = queueForPersistence(remote?.queue ?: pending?.queueSnapshot ?: player.queueSnapshot())
         if (queue.displayedItems.isEmpty()) {
             return submitCheckpoint(null)
         }
@@ -2275,16 +3554,29 @@ internal class IosPlaybackController(
                 queue =
                     queue.copy(
                         currentIndex = queue.currentIndex.coerceIn(queue.displayedItems.indices),
-                        recommendationsSongsOnly = recommendationsSongsOnly,
+                        recommendationsSongsOnly = remote?.queue?.recommendationsSongsOnly ?: recommendationsSongsOnly,
                     ),
-                positionMs = pending?.startPositionMs ?: player.currentPositionMs(),
-                repeatMode = repeatMode.value,
-                queueTitle = queueTitle.value,
-                radioSeedSongId = currentRadioSeedId,
-                radioPlaylistId = currentRadioPlaylistId,
-                radioParams = currentRadioParams,
-                radioQueueFinite = isFiniteQueue,
-                wasPlaying = pending?.startPlaying ?: (player.isPlaying.value || Settings.shared.pendingContinuePlayback),
+                positionMs = currentPositionMs(),
+                repeatMode = remote?.let { RepeatMode.valueOf(it.repeatMode.name) } ?: repeatMode.value,
+                queueTitle = if (remote != null) remote.title else queueTitle.value,
+                radioSeedSongId = currentRadioSeedId.takeIf { remote == null },
+                radioPlaylistId = currentRadioPlaylistId.takeIf { remote == null },
+                radioParams = currentRadioParams.takeIf { remote == null },
+                radioQueueFinite = remote?.finite ?: isFiniteQueue,
+                wasPlaying =
+                    if (remote !=
+                        null
+                    ) {
+                        false
+                    } else {
+                        pending?.startPlaying
+                            ?: if (castOwnsPlayback) {
+                                castManager.state.value.isPlaying
+                            } else {
+                                player.isPlaying.value ||
+                                    Settings.shared.pendingContinuePlayback
+                            }
+                    },
             )
         return submitCheckpoint(state)
     }

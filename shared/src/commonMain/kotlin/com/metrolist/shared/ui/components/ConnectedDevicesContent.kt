@@ -18,10 +18,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -53,7 +51,6 @@ import com.metrolist.shared.deviceconnect.DeviceConnectPlaybackStatus
 import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.app_name
 import com.metrolist.shared.generated.resources.available_devices
-import com.metrolist.shared.generated.resources.close
 import com.metrolist.shared.generated.resources.connected_devices
 import com.metrolist.shared.generated.resources.device_connect_default_device
 import com.metrolist.shared.generated.resources.device_connect_default_device_description
@@ -69,6 +66,7 @@ import com.metrolist.shared.generated.resources.no_other_devices_nearby
 import com.metrolist.shared.generated.resources.none
 import com.metrolist.shared.generated.resources.scrobble_connecting
 import com.metrolist.shared.settings.Settings
+import com.metrolist.shared.ui.components.DropdownMenu
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.utils.toPolygonShape
 import com.metrolist.shared.ui.utils.verticalScrollWithDrag
@@ -101,21 +99,10 @@ fun ConnectedDevicesContent(
         modifier.fillMaxWidth().verticalScrollWithDrag(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                stringResource(
-                    Res.string.connected_devices,
-                ),
-                style = MaterialTheme.typography.headlineSmall,
-                modifier =
-                    Modifier.weight(1f).semantics {
-                        heading()
-                    },
-            )
-            FilledTonalIconButton(onClick = onClose, modifier = closeButtonModifier, shapes = IconButtonDefaults.shapes()) {
-                Icon(MetrolistIcons.Outlined.Close, stringResource(Res.string.close))
-            }
-        }
+        SheetHeader(
+            title = stringResource(Res.string.connected_devices),
+            actions = { SheetCloseButton(onClick = onClose, modifier = closeButtonModifier) },
+        )
         if (empty) {
             Column(
                 Modifier.fillMaxWidth().padding(vertical = 20.dp),

@@ -1,8 +1,10 @@
 package com.metrolist.shared.model
 
+import com.metrolist.shared.utils.containsNormalized
+import com.metrolist.shared.utils.normalizeForSearch
+
 enum class HistorySortMode {
-    NEWEST,
-    OLDEST,
+    DATE_LISTENED,
     TITLE,
     ARTIST,
     PLAY_TIME,
@@ -20,35 +22,26 @@ fun <T> List<T>.filterAndSortHistory(
     direction: SortDirection = sortMode.defaultDirection,
     extractRemoteOrder: (T) -> Int = { 0 },
 ): List<T> {
-    val normalized = query.trim()
+    val normalized = query.trim().normalizeForSearch()
     val filtered =
         if (normalized.isEmpty()) {
             this
         } else {
             filter { entry ->
                 checkCancelled()
-                extractTitle(entry).contains(normalized, ignoreCase = true) ||
-                    extractArtists(entry).contains(normalized, ignoreCase = true) ||
-                    extractAlbum(entry)?.contains(normalized, ignoreCase = true) == true
+                extractTitle(entry).containsNormalized(normalized) ||
+                    extractArtists(entry).containsNormalized(normalized) ||
+                    extractAlbum(entry)?.containsNormalized(normalized) == true
             }
         }
     val sorted =
         when (sortMode) {
-            HistorySortMode.NEWEST -> {
+            HistorySortMode.DATE_LISTENED -> {
                 filtered.sortedWith(
                     compareByDescending<T> {
                         checkCancelled()
                         extractPlayedAt(it)
                     }.thenByDescending(extractRemoteOrder),
-                )
-            }
-
-            HistorySortMode.OLDEST -> {
-                filtered.sortedWith(
-                    compareBy<T> {
-                        checkCancelled()
-                        extractPlayedAt(it)
-                    }.thenBy(extractRemoteOrder),
                 )
             }
 
@@ -79,7 +72,7 @@ fun <T> List<T>.filterAndSortHistory(
 val HistorySortMode.defaultDirection: SortDirection
     get() =
         if (this in
-            setOf(HistorySortMode.TITLE, HistorySortMode.ARTIST, HistorySortMode.OLDEST)
+            setOf(HistorySortMode.TITLE, HistorySortMode.ARTIST)
         ) {
             SortDirection.ASCENDING
         } else {

@@ -26,7 +26,7 @@ data class HistoryUiState(
     val uiEntries: List<HistoryEntryUi> = emptyList(),
     val uiDisplayedEntries: List<HistoryEntryUi> = emptyList(),
     val query: String = "",
-    val sortMode: HistorySortMode = HistorySortMode.NEWEST,
+    val sortMode: HistorySortMode = HistorySortMode.DATE_LISTENED,
     val sortDirection: SortDirection = SortDirection.DESCENDING,
     val selectedIds: Set<Long> = emptySet(),
     val isLoading: Boolean = true,
@@ -191,7 +191,7 @@ class HistoryViewModel internal constructor(
             viewModelScope.launch {
                 try {
                     val selected = readIds(query)
-                    _uiState.value = _uiState.value.copy(selectedIds = selected)
+                    _uiState.value = _uiState.value.copy(selectedIds = selected + _uiState.value.selectedIds.intersect(ids))
                 } catch (error: CancellationException) {
                     throw error
                 } catch (_: Exception) {

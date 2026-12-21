@@ -55,6 +55,7 @@ import com.metrolist.shared.generated.resources.more_options
 import com.metrolist.shared.generated.resources.mute
 import com.metrolist.shared.generated.resources.sleep_timer
 import com.metrolist.shared.generated.resources.sleep_timer_end_current_song_description
+import com.metrolist.shared.generated.resources.sleep_timer_end_of_playlist_description
 import com.metrolist.shared.generated.resources.sleep_timer_remaining
 import com.metrolist.shared.generated.resources.unmute
 import com.metrolist.shared.generated.resources.volume
@@ -66,6 +67,7 @@ import com.metrolist.shared.ui.components.PlayerConnectedButtonGroup
 import com.metrolist.shared.ui.components.focusOutline
 import com.metrolist.shared.ui.components.formatSleepTimerRemaining
 import com.metrolist.shared.ui.components.playerControlBlend
+import com.metrolist.shared.ui.components.playerControlContentColor
 import com.metrolist.shared.ui.components.playerInactiveControlContainerColor
 import com.metrolist.shared.ui.haptics.HapticEvent
 import com.metrolist.shared.ui.haptics.rememberMetrolistHaptics
@@ -181,7 +183,7 @@ internal fun PlayerBottomControls(
                     colors =
                         IconButtonDefaults.filledTonalIconButtonColors(
                             containerColor = playerInactiveControlContainerColor(),
-                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            contentColor = playerControlContentColor(),
                         ),
                 ) {
                     Icon(
@@ -306,7 +308,7 @@ internal fun PlayerBottomControls(
                     colors =
                         IconButtonDefaults.filledTonalIconButtonColors(
                             containerColor = playerInactiveControlContainerColor(),
-                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            contentColor = playerControlContentColor(),
                         ),
                 ) {
                     Icon(
@@ -338,6 +340,7 @@ internal fun shouldShowVideoButton(
 
 @Composable
 internal fun sleepTimerContentDescription(state: SleepTimerState): String {
+    if (state.isActive && state.stopAtEndOfPlaylist) return stringResource(Res.string.sleep_timer_end_of_playlist_description)
     if (state.isActive && state.stopAfterCurrentSong) return stringResource(Res.string.sleep_timer_end_current_song_description)
     val remainingMs = state.remainingMs?.takeIf { state.isActive } ?: return stringResource(Res.string.sleep_timer)
     val totalMinutes = (remainingMs / 60_000L).coerceAtLeast(0L)

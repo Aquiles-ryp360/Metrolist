@@ -66,9 +66,19 @@ interface PlayerSession {
 
     fun setPlaybackSpeed(speed: Float)
 
+    val podcastSeekActive: StateFlow<Boolean>? get() = null
+
     fun skipToNext()
 
     fun skipToPrevious()
+
+    fun skipToNextTrack() {
+        skipToNext()
+    }
+
+    fun skipToPreviousTrack() {
+        skipToPrevious()
+    }
 
     fun skipToQueueEntry(entryKey: Long)
 
@@ -135,7 +145,11 @@ interface PlayerSession {
 
     fun stopAfterCurrentSong(fadeOut: Boolean)
 
+    fun stopAtEndOfPlaylist(fadeOut: Boolean)
+
     fun cancelSleepTimer()
+
+    val addManualCastDevice: ((String) -> Unit)? get() = null
 
     fun startCastDiscovery()
 

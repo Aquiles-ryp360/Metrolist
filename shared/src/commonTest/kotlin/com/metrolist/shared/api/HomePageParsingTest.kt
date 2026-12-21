@@ -208,7 +208,7 @@ class HomePageParsingTest {
                     { repository, _ -> repository.getHomePageData() },
                     { repository, _ -> repository.getHomeSectionsContinuation("next") },
                     { repository, _ -> repository.getPlaylistPageData("PLtest") },
-                    { repository, _ -> repository.getLibraryUploadSongsResult().getOrThrow() },
+                    { repository, _ -> val _ = repository.getLibraryUploadSongsResult().getOrThrow() },
                     { repository, session ->
                         repository.continuePlaylistPage(
                             PlaylistPage(
@@ -308,6 +308,50 @@ class HomePageParsingTest {
             assertFalse(sections.any { it.isPersonal })
             assertIs<SongItem>(sections.first().items.single())
             Unit
+        }
+
+    @Test
+    fun browseShelfContinuationFollowsGridContinuationItemToken() =
+        runBlocking {
+            val page = repository(GRID_CONTINUATION_RESPONSE).getBrowseShelfContinuation("grid-page-1", setLogin = false)
+
+            assertEquals(listOf("MPREb_album21"), page.items.map { it.id })
+            assertEquals("grid-page-2", page.continuation)
+        }
+
+    @Test
+    fun discographyGridContinuationReusesTheFirstPageVisitor() =
+        runBlocking {
+            val engine =
+                MockEngine { request ->
+                    val body = Json.parseToJsonElement((request.body as TextContent).text).jsonObject
+                    respond(
+                        if ("continuation" in body) GRID_CONTINUATION_RESPONSE else DISCOGRAPHY_GRID_RESPONSE,
+                        headers = headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                }
+            val client = HttpClient(engine) { install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) } }
+            try {
+                // Region overrides omit the session visitor, and YouTube rejects the grid token for any other visitor.
+                val repository = YouTubeRepository(InnerTube(client, retryDelay = {}).apply { regionOverrideActive = true })
+                val page = repository.getBrowsePageData("MPADUC_artist", "albums", loadAllPages = false)
+                val grid = page.sections.single()
+                assertEquals(listOf("MPREb_album1"), grid.items.map { it.id })
+                assertEquals("grid-page-1", grid.continuation)
+
+                val next = repository.getBrowseShelfContinuation(grid.continuation!!, setLogin = false, visitorData = page.visitorData)
+
+                assertEquals(listOf("MPREb_album21"), next.items.map { it.id })
+                val continuationContext =
+                    Json
+                        .parseToJsonElement((engine.requestHistory.last().body as TextContent).text)
+                        .jsonObject["context"]!!
+                        .jsonObject["client"]!!
+                        .jsonObject
+                assertEquals("page-visitor", continuationContext["visitorData"]?.jsonPrimitive?.content)
+            } finally {
+                client.close()
+            }
         }
 
     @Test
@@ -937,6 +981,37 @@ class HomePageParsingTest {
                     "navigationEndpoint": {"browseEndpoint": {"browseId": "VLSE"}}
                   }}
                 ]}}]}
+              }}}]}}
+            }
+            """
+
+        const val GRID_CONTINUATION_RESPONSE =
+            """
+            {
+              "continuationContents": {"gridContinuation": {"items": [
+                {"musicTwoRowItemRenderer": {
+                  "title": {"runs": [{"text": "Album 21"}]},
+                  "navigationEndpoint": {"browseEndpoint": {"browseId": "MPREb_album21"}}
+                }},
+                {"continuationItemRenderer": {"continuationEndpoint": {
+                  "continuationCommand": {"token": "grid-page-2"}
+                }}}
+              ]}}
+            }
+            """
+
+        const val DISCOGRAPHY_GRID_RESPONSE =
+            """
+            {
+              "responseContext": {"visitorData": "page-visitor"},
+              "contents": {"singleColumnBrowseResultsRenderer": {"tabs": [{"tabRenderer": {"content": {
+                "sectionListRenderer": {"contents": [{"gridRenderer": {
+                  "items": [{"musicTwoRowItemRenderer": {
+                    "title": {"runs": [{"text": "Album 1"}]},
+                    "navigationEndpoint": {"browseEndpoint": {"browseId": "MPREb_album1"}}
+                  }}],
+                  "continuations": [{"nextContinuationData": {"continuation": "grid-page-1"}}]
+                }}]}
               }}}]}}
             }
             """

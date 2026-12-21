@@ -7,6 +7,7 @@
 
 package com.metrolist.android.ui.components
 
+import android.os.SystemClock
 import android.widget.Toast
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
@@ -60,7 +61,6 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -127,7 +127,7 @@ import com.metrolist.shared.generated.resources.pause
 import com.metrolist.shared.generated.resources.play
 import com.metrolist.shared.generated.resources.previous
 import com.metrolist.shared.generated.resources.subscribed_to_artist
-import com.metrolist.shared.generated.resources.unknown
+import com.metrolist.shared.generated.resources.unknown_artist
 import com.metrolist.shared.generated.resources.unmute
 import com.metrolist.shared.listentogether.ListenTogetherRoomRole
 import com.metrolist.shared.model.SongItem
@@ -137,6 +137,7 @@ import com.metrolist.shared.playback.interpolatePlaybackPosition
 import com.metrolist.shared.settings.MiniPlayerType
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.settings.displayName
+import com.metrolist.shared.settings.displayNames
 import com.metrolist.shared.state.GlobalYouTubeRepository
 import com.metrolist.shared.state.SongLikeState
 import com.metrolist.shared.state.SongMetadataState
@@ -156,6 +157,7 @@ import com.metrolist.shared.ui.components.isLikedAsState
 import com.metrolist.shared.ui.components.rememberTrackMarquee
 import com.metrolist.shared.ui.components.sliders.collectPlaybackDisplayState
 import com.metrolist.shared.ui.components.sliders.progressAtPixel
+import com.metrolist.shared.ui.components.sliders.progressStepDelayMs
 import com.metrolist.shared.ui.design.expressive.components.ExpressiveMiniPlayer
 import com.metrolist.shared.ui.design.expressive.components.ExpressiveMiniPlayerHeight
 import com.metrolist.shared.ui.haptics.HapticEvent
@@ -169,6 +171,7 @@ import com.metrolist.shared.ui.utils.supportsNativeBlur
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.stringResource
@@ -184,6 +187,7 @@ private val MiniPlayerProgressDiameter = 48.dp
 @Composable
 fun MiniPlayer(
     useDesktopLayout: Boolean,
+    isVisible: Boolean,
     modifier: Modifier = Modifier,
     onExpand: () -> Unit = {},
     onDpadExpand: () -> Unit = onExpand,
@@ -247,24 +251,25 @@ fun MiniPlayer(
                 if (!progressActive || duration <= 0L) return@produceState
                 if (isProgressAnimating) {
                     var sampledPosition = playerConnection.currentPosition.value
-                    var sampleFrameNanos = 0L
+                    var sampleAtMs = SystemClock.elapsedRealtime()
+                    val stepDelayMs = progressStepDelayMs(duration, progressLengthPx, interpolationSpeed)
                     while (true) {
-                        withFrameNanos { frameNanos ->
-                            val newSample = playerConnection.currentPosition.value
-                            if (newSample != sampledPosition || sampleFrameNanos == 0L) {
-                                sampledPosition = newSample
-                                sampleFrameNanos = frameNanos
-                            }
-                            value =
-                                positionProgress(
-                                    interpolatePlaybackPosition(
-                                        sampledPositionMs = sampledPosition,
-                                        elapsedRealtimeMs = (frameNanos - sampleFrameNanos) / 1_000_000L,
-                                        playbackSpeed = interpolationSpeed,
-                                        durationMs = duration,
-                                    ),
-                                )
+                        val nowMs = SystemClock.elapsedRealtime()
+                        val newSample = playerConnection.currentPosition.value
+                        if (newSample != sampledPosition) {
+                            sampledPosition = newSample
+                            sampleAtMs = nowMs
                         }
+                        value =
+                            positionProgress(
+                                interpolatePlaybackPosition(
+                                    sampledPositionMs = sampledPosition,
+                                    elapsedRealtimeMs = (nowMs - sampleAtMs).coerceAtLeast(0L),
+                                    playbackSpeed = interpolationSpeed,
+                                    durationMs = duration,
+                                ),
+                            )
+                        delay(stepDelayMs)
                     }
                 } else {
                     playerConnection.currentPosition.collect { value = positionProgress(it) }
@@ -275,7 +280,8 @@ fun MiniPlayer(
         playerConnection.bufferedProgress.collectPlaybackDisplayState(progressActive && !isModern && !isExpressiveMiniPlayer) {
             if (isLive) 1f else progressAtPixel(it, progressLengthPx)
         }
-    val canSkipNext by playerConnection.canSkipNext.collectAsState(initial = false)
+    val canSwipeNext by playerConnection.canSkipNext.collectAsState()
+    val canSkipNext by playerConnection.canPressNext.collectAsState()
     val canSkipPrevious by playerConnection.canSkipPrevious.collectAsState(initial = false)
     val crossfadeState = if (miniPlayerActive) playerConnection.crossfadeState.collectAsState() else remember { mutableStateOf(null) }
     val isVideoModeActive by playerConnection.isVideoModeActive.collectAsState()
@@ -368,10 +374,10 @@ fun MiniPlayer(
                     },
                     onResetDragOffset = ::resetDragOffset,
                     swipeThreshold = swipeThreshold,
-                    canSkipNext = canSkipNext && !isListenTogetherGuest,
+                    canSkipNext = canSwipeNext && !isListenTogetherGuest,
                     canSkipPrevious = canSkipPrevious && !isListenTogetherGuest,
-                    onSkipNext = { playerConnection.skipToNext() },
-                    onSkipPrevious = { playerConnection.skipToPrevious() },
+                    onSkipNext = { playerConnection.skipToNextTrack() },
+                    onSkipPrevious = { playerConnection.skipToPreviousTrack() },
                 ),
     ) {
         if (isExpressiveMiniPlayer) {
@@ -405,6 +411,11 @@ fun MiniPlayer(
                     playerConnection.skipToNext()
                 },
                 onSkipPrevious = { playerConnection.skipToPrevious() },
+                onSwipeNext = {
+                    hapticManager.perform(HapticEvent.PRESS)
+                    playerConnection.skipToNextTrack()
+                },
+                onSwipePrevious = { playerConnection.skipToPreviousTrack() },
                 onExpand = {
                     hapticManager.perform(HapticEvent.PRESS)
                     onExpand()
@@ -517,7 +528,7 @@ fun MiniPlayer(
                     hasVideo = playbackResource?.hasVideo == true,
                     presentationAllowed =
                         Settings.shared.playVideosInMiniPlayer &&
-                            miniPlayerActive,
+                            miniPlayerActive && isVisible,
                 ),
             focusRequester = cardFocusRequester,
         )
@@ -1119,7 +1130,7 @@ private fun ModernMiniPlayerContent(
             }
 
             Text(
-                text = currentSong.artists.joinToString { it.displayName }.takeIf { it.isNotBlank() } ?: stringResource(Res.string.unknown),
+                text = currentSong.artists.displayNames().ifBlank { stringResource(Res.string.unknown_artist) },
                 color = secondaryContentColor,
                 fontSize = 11.sp,
                 lineHeight = 14.sp,
@@ -1224,7 +1235,7 @@ private fun VintageMiniPlayerContent(
             }
 
             Text(
-                text = currentSong.artists.joinToString { it.displayName }.takeIf { it.isNotBlank() } ?: stringResource(Res.string.unknown),
+                text = currentSong.artists.displayNames().ifBlank { stringResource(Res.string.unknown_artist) },
                 color = secondaryContentColor,
                 style = MaterialTheme.typography.bodySmall,
                 maxLines = 1,

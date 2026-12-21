@@ -10,13 +10,16 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.session.MediaConstants
 import com.metrolist.android.R
 import com.metrolist.android.constants.MediaSessionConstants
+import com.metrolist.android.locale.AppLocale
 import com.metrolist.android.viewmodels.loadOrderedCachedSongs
 import com.metrolist.shared.api.PlaylistPage
 import com.metrolist.shared.api.YouTubeRepository
 import com.metrolist.shared.auth.hasSupportedYouTubeAuthCookie
 import com.metrolist.shared.db.MusicDatabase
+import com.metrolist.shared.db.daos.matchesNormalizedMetadata
 import com.metrolist.shared.db.entities.CachedAudioEntity
 import com.metrolist.shared.db.entities.KIND_DOWNLOAD
+import com.metrolist.shared.db.entities.Playlist
 import com.metrolist.shared.db.entities.PlaylistEntity
 import com.metrolist.shared.db.entities.toSongItem
 import com.metrolist.shared.db.refreshHistoryPlaylist
@@ -24,25 +27,36 @@ import com.metrolist.shared.model.AlbumItem
 import com.metrolist.shared.model.AlbumTiny
 import com.metrolist.shared.model.ArtistItem
 import com.metrolist.shared.model.ArtistTiny
+import com.metrolist.shared.model.BuiltinPlaylist
+import com.metrolist.shared.model.MUSIC_VIDEO_TYPE_UNSPECIFIED_VIDEO
 import com.metrolist.shared.model.PlaylistItem
 import com.metrolist.shared.model.SearchFilter
 import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.model.YTItem
+import com.metrolist.shared.model.isNonMusicalVideo
+import com.metrolist.shared.model.isVideoType
+import com.metrolist.shared.model.matchesSongQuery
 import com.metrolist.shared.playback.MusicQueueEntry
+import com.metrolist.shared.playback.fromPlaylist
 import com.metrolist.shared.settings.ArtistNameAliases
 import com.metrolist.shared.settings.AutomotiveAutoPlaylist
 import com.metrolist.shared.settings.AutomotivePinnedPlaylist
 import com.metrolist.shared.settings.AutomotivePinnedPlaylistPlaybackMode
 import com.metrolist.shared.settings.AutomotivePlaylistSource
 import com.metrolist.shared.settings.AutomotiveSongPlaybackMode
+import com.metrolist.shared.settings.AutomotiveVoiceSearchNameConflict
 import com.metrolist.shared.settings.BlockedContent
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.settings.SongBlockSnapshot
 import com.metrolist.shared.settings.displayName
+import com.metrolist.shared.settings.displayNames
+import com.metrolist.shared.settings.displayTitle
 import com.metrolist.shared.settings.getAutomotivePinnedPlaylists
 import com.metrolist.shared.state.GlobalYouTubeRepository
 import com.metrolist.shared.state.SongLikeState
+import com.metrolist.shared.state.SongMetadataState
 import com.metrolist.shared.ui.components.libraryArtwork
+import com.metrolist.shared.utils.normalizeForSearch
 import com.metrolist.shared.youtube.playback.PlaybackNetworkStateStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -59,6 +73,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.jetbrains.compose.resources.getString
 import java.io.File
 import java.nio.charset.StandardCharsets
 import java.util.Base64
@@ -228,6 +243,7 @@ internal data class AutomotivePinnedPlaylistQueue(
     val title: String,
     val songs: List<SongItem>,
     val shuffle: Boolean,
+    val remotePlaylistId: String?,
     val playlistPage: PlaylistPage? = null,
 )
 
@@ -318,6 +334,7 @@ internal class AutomotiveLibraryPager(
 internal class AutomotiveMediaLibrary(
     private val context: Context,
     private val database: MusicDatabase,
+    private val cachedSongIds: suspend (Set<String>) -> Set<String>,
     private val repository: YouTubeRepository = GlobalYouTubeRepository.instance,
     private val isNetworkConnected: () -> Boolean = { PlaybackNetworkStateStore.current.connected },
     private val nowMs: () -> Long = System::currentTimeMillis,
@@ -346,6 +363,10 @@ internal class AutomotiveMediaLibrary(
                 }
             }
         }
+
+    // Kept apart from mediaItems so a long folder's songs cannot evict the folder's title.
+    private val folderTitles = LruCache<String, String>(MAX_FOLDER_TITLES)
+
     private val songQueuesByMediaId = ConcurrentHashMap<String, AutomotiveSongQueue>()
     private val remoteQueueParents = ConcurrentHashMap<String, AutomotiveSongQueue>()
     private val songQueueParents = ConcurrentHashMap<String, String>()
@@ -364,7 +385,7 @@ internal class AutomotiveMediaLibrary(
 
     suspend fun refreshLikedSongs() {
         if (!signedOutLocalLibrary && isNetworkConnected()) {
-            refreshLikes()
+            val _ = refreshLikes()
         }
     }
 
@@ -393,11 +414,20 @@ internal class AutomotiveMediaLibrary(
             songQueueParents.clear()
             likedQueueContexts.clear()
             mediaItems.evictAll()
-            searchResults.clear()
+            folderTitles.evictAll()
+            invalidateSearchResults()
         }
         val source = likedQueueSource()
         if (invalidateLikedQueueContexts(songQueuesByMediaId, likedQueueContexts, cachedLikeSource, source)) {
+            invalidateSearchResults()
             cachedLikeSource = source
+        }
+    }
+
+    private fun invalidateSearchResults() {
+        synchronized(searchCacheLock) {
+            searchGeneration += 1
+            searchResults.clear()
         }
     }
 
@@ -405,8 +435,11 @@ internal class AutomotiveMediaLibrary(
         val songs: List<SongItem>,
         val cachedAtMs: Long,
         val remoteSucceeded: Boolean,
+        val generation: Long,
     )
 
+    private val searchCacheLock = Any()
+    private var searchGeneration = 0L
     private val searchResults = ConcurrentHashMap<String, CachedSearch>()
     private val remotePlaylists = ConcurrentHashMap<String, RemotePlaylistState>()
     private val remotePlaylistLocks = ConcurrentHashMap<String, Mutex>()
@@ -458,7 +491,7 @@ internal class AutomotiveMediaLibrary(
                             item.title,
                             MediaMetadata.MEDIA_TYPE_ALBUM,
                             item.thumbnail,
-                            item.artists.joinToString { it.displayName },
+                            item.artists.displayNames(),
                         )
                     }
 
@@ -549,11 +582,27 @@ internal class AutomotiveMediaLibrary(
     ): List<MediaItem> {
         invalidateChangedLikeQueues()
         if (page < 0 || pageSize <= 0) return emptyList()
+        // A large library can evict a folder before the browser opens it. Recover its title
+        // while browsing so playback and Shuffle never need to fetch it.
+        val identity = cachedIdentity
+        val title = mediaItems[parentId]?.mediaMetadata?.title?.toString() ?: folderTitles[parentId] ?: storedFolderTitle(parentId)
+        if (title != null && identity == currentHomeIdentity()) folderTitles.put(parentId, title)
         if (parentId == AutomotiveMediaIds.SONGS) {
             return librarySongChildren(page, pageSize)
         }
         if (parentId == AutomotiveMediaIds.ROOT) {
             return AutomotivePaging.page(rootChildren(rootBrowsableOnly, rootChildLimit), page, pageSize)
+        }
+        // Pins keep the stored playlist ID. Synced playlists browse through their YouTube folder, as in Library, so queues keep paging.
+        AutomotiveMediaIds.localPlaylistId(parentId)?.let { playlistId ->
+            val libraryId =
+                database
+                    .dao()
+                    .playlist(playlistId)
+                    .first()
+                    ?.playlist
+                    ?.let(::automotiveStoredPlaylistMediaId)
+            if (libraryId != null && libraryId != parentId) return children(libraryId, page, pageSize)
         }
 
         AutomotiveMediaIds.youtubePlaylistId(parentId)?.let { playlistId ->
@@ -620,7 +669,7 @@ internal class AutomotiveMediaLibrary(
                                 title = album.title,
                                 mediaType = MediaMetadata.MEDIA_TYPE_ALBUM,
                                 artwork = album.thumbnailUrl,
-                                subtitle = album.artists.joinToString { it.displayName },
+                                subtitle = album.artists.displayNames(),
                             )
                         }
                 }
@@ -647,14 +696,7 @@ internal class AutomotiveMediaLibrary(
                         .dao()
                         .playlistsByNameAsc()
                         .first()
-                        .map { playlist ->
-                            folder(
-                                mediaId = automotiveStoredPlaylistMediaId(playlist.playlist),
-                                title = playlist.title,
-                                mediaType = MediaMetadata.MEDIA_TYPE_PLAYLIST,
-                                artwork = libraryArtwork(playlist.id, playlist.thumbnailUrl, playlist.playlist.customThumbnailUrl),
-                            )
-                        }
+                        .mapNotNull { playlist -> storedPlaylistFolder(playlist) }
                 }
 
                 AutomotiveMediaIds.YOUTUBE_PLAYLISTS -> {
@@ -684,7 +726,28 @@ internal class AutomotiveMediaLibrary(
             } else {
                 contextualItems
             }
-        return AutomotivePaging.page(children, page, pageSize)
+        return AutomotivePaging.page(children, page, pageSize).also { visible ->
+            if (children.size > MAX_QUEUE_CONTEXT_SONGS && visible.size <= MAX_QUEUE_CONTEXT_SONGS && identity == currentHomeIdentity()) {
+                visible.forEach { if (it.mediaMetadata.isBrowsable == true) cacheMediaItem(it) }
+            }
+        }
+    }
+
+    private suspend fun storedFolderTitle(parentId: String): String? {
+        AutomotiveMediaIds.albumId(parentId)?.let {
+            return database
+                .dao()
+                .album(it)
+                .first()
+                ?.title
+        }
+        AutomotiveMediaIds.artistId(parentId)?.let { id ->
+            return database.dao().getArtistById(id)?.let { ArtistNameAliases.resolve(id, it.name) }
+        }
+        val id = AutomotiveMediaIds.localPlaylistId(parentId) ?: AutomotiveMediaIds.youtubePlaylistId(parentId) ?: return null
+        val playlist = database.dao().findPlaylistEntity(id) ?: return null
+        if (automotiveStoredPlaylistMediaId(playlist) != parentId) return null
+        return BuiltinPlaylist.fromId(playlist.browseId ?: playlist.id)?.let { getString(it.title) } ?: playlist.name
     }
 
     private suspend fun youtubePlaylistFolders(): List<MediaItem> {
@@ -706,15 +769,24 @@ internal class AutomotiveMediaLibrary(
             .dao()
             .playlistsByNameAsc()
             .first()
-            .filter { !it.playlist.isLocal && !it.playlist.browseId.isNullOrBlank() }
-            .map { playlist ->
-                folder(
-                    mediaId = automotiveStoredPlaylistMediaId(playlist.playlist),
-                    title = playlist.title,
-                    mediaType = MediaMetadata.MEDIA_TYPE_PLAYLIST,
-                    artwork = libraryArtwork(playlist.id, playlist.thumbnailUrl, playlist.playlist.customThumbnailUrl),
-                )
-            }
+            .filter { !it.playlist.isLocal && !it.playlist.browseId.isNullOrBlank() && storedBuiltinPlaylist(it) == null }
+            .mapNotNull { playlist -> storedPlaylistFolder(playlist) }
+    }
+
+    private fun storedBuiltinPlaylist(playlist: Playlist): BuiltinPlaylist? =
+        BuiltinPlaylist.fromId(playlist.playlist.browseId ?: playlist.id)
+
+    // Built-in playlists are stored under the name YouTube or the app gave them when they were saved.
+    // Liked and downloaded songs have their own root folders and stay out of the list, as in the app library.
+    private suspend fun storedPlaylistFolder(playlist: Playlist): MediaItem? {
+        val builtin = storedBuiltinPlaylist(playlist)
+        if (builtin == BuiltinPlaylist.LIKED || builtin == BuiltinPlaylist.DOWNLOADED) return null
+        return folder(
+            mediaId = automotiveStoredPlaylistMediaId(playlist.playlist),
+            title = builtin?.let { getString(it.title) } ?: playlist.title,
+            mediaType = MediaMetadata.MEDIA_TYPE_PLAYLIST,
+            artwork = libraryArtwork(playlist.id, playlist.thumbnailUrl, playlist.playlist.customThumbnailUrl),
+        )
     }
 
     private val libraryPager =
@@ -783,54 +855,308 @@ internal class AutomotiveMediaLibrary(
         return resolveSong(mediaId)?.let(::song)
     }
 
+    // Names a queue started from a browsed folder after that folder, as the app does for a collection it plays.
+    fun queueTitle(mediaItem: MediaItem): String? {
+        val parent =
+            AutomotiveMediaIds.shuffleParent(mediaItem.mediaId)
+                ?: AutomotiveMediaIds
+                    .browseSong(mediaItem.mediaId)
+                    ?.parentId
+                    ?.takeUnless { it.startsWith("auto:search:") }
+                ?: return null
+        return folderTitles[parent]
+    }
+
     suspend fun search(
         query: String,
         page: Int,
         pageSize: Int,
     ): List<MediaItem> = AutomotivePaging.page(cacheSongQueue(searchSongs(query).map(::song), "auto:search:$query"), page, pageSize)
 
-    suspend fun searchSongs(query: String): List<SongItem> {
+    suspend fun searchSongs(
+        query: String,
+        album: String = "",
+        artist: String = "",
+    ): List<SongItem> {
         invalidateChangedLikeQueues()
-        val key = query.trim().lowercase()
+        val trimmed = query.trim()
+        val key = trimmed.lowercase()
         if (key.isBlank()) return emptyList()
+        val normalized = trimmed.normalizeForSearch().trim()
+        if (normalized.isEmpty()) return emptyList()
         val connected = isNetworkConnected()
-        searchResults[key]
-            ?.takeIf { nowMs() - it.cachedAtMs < SEARCH_CACHE_TTL_MS && (!connected || it.remoteSucceeded) }
-            ?.let { return filterSongs(it.songs) }
+        val (generation, cached) =
+            synchronized(searchCacheLock) {
+                val current = searchGeneration
+                current to
+                    searchResults[key]?.takeIf {
+                        it.generation == current &&
+                            nowMs() - it.cachedAtMs < SEARCH_CACHE_TTL_MS &&
+                            (!connected || it.remoteSucceeded)
+                    }
+            }
+        cached?.let { return rankExactMatches(trimmed, playableSongs(filterSongs(it.songs)), album, artist) }
 
-        val (songs, remoteSucceeded) =
+        val (songs, cachedCandidates, remoteSucceeded) =
             coroutineScope {
                 val local =
-                    async {
-                        database
-                            .dao()
-                            .searchSongs(query.trim(), SEARCH_LIMIT)
-                            .first()
-                            .map { it.toSongItem() }
+                    async(Dispatchers.Default) {
+                        val dao = database.dao()
+                        val exactTitleIds = ArrayList<String>(SEARCH_LIMIT)
+                        val titleIds = ArrayList<String>(SEARCH_LIMIT)
+                        val metadataIds = ArrayList<String>(SEARCH_LIMIT)
+                        for (row in dao.librarySongSearchRows()) {
+                            val normalizedTitle = row.title.normalizeForSearch()
+                            val normalizedCustomTitle = row.customTitle?.normalizeForSearch()
+                            when {
+                                normalizedTitle == normalized || normalizedCustomTitle == normalized -> {
+                                    if (exactTitleIds.size < SEARCH_LIMIT) exactTitleIds.add(row.id)
+                                }
+
+                                normalizedTitle.contains(normalized) || normalizedCustomTitle?.contains(normalized) == true -> {
+                                    if (exactTitleIds.size + titleIds.size < SEARCH_LIMIT) titleIds.add(row.id)
+                                }
+
+                                exactTitleIds.size + titleIds.size + metadataIds.size < SEARCH_LIMIT &&
+                                    row.matchesNormalizedMetadata(normalized) -> {
+                                    metadataIds.add(row.id)
+                                }
+                            }
+                            if (exactTitleIds.size >= SEARCH_LIMIT) break
+                        }
+                        val matchedIds = (exactTitleIds + titleIds + metadataIds).take(SEARCH_LIMIT)
+                        val searchSongs =
+                            if (matchedIds.isEmpty()) {
+                                emptyList()
+                            } else {
+                                val byId = dao.getSongsByIds(matchedIds).associateBy { it.id }
+                                matchedIds.mapNotNull { byId[it]?.toSongItem() }
+                            }
+                        val matchingCustom =
+                            dao
+                                .customMetadataCandidates()
+                                .first()
+                                .groupBy { it.id }
+                                .mapNotNull { (id, rows) ->
+                                    val candidate = rows.first()
+                                    val item =
+                                        SongItem(
+                                            id = id,
+                                            title = candidate.title,
+                                            thumbnail = null,
+                                            artists =
+                                                rows.mapNotNull { r ->
+                                                    r.artistName?.let { ArtistTiny(null, it) }
+                                                },
+                                            album = candidate.albumName?.let { AlbumTiny(null, it) },
+                                            customTitle = candidate.customTitle,
+                                            customArtist = candidate.customArtist,
+                                        )
+                                    val title = item.customTitle?.takeIf(String::isNotBlank) ?: item.title
+                                    val artists = item.artists.map { it.name } + listOfNotNull(item.customArtist)
+                                    val displayedArtistNames =
+                                        item.customArtist?.takeIf(String::isNotBlank)?.let(::listOf)
+                                            ?: item.artists.map { it.name }
+                                    val exactTitleMatch =
+                                        VoiceSearchMatcher.exactNameMatch(title, trimmed) ||
+                                            VoiceSearchMatcher.exactNameMatch(item.title, trimmed)
+                                    val exactArtistMatch =
+                                        artists.any { VoiceSearchMatcher.exactNameMatch(it, trimmed) } ||
+                                            item.artists.any {
+                                                VoiceSearchMatcher.exactNameMatch(it.displayName, trimmed)
+                                            }
+                                    val fuzzyArtistMatch =
+                                        item.customArtist?.let { VoiceSearchMatcher.artistMatchesQuery(it, trimmed) } == true ||
+                                            item.artists.any { VoiceSearchMatcher.artistMatchesQuery(it.name, trimmed) }
+                                    val compoundMatch =
+                                        listOf(title, item.title).any {
+                                            VoiceSearchMatcher.matchesExactTitleAndArtist(trimmed, it, artists)
+                                        }
+                                    val strongTitleScore =
+                                        listOf(title, item.title)
+                                            .distinct()
+                                            .maxOfOrNull {
+                                                VoiceSearchMatcher.score(trimmed, it, displayedArtistNames, stripBrackets = true)
+                                            } ?: 0.0
+                                    val matched =
+                                        compoundMatch ||
+                                            item.matchesSongQuery(trimmed) ||
+                                            exactTitleMatch ||
+                                            exactArtistMatch ||
+                                            fuzzyArtistMatch ||
+                                            strongTitleMatch(trimmed, title, artists) ||
+                                            strongTitleScore >= VoiceSearchMatcher.STRONG_MATCH_THRESHOLD
+                                    id
+                                        .takeIf { matched }
+                                        ?.let {
+                                            Triple(
+                                                it,
+                                                when {
+                                                    compoundMatch -> 2
+                                                    exactTitleMatch -> 3
+                                                    exactArtistMatch -> 1
+                                                    else -> 0
+                                                },
+                                                strongTitleScore,
+                                            )
+                                        }
+                                }
+                        val exactTitleCustomIds = matchingCustom.filter { it.second == 3 }.map { it.first }
+                        val compoundCustomIds = matchingCustom.filter { it.second == 2 }.map { it.first }
+                        val exactArtistCustomIds = matchingCustom.filter { it.second == 1 }.map { it.first }
+                        val strongCustomIds =
+                            matchingCustom
+                                .filter { it.second == 0 && it.third >= VoiceSearchMatcher.STRONG_MATCH_THRESHOLD }
+                                .sortedByDescending { it.third }
+                                .map { it.first }
+                        val strongIdSet = strongCustomIds.toSet()
+                        val otherCustomIds =
+                            matchingCustom.filter { it.second == 0 && it.first !in strongIdSet }.map { it.first }
+                        val rawCustomCandidates = mutableListOf<SongItem>()
+                        val rawCustomCandidateIds = hashSetOf<String>()
+                        val songsCustomMetadata =
+                            buildList {
+                                suspend fun resolvePlayable(
+                                    ids: List<String>,
+                                    limit: Int,
+                                ): List<SongItem> {
+                                    if (ids.isEmpty()) return emptyList()
+                                    val result = mutableListOf<SongItem>()
+                                    for (chunk in ids.chunked(SEARCH_LIMIT)) {
+                                        val songsById = dao.getSongsByIds(chunk).associateBy { it.id }
+                                        val filtered = filterSongs(chunk.mapNotNull { songsById[it]?.toSongItem() })
+                                        filtered.forEach { song ->
+                                            if (rawCustomCandidateIds.add(song.id)) rawCustomCandidates += song
+                                        }
+                                        if (result.size < limit && size < SEARCH_LIMIT) {
+                                            result +=
+                                                playableSongs(filtered)
+                                                    .take((limit - result.size).coerceAtMost(SEARCH_LIMIT - size))
+                                        }
+                                    }
+                                    return result
+                                }
+
+                                val playableTitles = resolvePlayable(exactTitleCustomIds, SEARCH_LIMIT - size)
+                                val playableCompounds = resolvePlayable(compoundCustomIds, SEARCH_LIMIT - size)
+                                val playableStrong = resolvePlayable(strongCustomIds, SEARCH_LIMIT - size)
+                                val compoundReserve = if (playableCompounds.isEmpty()) 0 else 1
+                                val strongReserve = if (playableStrong.isEmpty()) 0 else 1
+                                val titleSlots =
+                                    if (exactArtistCustomIds.isEmpty()) {
+                                        (SEARCH_LIMIT - compoundReserve - strongReserve).coerceAtLeast(1)
+                                    } else {
+                                        (SEARCH_LIMIT - exactArtistCustomIds.size - compoundReserve - strongReserve).coerceAtLeast(1)
+                                    }
+                                addAll(playableTitles.take(titleSlots))
+                                addAll(playableCompounds.take(compoundReserve))
+                                addAll(playableStrong.take(strongReserve))
+                                addAll(resolvePlayable(exactArtistCustomIds, SEARCH_LIMIT - size))
+                                addAll(playableTitles.drop(titleSlots).take((SEARCH_LIMIT - size).coerceAtLeast(0)))
+                                addAll(playableCompounds.drop(compoundReserve).take((SEARCH_LIMIT - size).coerceAtLeast(0)))
+                                addAll(playableStrong.drop(strongReserve).take((SEARCH_LIMIT - size).coerceAtLeast(0)))
+                                addAll(resolvePlayable(otherCustomIds, SEARCH_LIMIT - size))
+                            }
+                        val likedSource =
+                            automotiveLikedSongs(
+                                liked = SongLikeState.likedSongsFlow.value,
+                                signedOut = signedOutLocalLibrary,
+                            ) {
+                                dao.likedSongsByCreateDateAsc().first().map { it.toSongItem() }
+                            }
+                        val storedLikedById =
+                            dao
+                                .getSongsByIds(likedSource.map { it.id })
+                                .associateBy { it.id }
+                        val likedExplicitIds = likedSource.filter { it.isExplicit }.mapTo(hashSetOf()) { it.id }
+                        val likedSongs =
+                            likedSource
+                                .map { song ->
+                                    storedLikedById[song.id]
+                                        ?.toSongItem()
+                                        ?.let { stored ->
+                                            val storedDuration = stored.duration?.takeIf { it > 0L }
+                                            val likedDuration = song.duration?.takeIf { it > 0L }
+                                            SongMetadataState.apply(
+                                                stored.copy(
+                                                    duration = storedDuration ?: likedDuration,
+                                                    isExplicit = stored.isExplicit || song.isExplicit,
+                                                    isUnavailable = song.isUnavailable,
+                                                    musicVideoType = song.musicVideoType ?: stored.musicVideoType,
+                                                ),
+                                            )
+                                        }
+                                        ?: SongMetadataState.apply(song)
+                                }.filter { song ->
+                                    val exactMatch =
+                                        song.matchesSongQuery(trimmed) ||
+                                            VoiceSearchMatcher.exactNameMatch(song.title, trimmed) ||
+                                            song.customArtist?.let { VoiceSearchMatcher.exactNameMatch(it, trimmed) } == true
+                                    val fuzzyAliasMatch =
+                                        song.customArtist?.let { VoiceSearchMatcher.artistMatchesQuery(it, trimmed) } == true
+                                    val fuzzyArtistMatch =
+                                        (song.artists + song.canonicalArtists.orEmpty())
+                                            .any { VoiceSearchMatcher.artistMatchesQuery(it.name, trimmed) }
+                                    exactMatch ||
+                                        fuzzyAliasMatch ||
+                                        fuzzyArtistMatch ||
+                                        strongTitleMatch(trimmed, song.title, song.artists.map { it.name })
+                                }
+                        val localSongs =
+                            songsCustomMetadata.map { song ->
+                                if (song.id in likedExplicitIds && !song.isExplicit) song.copy(isExplicit = true) else song
+                            } + likedSongs + searchSongs
+                        val localMerged = mergeDuplicateSongMetadata(localSongs)
+                        filterSongs(localMerged).distinctBy { it.id } to (rawCustomCandidates to localMerged)
                     }
                 val remote =
                     async {
                         if (!connected) return@async null
-                        repository.searchFiltered(query.trim(), SearchFilter.SONG)
+                        repository.searchFiltered(trimmed, SearchFilter.SONG, applyContentFilters = false)
                     }
                 val page = remote.await()
-                val combined =
-                    filterSongs(
-                        local.await() + page?.items.orEmpty().filterIsInstance<SongItem>(),
-                    ).distinctBy { it.id }.take(SEARCH_LIMIT)
-                combined to (page?.onlineSearchFailed == false)
+                val (localFiltered, customCacheData) = local.await()
+                val (rawCustomCandidates, localMerged) = customCacheData
+                val combinedSongs = localFiltered + page?.items.orEmpty().filterIsInstance<SongItem>()
+                val combinedCandidates =
+                    filterSongs(mergeDuplicateSongMetadata(combinedSongs + localMerged + rawCustomCandidates))
+                        .distinctBy { it.id }
+                val combined = rankExactMatches(query.trim(), playableSongs(combinedCandidates), album, artist)
+                Triple(combined, combinedCandidates, page?.onlineSearchFailed == false)
             }
         songs.forEach { song(it) }
-        if (searchResults.size >= MAX_CACHED_SEARCHES) {
-            searchResults.keys.firstOrNull()?.let(searchResults::remove)
+        synchronized(searchCacheLock) {
+            if (searchGeneration == generation) {
+                if (searchResults.size >= MAX_CACHED_SEARCHES) {
+                    searchResults.keys.firstOrNull()?.let(searchResults::remove)
+                }
+                searchResults[key] = CachedSearch(cachedCandidates, nowMs(), remoteSucceeded, generation)
+            }
         }
-        searchResults[key] = CachedSearch(songs, nowMs(), remoteSucceeded)
         return songs
+    }
+
+    private fun cachedSearchCandidates(query: String): List<SongItem> {
+        val key = query.trim().lowercase()
+        if (key.isBlank()) return emptyList()
+        return synchronized(searchCacheLock) {
+            val current = searchGeneration
+            searchResults[key]
+                ?.takeIf {
+                    it.generation == current && nowMs() - it.cachedAtMs < SEARCH_CACHE_TTL_MS
+                }?.songs
+                .orEmpty()
+        }
     }
 
     suspend fun resolveSong(mediaItem: MediaItem): SongItem? {
         val query = mediaItem.requestMetadata.searchQuery?.takeIf { it.isNotBlank() }
-        if (query != null) return voiceSearchRequest(query, mediaItem.requestMetadata.extras).bestMatch(searchSongs(query))
+        if (query != null) {
+            val request = voiceSearchRequest(query, mediaItem.requestMetadata.extras)
+            val album = request.album.takeIf { request.focus == VoiceSearchFocus.SONG }.orEmpty()
+            val artist = request.artist.takeIf { request.focus == VoiceSearchFocus.SONG }.orEmpty()
+            return request.bestMatch(searchSongs(query, album, artist))
+        }
         return resolveSong(mediaItem.mediaId)
     }
 
@@ -866,7 +1192,13 @@ internal class AutomotiveMediaLibrary(
                 if (songs.isNotEmpty()) return AutomotiveVoiceQueue(songs)
             }
             val playlists = database.dao().playlistsByNameAsc().first()
-            val match = request.bestMatch(playlists.map { PlaylistItem(it.id, it.title, it.thumbnailUrl) })
+            val match =
+                request.bestMatch(
+                    playlists.flatMap { playlist ->
+                        val builtinTitle = storedBuiltinPlaylist(playlist)?.let { getString(it.title) }
+                        listOfNotNull(playlist.title, builtinTitle).distinct().map { PlaylistItem(playlist.id, it, playlist.thumbnailUrl) }
+                    },
+                )
             val local = playlists.firstOrNull { it.id == match?.id }
             if (local != null) {
                 if (!local.playlist.isLocal && local.playlist.browseId != null) {
@@ -884,9 +1216,11 @@ internal class AutomotiveMediaLibrary(
                     } else {
                         emptyList()
                     }.let(::filterSongs)
-                if (songs.isNotEmpty()) return AutomotiveVoiceQueue(songs)
+                if (songs.isNotEmpty()) return AutomotiveVoiceQueue(songs.fromPlaylist(local.id))
             }
         }
+        var voiceSongs: List<SongItem> = emptyList()
+        var artistQuery = false
         if (request.focus == VoiceSearchFocus.SONG || request.focus == VoiceSearchFocus.ANY) {
             val localSongs =
                 database
@@ -895,10 +1229,129 @@ internal class AutomotiveMediaLibrary(
                     .first()
                     .map { it.toSongItem() }
                     .let(::filterSongs)
-            val candidates = filterSongs(localSongs + searchSongs(request.searchQuery)).distinctBy { it.id }
-            request.bestMatch(candidates)?.let { return AutomotiveVoiceQueue(listOf(it)) }
+            if (request.focus == VoiceSearchFocus.SONG) {
+                request
+                    .bestMatch(localSongs)
+                    ?.takeIf { song ->
+                        VoiceSearchMatcher.score(request.matchQuery, song.title, stripBrackets = true) == 1.0 &&
+                            (
+                                request.artist.isBlank() ||
+                                    song.artists.any { VoiceSearchMatcher.exactNameMatch(it.name, request.artist) }
+                            )
+                    }?.let { return AutomotiveVoiceQueue(listOf(it)) }
+            }
+            val albumConstraint = request.album.takeIf { request.focus == VoiceSearchFocus.SONG }.orEmpty()
+            val artistConstraint = request.artist.takeIf { request.focus == VoiceSearchFocus.SONG }.orEmpty()
+            val searchedSongs =
+                if (request.matchQuery.isNotBlank() && request.matchQuery != request.searchQuery) {
+                    coroutineScope {
+                        val byQuery = async { searchSongs(request.searchQuery, albumConstraint, artistConstraint) }
+                        val byTitle = async { searchSongs(request.matchQuery, albumConstraint, artistConstraint) }
+                        (byQuery.await() + byTitle.await()).distinctBy { it.id }
+                    }
+                } else {
+                    searchSongs(request.searchQuery, albumConstraint, artistConstraint)
+                }
+            voiceSongs = filterSongs(mergeDuplicateSongMetadata(localSongs + searchedSongs)).distinctBy { it.id }
+            val playableVoiceSongs = playableSongs(voiceSongs)
+            val hasExactTitle =
+                playableVoiceSongs.any {
+                    VoiceSearchMatcher.exactNameMatch(it.title, request.searchQuery) ||
+                        it.canonicalTitle?.let { canonicalTitle ->
+                            VoiceSearchMatcher.exactNameMatch(canonicalTitle, request.searchQuery)
+                        } == true
+                }
+            if (request.focus == VoiceSearchFocus.ANY) {
+                val relevant =
+                    mergeDuplicateSongMetadata(
+                        localSongs.filter {
+                            it.matchesSongQuery(request.searchQuery) ||
+                                (it.artists + it.canonicalArtists.orEmpty()).any { a ->
+                                    matchesArtistName(a.name, a.displayName, request.searchQuery)
+                                }
+                        } + searchedSongs,
+                    ).distinctBy { it.id }
+                val exactCustomArtistMatch =
+                    relevant.any { song ->
+                        song.customArtist?.let {
+                            VoiceSearchMatcher.exactNameMatch(it, request.searchQuery)
+                        } == true
+                    }
+                val exactArtistNameOrAliasMatch =
+                    relevant.any { song ->
+                        (song.artists + song.canonicalArtists.orEmpty()).any { artist ->
+                            matchesArtistName(artist.name, artist.displayName, request.searchQuery)
+                        }
+                    }
+                artistQuery =
+                    when (Settings.shared.androidAutoVoiceSearchNameConflict) {
+                        AutomotiveVoiceSearchNameConflict.PREFER_SONG -> {
+                            !hasExactTitle &&
+                                (
+                                    exactCustomArtistMatch ||
+                                        exactArtistNameOrAliasMatch ||
+                                        VoiceSearchMatcher.looksLikeArtistQuery(request.searchQuery, relevant)
+                                )
+                        }
+
+                        AutomotiveVoiceSearchNameConflict.PREFER_ARTIST -> {
+                            // if there is in fact a conflict between exact matches
+                            if (hasExactTitle) {
+                                exactCustomArtistMatch || exactArtistNameOrAliasMatch
+                            } else {
+                                exactCustomArtistMatch ||
+                                    exactArtistNameOrAliasMatch ||
+                                    VoiceSearchMatcher.looksLikeArtistQuery(request.searchQuery, relevant)
+                            }
+                        }
+                    }
+            }
+            if (!artistQuery) {
+                if (
+                    request.focus == VoiceSearchFocus.ANY &&
+                    Settings.shared.androidAutoVoiceSearchNameConflict == AutomotiveVoiceSearchNameConflict.PREFER_ARTIST &&
+                    hasExactTitle
+                ) {
+                    database
+                        .dao()
+                        .artistsByNameAsc(includeBookmarked = true)
+                        .first()
+                        .firstOrNull { artist ->
+                            artist.id.isNotBlank() &&
+                                artist.id !in BlockedContent.artistIds() &&
+                                matchesArtistName(
+                                    artist.title,
+                                    ArtistNameAliases.resolve(artist.id, artist.title),
+                                    request.searchQuery,
+                                )
+                        }?.let { artist ->
+                            val songs =
+                                collectionChildren(
+                                    AutomotiveMediaIds.artist(artist.id),
+                                    Int.MAX_VALUE,
+                                    false,
+                                    storedFallbackOnEmptyRemote = true,
+                                ).mapNotNull(::cachedOrTaggedSong)
+                            if (hasPlayableSongs(songs)) return AutomotiveVoiceQueue(songs)
+                        }
+                    if (isNetworkConnected()) {
+                        repository
+                            .searchFiltered(request.searchQuery, SearchFilter.ARTIST)
+                            .items
+                            .filterIsInstance<ArtistItem>()
+                            .filter { matchesArtistName(it.title, it.displayTitle, request.searchQuery) }
+                            .forEach {
+                                val songs = filterSongs(repository.getArtistSongs(it.id))
+                                if (songs.isNotEmpty()) return AutomotiveVoiceQueue(songs)
+                            }
+                    }
+                }
+                request.bestMatch(playableSongs(voiceSongs))?.let { return AutomotiveVoiceQueue(listOf(it)) }
+            }
             if (request.focus == VoiceSearchFocus.SONG) return AutomotiveVoiceQueue(emptyList())
         }
+        var exactArtist: ArtistItem? = null
+        var exactLibraryArtist: ArtistItem? = null
         if (request.focus == VoiceSearchFocus.ARTIST || request.focus == VoiceSearchFocus.ANY) {
             val blockedArtistIds = BlockedContent.artistIds()
             val artists =
@@ -908,48 +1361,230 @@ internal class AutomotiveMediaLibrary(
                     .first()
                     .filterNot { it.id.isNotBlank() && it.id in blockedArtistIds }
                     .map { ArtistItem(it.id, it.title, it.thumbnailUrl) }
-            request.bestMatch(artists)?.let { artist ->
+            exactLibraryArtist =
+                artists.firstOrNull { matchesArtistName(it.title, it.displayTitle, request.searchQuery) }
+            if (request.focus == VoiceSearchFocus.ARTIST) {
+                exactLibraryArtist
+                    ?.let { collectionChildren(AutomotiveMediaIds.artist(it.id), Int.MAX_VALUE, false) }
+                    ?.mapNotNull(::cachedOrTaggedSong)
+                    ?.takeIf { hasPlayableSongs(it) }
+                    ?.let { return AutomotiveVoiceQueue(it) }
+                voiceSongs = searchSongs(request.searchQuery)
+            }
+            val exactArtistSongs =
+                (voiceSongs + cachedSearchCandidates(request.searchQuery))
+                    .distinctBy { it.id }
+            exactArtist = exactVoiceArtist(exactArtistSongs, request.searchQuery)
+            val playableExactArtist = exactVoiceArtist(playableSongs(voiceSongs), request.searchQuery)
+            val localArtist =
+                exactArtist
+                    ?: exactLibraryArtist
+                    ?: request.bestMatch(artists)
+            if (artistQuery || request.focus == VoiceSearchFocus.ARTIST) {
+                val exactCustomArtistSongs =
+                    voiceSongs.filter { song ->
+                        song.customArtist?.let {
+                            VoiceSearchMatcher.exactNameMatch(it, request.searchQuery)
+                        } == true
+                    }
+                if (hasPlayableSongs(exactCustomArtistSongs)) return AutomotiveVoiceQueue(exactCustomArtistSongs)
+            }
+            if (request.focus != VoiceSearchFocus.ARTIST && exactArtist == null && exactLibraryArtist == null) {
+                val exactNameSongs = artistSongsFromVoiceResults(voiceSongs, request.searchQuery)
+                if (hasPlayableSongs(exactNameSongs)) return AutomotiveVoiceQueue(exactNameSongs)
+            }
+            val artistCandidates = listOfNotNull(localArtist, exactArtist, exactLibraryArtist).distinctBy { it.id }
+            artistCandidates.forEach { artist ->
                 val songs =
                     collectionChildren(AutomotiveMediaIds.artist(artist.id), Int.MAX_VALUE, false)
                         .mapNotNull(::cachedOrTaggedSong)
-                if (songs.isNotEmpty()) return AutomotiveVoiceQueue(songs)
+                if (hasPlayableSongs(songs)) return AutomotiveVoiceQueue(songs)
+            }
+            if ((artistQuery || request.focus == VoiceSearchFocus.ARTIST) && !isNetworkConnected()) {
+                val fallbackArtist = playableExactArtist ?: exactArtist ?: exactLibraryArtist
+                val songs = artistSongsFromVoiceResults(voiceSongs, request.searchQuery, fallbackArtist)
+                if (hasPlayableSongs(songs)) return AutomotiveVoiceQueue(songs)
+                val fuzzySongs = fuzzyArtistSongs(voiceSongs, request.searchQuery) { listOfNotNull(it.customArtist) }
+                if (fuzzySongs.isNotEmpty()) return AutomotiveVoiceQueue(fuzzySongs)
+                if (exactArtist == null && exactLibraryArtist == null) {
+                    val canonicalArtistSongs = fuzzyCanonicalArtistSongs(voiceSongs, request.searchQuery)
+                    if (canonicalArtistSongs.isNotEmpty()) return AutomotiveVoiceQueue(canonicalArtistSongs)
+                }
             }
         }
-        if (request.focus == VoiceSearchFocus.ALBUM || request.focus == VoiceSearchFocus.ANY) {
-            val albums =
-                database
-                    .dao()
-                    .albumsByNameAsc(includeBookmarked = true)
-                    .first()
-                    .map { AlbumItem(it.id, it.title, it.thumbnailUrl, it.artists.map { artist -> ArtistTiny(artist.id, artist.name) }) }
-            request.bestMatch(albums)?.let { album ->
-                val songs =
-                    collectionChildren(AutomotiveMediaIds.album(album.id), Int.MAX_VALUE, false)
-                        .mapNotNull(::cachedOrTaggedSong)
-                if (songs.isNotEmpty()) return AutomotiveVoiceQueue(songs)
-            }
+        val online = isNetworkConnected()
+        val fuzzyArtistOnly = artistQuery && exactArtist == null && exactLibraryArtist == null
+        var remoteArtistCandidates: List<ArtistItem>? = null
+        if (fuzzyArtistOnly && online) {
+            remoteArtistCandidates =
+                repository
+                    .searchFiltered(request.searchQuery, SearchFilter.ARTIST)
+                    .items
+                    .filterIsInstance<ArtistItem>()
         }
-        if (!isNetworkConnected()) return AutomotiveVoiceQueue(emptyList())
+        val shouldTryLocalAlbum =
+            request.focus == VoiceSearchFocus.ALBUM ||
+                (request.focus == VoiceSearchFocus.ANY && (!artistQuery || !online))
+        if (shouldTryLocalAlbum) {
+            localAlbumSongs(request)
+                .takeIf { hasPlayableSongs(it) }
+                ?.let { return AutomotiveVoiceQueue(it) }
+        }
+        if (!online) {
+            if (artistQuery) {
+                request.bestMatch(playableSongs(voiceSongs))?.let { return AutomotiveVoiceQueue(listOf(it)) }
+            }
+            return AutomotiveVoiceQueue(emptyList())
+        }
         val filters =
-            when (request.focus) {
-                VoiceSearchFocus.ARTIST -> listOf(SearchFilter.ARTIST)
-                VoiceSearchFocus.ALBUM -> listOf(SearchFilter.ALBUM)
-                VoiceSearchFocus.PLAYLIST -> listOf(SearchFilter.FEATURED_PLAYLIST, SearchFilter.COMMUNITY_PLAYLIST)
-                else -> listOf(SearchFilter.ARTIST, SearchFilter.ALBUM, SearchFilter.FEATURED_PLAYLIST, SearchFilter.COMMUNITY_PLAYLIST)
+            if (artistQuery) {
+                listOf(SearchFilter.ARTIST)
+            } else {
+                when (request.focus) {
+                    VoiceSearchFocus.ARTIST -> listOf(SearchFilter.ARTIST)
+                    VoiceSearchFocus.ALBUM -> listOf(SearchFilter.ALBUM)
+                    VoiceSearchFocus.PLAYLIST -> listOf(SearchFilter.FEATURED_PLAYLIST, SearchFilter.COMMUNITY_PLAYLIST)
+                    else -> listOf(SearchFilter.ARTIST, SearchFilter.ALBUM, SearchFilter.FEATURED_PLAYLIST, SearchFilter.COMMUNITY_PLAYLIST)
+                }
             }
-        val candidates = filters.flatMap { repository.searchFiltered(request.searchQuery, it).items }
+        val candidates =
+            remoteArtistCandidates ?: filters.flatMap { repository.searchFiltered(request.searchQuery, it).items }
+        if (artistQuery || request.focus == VoiceSearchFocus.ARTIST) {
+            val remoteArtists = candidates.filterIsInstance<ArtistItem>()
+            val exactRemoteArtists =
+                remoteArtists.filter { matchesArtistName(it.title, it.displayTitle, request.searchQuery) }
+            val exactArtists =
+                (listOfNotNull(exactArtist, exactLibraryArtist) + exactRemoteArtists).distinctBy { it.id }
+            exactArtists.forEach { artist ->
+                val songs = filterSongs(repository.getArtistSongs(artist.id))
+                if (songs.isNotEmpty()) return AutomotiveVoiceQueue(songs)
+            }
+            val songs =
+                if (exactArtists.isEmpty()) {
+                    artistSongsFromVoiceResults(voiceSongs, request.searchQuery)
+                } else {
+                    exactArtists
+                        .asSequence()
+                        .map { artist -> artistSongsFromVoiceResults(voiceSongs, request.searchQuery, artist) }
+                        .firstOrNull { it.isNotEmpty() }
+                        .orEmpty()
+                }
+            if (songs.isNotEmpty()) return AutomotiveVoiceQueue(songs)
+            val fuzzySongs = fuzzyArtistSongs(voiceSongs, request.searchQuery) { listOfNotNull(it.customArtist) }
+            if (fuzzySongs.isNotEmpty()) return AutomotiveVoiceQueue(fuzzySongs)
+            val fallbackRemoteArtist =
+                if (exactArtists.isEmpty()) {
+                    request.bestMatch(remoteArtists)
+                } else {
+                    null
+                }
+            fallbackRemoteArtist?.let { artist ->
+                val fallbackSongs =
+                    filterSongs(repository.getArtistSongs(artist.id))
+                        .ifEmpty { artistSongsFromVoiceResults(voiceSongs, request.searchQuery, artist) }
+                if (fallbackSongs.isNotEmpty()) return AutomotiveVoiceQueue(fallbackSongs)
+            }
+            if (exactArtists.isEmpty()) {
+                val canonicalArtistSongs = fuzzyCanonicalArtistSongs(voiceSongs, request.searchQuery)
+                if (canonicalArtistSongs.isNotEmpty()) return AutomotiveVoiceQueue(canonicalArtistSongs)
+            }
+            if (request.focus == VoiceSearchFocus.ANY) {
+                localAlbumSongs(request).takeIf { hasPlayableSongs(it) }?.let { return AutomotiveVoiceQueue(it) }
+            }
+            if (artistQuery) {
+                request.bestMatch(playableSongs(voiceSongs))?.let { return AutomotiveVoiceQueue(listOf(it)) }
+            }
+            return AutomotiveVoiceQueue(emptyList())
+        }
         return when (val match = request.bestMatch(candidates)) {
-            is ArtistItem -> repository.startArtistRadio(match.id).ifEmpty { repository.getArtistSongs(match.id) }
-            is AlbumItem -> repository.getAlbum(match.id)?.songs.orEmpty()
-            is PlaylistItem -> return remoteVoicePlaylist(match.id)
-            else -> emptyList()
+            is ArtistItem -> {
+                filterSongs(repository.getArtistSongs(match.id))
+                    .ifEmpty { filterSongs(repository.startArtistRadio(match.id)) }
+            }
+
+            is AlbumItem -> {
+                repository.getAlbum(match.id)?.songs.orEmpty()
+            }
+
+            is PlaylistItem -> {
+                return remoteVoicePlaylist(match.id)
+            }
+
+            else -> {
+                emptyList()
+            }
         }.let(::filterSongs).let(::AutomotiveVoiceQueue)
     }
+
+    private suspend fun localAlbumSongs(request: VoiceSearchRequest): List<SongItem> {
+        val albums =
+            database
+                .dao()
+                .albumsByNameAsc(includeBookmarked = true)
+                .first()
+                .map { AlbumItem(it.id, it.title, it.thumbnailUrl, it.artists.map { artist -> ArtistTiny(artist.id, artist.name) }) }
+        val album = request.bestMatch(albums) ?: return emptyList()
+        return collectionChildren(AutomotiveMediaIds.album(album.id), Int.MAX_VALUE, false)
+            .mapNotNull(::cachedOrTaggedSong)
+    }
+
+    private fun matchesArtistName(
+        name: String,
+        alias: String,
+        query: String,
+    ): Boolean =
+        VoiceSearchMatcher.exactNameMatch(name, query) ||
+            VoiceSearchMatcher.exactNameMatch(alias, query)
+
+    private fun canonicalCredits(song: SongItem): List<ArtistTiny> = song.canonicalArtists?.takeIf { it.isNotEmpty() } ?: song.artists
+
+    private fun exactVoiceArtist(
+        songs: List<SongItem>,
+        query: String,
+    ): ArtistItem? =
+        songs
+            .asSequence()
+            .flatMap { canonicalCredits(it).asSequence() }
+            .firstNotNullOfOrNull { artist ->
+                artist.id
+                    ?.takeIf { matchesArtistName(artist.name, artist.displayName, query) }
+                    ?.let { ArtistItem(it, artist.name, null) }
+            }
+
+    private fun artistSongsFromVoiceResults(
+        songs: List<SongItem>,
+        query: String,
+        matchedArtist: ArtistItem? = null,
+    ): List<SongItem> =
+        songs.filter { song ->
+            val artists =
+                if (matchedArtist == null) {
+                    song.artists + song.canonicalArtists.orEmpty()
+                } else {
+                    canonicalCredits(song)
+                }
+            artists.any { artist ->
+                when {
+                    matchedArtist == null -> {
+                        matchesArtistName(artist.name, artist.displayName, query)
+                    }
+
+                    artist.id != null -> {
+                        artist.id == matchedArtist.id
+                    }
+
+                    else -> {
+                        matchesArtistName(artist.name, artist.displayName, matchedArtist.title) ||
+                            matchesArtistName(artist.name, artist.displayName, matchedArtist.displayTitle)
+                    }
+                }
+            }
+        }
 
     private suspend fun remoteVoicePlaylist(id: String): AutomotiveVoiceQueue {
         if (!isNetworkConnected()) return AutomotiveVoiceQueue(playlistSongs(id, null).let(::filterSongs))
         val page = repository.getPlaylistPages(id, applyContentFilters = false).first { filterSongs(it.songs).isNotEmpty() || !it.hasMore }
-        return AutomotiveVoiceQueue(filterSongs(page.songs), page)
+        return AutomotiveVoiceQueue(filterSongs(page.songs).fromPlaylist(id), page)
     }
 
     suspend fun resolvePinnedPlaylist(mediaItem: MediaItem): AutomotivePinnedPlaylistQueue? {
@@ -1000,9 +1635,10 @@ internal class AutomotiveMediaLibrary(
                 }
             }
         return AutomotivePinnedPlaylistQueue(
-            title = pinned.title,
+            title = pinnedPlaylistTitle(pinned),
             songs = songs,
             shuffle = shuffle,
+            remotePlaylistId = remoteId,
             playlistPage =
                 remoteId
                     ?.let { remotePlaylists[it.removePrefix("VL")] }
@@ -1016,7 +1652,7 @@ internal class AutomotiveMediaLibrary(
         resolvePinnedPlaylist(mediaItem)?.let { pinned ->
             var page = pinned.playlistPage
             while (page?.hasMore == true) page = repository.continuePlaylistPage(page, applyContentFilters = false)
-            page?.songs?.let(::filterSongs) ?: pinned.songs
+            page?.songs?.let(::filterSongs)?.fromPlaylist(pinned.remotePlaylistId) ?: pinned.songs
         } ?: listOfNotNull(resolveSong(mediaItem))
 
     fun playableItem(song: SongItem): MediaItem = song(song)
@@ -1109,8 +1745,6 @@ internal class AutomotiveMediaLibrary(
     fun resolveCachedSong(mediaItem: MediaItem): SongItem? {
         if (AutomotiveMediaIds.queueSong(mediaItem.mediaId) != null) return null
         val videoId = AutomotiveMediaIds.songId(mediaItem.mediaId) ?: mediaItem.mediaId
-        // Resolved requests must survive eviction while another browse or search fills the cache.
-        (mediaItem.localConfiguration?.tag as? SongItem)?.takeIf { it.id == videoId }?.let { return it }
         cachedSong(mediaItem.mediaId)?.let { return it }
         return cachedSong(AutomotiveMediaIds.song(videoId))
     }
@@ -1142,6 +1776,7 @@ internal class AutomotiveMediaLibrary(
         parentId: String,
         requiredCount: Int,
         refresh: Boolean,
+        storedFallbackOnEmptyRemote: Boolean = false,
     ): List<MediaItem> {
         AutomotiveMediaIds.albumId(parentId)?.let { albumId ->
             val stored =
@@ -1167,7 +1802,9 @@ internal class AutomotiveMediaLibrary(
                     .first()
                     .map { it.toSongItem() }
             val remote = bookmarked || homeItems.any { it is ArtistItem && it.id == artistId }
-            return collectionSongs(stored, remote) { repository.getArtistSongs(artistId) }.map(::song)
+            val remoteSongs = collectionSongs(stored, remote) { repository.getArtistSongs(artistId) }
+            return (if (storedFallbackOnEmptyRemote && remoteSongs.isEmpty()) filterSongs(stored) else remoteSongs)
+                .map(::song)
         }
         AutomotiveMediaIds.localPlaylistId(parentId)?.let { playlistId ->
             return storedPlaylistSongs(playlistId, requiredCount, refresh)
@@ -1212,7 +1849,7 @@ internal class AutomotiveMediaLibrary(
                 .playlistSongs(playlistId)
                 .first()
                 .map { it.song.toSongItem() }
-        if (remoteId == null || !isNetworkConnected()) return stored
+        if (remoteId == null || !isNetworkConnected()) return stored.fromPlaylist(remoteId ?: playlistId)
         return try {
             loadRemotePlaylistSongs(remoteId, requiredCount, refresh)
         } catch (error: CancellationException) {
@@ -1224,7 +1861,7 @@ internal class AutomotiveMediaLibrary(
                 ?.toList()
                 .orEmpty()
                 .ifEmpty { stored }
-        }
+        }.fromPlaylist(remoteId)
     }
 
     private suspend fun autoPlaylistSongs(type: AutomotiveAutoPlaylist): List<SongItem> =
@@ -1354,7 +1991,7 @@ internal class AutomotiveMediaLibrary(
         ) {
             storedPlaylistSongs(stored.id, requiredCount, refresh)
         } else {
-            loadRemotePlaylistSongs(playlistId, requiredCount, refresh)
+            loadRemotePlaylistSongs(playlistId, requiredCount, refresh).fromPlaylist(playlistId)
         }
     }
 
@@ -1387,6 +2024,206 @@ internal class AutomotiveMediaLibrary(
     }
 
     private fun filterSongs(songs: List<SongItem>): List<SongItem> = BlockedContent.filterPlayableSongs(songs)
+
+    private fun mergeDuplicateSongMetadata(songs: List<SongItem>): List<SongItem> {
+        val explicitSongIds = songs.filter { it.isExplicit }.mapTo(hashSetOf()) { it.id }
+        val videoTypes = mutableMapOf<String, String>()
+        val videoRanks = mutableMapOf<String, Int>()
+        val durations = mutableMapOf<String, Long>()
+        val albums = mutableMapOf<String, AlbumTiny>()
+        val artistCredits = mutableMapOf<String, List<ArtistTiny>>()
+        songs.forEach { song ->
+            val credits =
+                song.canonicalArtists?.takeIf { it.isNotEmpty() }
+                    ?: song.artists.takeIf { it.isNotEmpty() && song.customArtist.isNullOrBlank() }
+            if (credits != null && (artistCredits[song.id]?.size ?: 0) < credits.size) {
+                artistCredits[song.id] = credits
+            }
+            song.album?.let { album ->
+                if (albums[song.id]?.name.isNullOrBlank()) albums[song.id] = album
+            }
+            song.duration?.takeIf { it > 0L }?.let { durations.putIfAbsent(song.id, it) }
+            val musicVideoType = song.musicVideoType ?: return@forEach
+            val rank =
+                when {
+                    song.isNonMusicalVideo -> 3
+                    isVideoType(musicVideoType) -> 2
+                    musicVideoType == MUSIC_VIDEO_TYPE_UNSPECIFIED_VIDEO -> 1
+                    else -> 0
+                }
+            if (rank > (videoRanks[song.id] ?: -1)) {
+                videoTypes[song.id] = musicVideoType
+                videoRanks[song.id] = rank
+            }
+        }
+        return songs.map { song ->
+            val isExplicit = song.isExplicit || song.id in explicitSongIds
+            val musicVideoType = videoTypes[song.id] ?: song.musicVideoType
+            val duration = song.duration?.takeIf { it > 0L } ?: durations[song.id] ?: song.duration
+            val album = if (song.album?.name.isNullOrBlank()) albums[song.id] ?: song.album else song.album
+            val canonicalArtists =
+                listOfNotNull(song.canonicalArtists?.takeIf { it.isNotEmpty() }, artistCredits[song.id])
+                    .maxByOrNull { it.size }
+            val artists = song.artists.takeIf { it.isNotEmpty() } ?: canonicalArtists ?: song.artists
+            if (isExplicit == song.isExplicit && musicVideoType == song.musicVideoType && duration == song.duration &&
+                album == song.album && artists == song.artists && canonicalArtists == song.canonicalArtists
+            ) {
+                song
+            } else {
+                song.copy(
+                    isExplicit = isExplicit,
+                    musicVideoType = musicVideoType,
+                    duration = duration,
+                    album = album,
+                    artists = artists,
+                    canonicalArtists = canonicalArtists,
+                )
+            }
+        }
+    }
+
+    private suspend fun hasPlayableSongs(songs: List<SongItem>): Boolean {
+        if (songs.isEmpty()) return false
+        if (isNetworkConnected()) return true
+        if (songs.any { it.isLocal || it.id.startsWith("local_") }) return true
+        val ids = songs.mapTo(hashSetOf()) { it.id }
+        return cachedSongIds(ids).isNotEmpty()
+    }
+
+    private suspend fun playableSongs(songs: List<SongItem>): List<SongItem> {
+        if (songs.isEmpty() || isNetworkConnected()) return songs
+        val cached = cachedSongIds(songs.mapTo(hashSetOf()) { it.id })
+        return songs.filter { it.isLocal || it.id.startsWith("local_") || it.id in cached }
+    }
+
+    private suspend fun fuzzyArtistSongs(
+        songs: List<SongItem>,
+        query: String,
+        names: (SongItem) -> List<String>,
+    ): List<SongItem> =
+        VoiceSearchMatcher
+            .matchingArtistAliases(songs.flatMap { song -> names(song) }, query)
+            .firstNotNullOfOrNull { alias ->
+                val key = VoiceSearchMatcher.artistAliasKey(alias)
+                songs
+                    .filter { song -> names(song).any { VoiceSearchMatcher.artistAliasKey(it) == key } }
+                    .takeIf { hasPlayableSongs(it) }
+            }.orEmpty()
+
+    private suspend fun fuzzyCanonicalArtistSongs(
+        songs: List<SongItem>,
+        query: String,
+    ): List<SongItem> {
+        val candidates = songs.filter { canonicalCredits(it).isNotEmpty() }
+        return VoiceSearchMatcher
+            .matchingArtistAliases(candidates.flatMap { song -> canonicalCredits(song).map { it.name } }, query)
+            .firstNotNullOfOrNull { alias ->
+                val key = VoiceSearchMatcher.artistAliasKey(alias)
+                val matchingSongs =
+                    candidates.filter { song ->
+                        canonicalCredits(song).any { VoiceSearchMatcher.artistAliasKey(it.name) == key }
+                    }
+                val artistIds =
+                    matchingSongs
+                        .flatMap { canonicalCredits(it) }
+                        .filter { VoiceSearchMatcher.artistAliasKey(it.name) == key }
+                        .mapNotNull { it.id }
+                        .distinct()
+                artistIds
+                    .firstNotNullOfOrNull { artistId ->
+                        matchingSongs
+                            .filter { song -> canonicalCredits(song).any { it.id == artistId } }
+                            .takeIf { hasPlayableSongs(it) }
+                    }
+                    ?: matchingSongs.takeIf { hasPlayableSongs(it) }
+            }.orEmpty()
+    }
+
+    private fun strongTitleMatch(
+        query: String,
+        title: String,
+        artists: List<String>,
+    ): Boolean = VoiceSearchMatcher.score(query, title, artists, stripBrackets = true) >= VoiceSearchMatcher.STRONG_MATCH_THRESHOLD
+
+    private fun rankExactMatches(
+        query: String,
+        candidates: List<SongItem>,
+        album: String = "",
+        artist: String = "",
+    ): List<SongItem> {
+        val eligibleCandidates =
+            if (album.isBlank() && artist.isBlank()) {
+                candidates
+            } else {
+                candidates.filter { candidate ->
+                    (
+                        album.isBlank() ||
+                            VoiceSearchMatcher.score(album, candidate.album?.name.orEmpty()) >= VoiceSearchMatcher.STRONG_MATCH_THRESHOLD
+                    ) &&
+                        (
+                            artist.isBlank() ||
+                                (candidate.artists + candidate.canonicalArtists.orEmpty()).any {
+                                    VoiceSearchMatcher.score(artist, it.name) >= VoiceSearchMatcher.STRONG_MATCH_THRESHOLD
+                                }
+                        )
+                }
+            }
+        val (artistTitleMatches, rest) =
+            eligibleCandidates.partition { candidate ->
+                val artistNames = candidate.artists.map { it.name } + candidate.canonicalArtists.orEmpty().map { it.name }
+                listOfNotNull(candidate.title, candidate.canonicalTitle)
+                    .filter(String::isNotBlank)
+                    .distinct()
+                    .any { VoiceSearchMatcher.matchesExactTitleAndArtist(query, it, artistNames) }
+            }
+        val (exactTitles, otherTitles) =
+            rest.partition { candidate ->
+                VoiceSearchMatcher.exactNameMatch(candidate.title, query) ||
+                    candidate.canonicalTitle?.let { VoiceSearchMatcher.exactNameMatch(it, query) } == true
+            }
+        val (exactArtistMatches, otherMatches) =
+            otherTitles.partition { candidate ->
+                candidate.customArtist?.let {
+                    VoiceSearchMatcher.exactNameMatch(it, query)
+                } == true ||
+                    (candidate.artists + candidate.canonicalArtists.orEmpty()).any { artist ->
+                        VoiceSearchMatcher.exactNameMatch(artist.name, query) ||
+                            VoiceSearchMatcher.exactNameMatch(artist.displayName, query)
+                    }
+            }
+        val strongestTitleMatch =
+            otherMatches
+                .map { candidate ->
+                    val artistNames = candidate.artists.map { it.name }
+                    val score =
+                        listOfNotNull(candidate.title, candidate.canonicalTitle)
+                            .filter(String::isNotBlank)
+                            .distinct()
+                            .maxOfOrNull { VoiceSearchMatcher.score(query, it, artistNames, stripBrackets = true) }
+                            ?: 0.0
+                    candidate to score
+                }.filter { (_, score) -> score >= VoiceSearchMatcher.STRONG_MATCH_THRESHOLD }
+                .maxByOrNull { (_, score) -> score }
+                ?.first
+        // Reserve one slot per non-empty title category so exact artist matches
+        // cannot starve compound, full-title, or strong title matches.
+        val compoundReserve = if (artistTitleMatches.isEmpty()) 0 else 1
+        val fullTitleReserve = if (exactTitles.isEmpty()) 0 else 1
+        val strongTitleReserve = if (strongestTitleMatch == null) 0 else 1
+        val aliasSlots =
+            exactArtistMatches.size.coerceAtMost(SEARCH_LIMIT - (compoundReserve + fullTitleReserve + strongTitleReserve))
+        val titleSlots = SEARCH_LIMIT - aliasSlots - strongTitleReserve
+        val titles = artistTitleMatches.take(titleSlots - fullTitleReserve)
+        val fullTitles = exactTitles.take(titleSlots - titles.size)
+        val aliases = exactArtistMatches.take(aliasSlots)
+        val remainingOther =
+            if (strongestTitleMatch != null) {
+                otherMatches.filterNot { it.id == strongestTitleMatch.id }
+            } else {
+                otherMatches
+            }
+        return (titles + fullTitles + listOfNotNull(strongestTitleMatch) + aliases + remainingOther).take(SEARCH_LIMIT)
+    }
 
     private fun cacheMediaItem(item: MediaItem) =
         synchronized(mediaItems) {
@@ -1448,8 +2285,8 @@ internal class AutomotiveMediaLibrary(
                     .Builder()
                     .setTitle(song.title)
                     .setDisplayTitle(song.title)
-                    .setSubtitle(song.artists.joinToString { it.displayName })
-                    .setArtist(song.artists.joinToString { it.displayName })
+                    .setSubtitle(song.artists.displayNames())
+                    .setArtist(song.artists.displayNames())
                     .setAlbumTitle(song.album?.name)
                     .setArtworkUri(mediaArtworkUri(context, song.thumbnail))
                     .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
@@ -1458,29 +2295,55 @@ internal class AutomotiveMediaLibrary(
                     .setIsPlayable(true)
                     .build(),
             ).build()
-            .also { cacheMediaItem(it) }
+            .also { item ->
+                // A later standalone request can reuse this song ID outside the playlist.
+                val cached = if (song.queuePlaylistId == null) item else item.buildUpon().setTag(song.copy(queuePlaylistId = null)).build()
+                cacheMediaItem(cached)
+            }
+    }
+
+    private fun pinnedPlaylistTitle(playlist: AutomotivePinnedPlaylist): String {
+        if (playlist.source != AutomotivePlaylistSource.AUTO) return playlist.title
+        val autoPlaylist = AutomotiveAutoPlaylist.fromId(playlist.id) ?: return playlist.title
+        // Before Android 13 the service context does not carry the app language.
+        return AppLocale.wrap(context).getString(
+            when (autoPlaylist) {
+                AutomotiveAutoPlaylist.LIKED -> R.string.liked_songs
+                AutomotiveAutoPlaylist.DOWNLOADED -> R.string.downloaded_songs
+                AutomotiveAutoPlaylist.TOP -> R.string.my_top_100
+                AutomotiveAutoPlaylist.CACHED -> R.string.cached_playlist
+                AutomotiveAutoPlaylist.UPLOADED -> R.string.uploaded_playlist_name
+                AutomotiveAutoPlaylist.PODCASTS -> R.string.podcasts
+            },
+        )
     }
 
     private fun pinnedPlaylist(playlist: AutomotivePinnedPlaylist): MediaItem {
+        val mode = Settings.shared.androidAutoPinnedPlaylistPlaybackMode
+        // Showing tracks reuses the Library folder, so paging, shuffle and back navigation match Library.
+        val folderId = pinnedPlaylistFolderId(playlist).takeIf { mode == AutomotivePinnedPlaylistPlaybackMode.SHOW_TRACKS }
         val mediaId =
-            when (playlist.source) {
-                AutomotivePlaylistSource.LOCAL -> AutomotiveMediaIds.pinnedLocalPlaylist(playlist.id)
-                AutomotivePlaylistSource.YOUTUBE -> AutomotiveMediaIds.pinnedYoutubePlaylist(playlist.id)
-                AutomotivePlaylistSource.AUTO -> AutomotiveMediaIds.pinnedAutoPlaylist(playlist.id)
-            }
+            folderId
+                ?: when (playlist.source) {
+                    AutomotivePlaylistSource.LOCAL -> AutomotiveMediaIds.pinnedLocalPlaylist(playlist.id)
+                    AutomotivePlaylistSource.YOUTUBE -> AutomotiveMediaIds.pinnedYoutubePlaylist(playlist.id)
+                    AutomotivePlaylistSource.AUTO -> AutomotiveMediaIds.pinnedAutoPlaylist(playlist.id)
+                }
         val subtitle =
-            when (Settings.shared.androidAutoPinnedPlaylistPlaybackMode) {
+            when (mode) {
                 AutomotivePinnedPlaylistPlaybackMode.IN_ORDER -> context.getString(R.string.android_auto_play_in_order)
                 AutomotivePinnedPlaylistPlaybackMode.SHUFFLE -> context.getString(R.string.shuffle)
+                AutomotivePinnedPlaylistPlaybackMode.SHOW_TRACKS -> null
             }
+        val title = pinnedPlaylistTitle(playlist)
         return MediaItem
             .Builder()
             .setMediaId(mediaId)
             .setMediaMetadata(
                 MediaMetadata
                     .Builder()
-                    .setTitle(playlist.title)
-                    .setDisplayTitle(playlist.title)
+                    .setTitle(title)
+                    .setDisplayTitle(title)
                     .setSubtitle(subtitle)
                     .setArtworkUri(
                         mediaArtworkUri(
@@ -1495,8 +2358,8 @@ internal class AutomotiveMediaLibrary(
                             ),
                         ),
                     ).setMediaType(MediaMetadata.MEDIA_TYPE_PLAYLIST)
-                    .setIsBrowsable(false)
-                    .setIsPlayable(true)
+                    .setIsBrowsable(folderId != null)
+                    .setIsPlayable(folderId == null)
                     .setExtras(
                         Bundle().apply {
                             putInt(
@@ -1510,7 +2373,31 @@ internal class AutomotiveMediaLibrary(
                         },
                     ).build(),
             ).build()
+            .also { if (folderId != null) cacheMediaItem(it) }
     }
+
+    private fun pinnedPlaylistFolderId(playlist: AutomotivePinnedPlaylist): String? =
+        when (playlist.source) {
+            AutomotivePlaylistSource.LOCAL -> {
+                AutomotiveMediaIds.localPlaylist(playlist.id)
+            }
+
+            AutomotivePlaylistSource.YOUTUBE -> {
+                AutomotiveMediaIds.youtubePlaylist(playlist.id)
+            }
+
+            AutomotivePlaylistSource.AUTO -> {
+                when (AutomotiveAutoPlaylist.fromId(playlist.id)) {
+                    AutomotiveAutoPlaylist.LIKED -> AutomotiveMediaIds.LIKED
+                    AutomotiveAutoPlaylist.DOWNLOADED -> AutomotiveMediaIds.DOWNLOADS
+                    AutomotiveAutoPlaylist.TOP -> AutomotiveMediaIds.TOP
+                    AutomotiveAutoPlaylist.CACHED -> AutomotiveMediaIds.CACHED
+                    AutomotiveAutoPlaylist.UPLOADED -> AutomotiveMediaIds.UPLOADED
+                    AutomotiveAutoPlaylist.PODCASTS -> AutomotiveMediaIds.PODCASTS
+                    null -> null
+                }
+            }
+        }
 
     private fun folder(
         mediaId: String,
@@ -1555,7 +2442,11 @@ internal class AutomotiveMediaLibrary(
                         },
                     ).build(),
             ).build()
-            .also { cacheMediaItem(it) }
+            .also {
+                cacheMediaItem(it)
+                // Keeps a remembered title current when the folder is renamed.
+                if (folderTitles[mediaId] != null) folderTitles.put(mediaId, title)
+            }
 
     private companion object {
         const val SEARCH_LIMIT = 100
@@ -1563,6 +2454,7 @@ internal class AutomotiveMediaLibrary(
         const val SEARCH_CACHE_TTL_MS = 2 * 60 * 1000L
         const val MAX_REMOTE_PLAYLIST_PAGES = 100
         const val MAX_QUEUE_CONTEXT_SONGS = 2_000
+        const val MAX_FOLDER_TITLES = 500
         const val PINNED_PLAYLIST_INITIAL_SONGS = 50
     }
 }

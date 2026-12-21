@@ -3,6 +3,7 @@ package com.metrolist.shared.cast
 import com.metrolist.shared.utils.Logger
 import com.metrolist.shared.youtube.playback.PlaybackEventKind
 import com.metrolist.shared.youtube.playback.PlaybackEventLog
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -14,6 +15,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okio.AsyncTimeout
 import org.w3c.dom.Document
 import org.w3c.dom.Element
 import org.xml.sax.SAXException
@@ -27,7 +29,8 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.URI
-import java.util.Locale
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 import javax.xml.parsers.DocumentBuilderFactory
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeMark
@@ -77,6 +80,7 @@ internal class DlnaSession(
     override val state: StateFlow<CastSessionState> = _state.asStateFlow()
     private lateinit var descriptor: DlnaDescriptor
     private var pollingJob: Job? = null
+    private var handoffSeekJob: Job? = null
     private var lastPoll: TimeMark? = null
     private var lastVolumePoll: TimeMark? = null
 
@@ -84,11 +88,13 @@ internal class DlnaSession(
 
     @Volatile private var lastPlayingTrackUri: String? = null
 
+    private val pollingLock = Any()
     private val seekLock = Any()
-
-    @Volatile private var seekGeneration = 0L
+    private val seekGeneration = AtomicLong(0L)
 
     private var restartPending = false
+
+    @Volatile private var pendingStartSeekMs: Long? = null
 
     @Volatile private var stopRequested = false
 
@@ -107,70 +113,91 @@ internal class DlnaSession(
         mediaGeneration: Long,
     ) = withContext(Dispatchers.IO) {
         check(!closed)
-        pollingJob?.cancelAndJoin()
-        pollingJob = null
-        this@DlnaSession.mediaGeneration = mediaGeneration
-        seekGeneration++
-        restartPending = false
-        if (::descriptor.isInitialized) {
-            runCatching { stop() }
-        } else {
-            descriptor = fetchDlnaDescriptor(descriptorLocation)
-        }
-        lastPoll = null
-        lastVolumePoll = null
-        lastPlayingPositionMs = null
-        lastPlayingTrackUri = null
-        stopRequested = false
-        val mimeType = requireNotNull(media.resource.mimeType).substringBefore(';').trim()
-        // Sonos reports 0:00:00 for a zero duration and then never ends the track, so the attribute is omitted when unknown.
-        val durationAttribute = if (media.durationMs > 0L) " duration=\"${formatDlnaTime(media.durationMs)}\"" else ""
-        val didl =
-            """<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"><item id="0" parentID="0" restricted="1"><dc:title>${xmlEscape(
-                media.title,
-            )}</dc:title><upnp:class>object.item.audioItem.musicTrack</upnp:class><res protocolInfo="http-get:*:${xmlEscape(
-                mimeType,
-            )}:*"$durationAttribute>${xmlEscape(mediaUrl)}</res></item></DIDL-Lite>"""
-        val setUriResult =
-            runCatching {
-                soap(
-                    descriptor.avTransportUrl,
-                    descriptor.avTransportType,
-                    "SetAVTransportURI",
-                    "<InstanceID>0</InstanceID><CurrentURI>${xmlEscape(
-                        mediaUrl,
-                    )}</CurrentURI><CurrentURIMetaData>${xmlEscape(didl)}</CurrentURIMetaData>",
-                    logFailure = false,
-                )
+        handoffSeekJob?.cancel()
+        handoffSeekJob = null
+        synchronized(pollingLock) { pollingJob.also { pollingJob = null } }?.cancelAndJoin()
+        try {
+            this@DlnaSession.mediaGeneration = mediaGeneration
+            seekGeneration.incrementAndGet()
+            restartPending = false
+            pendingStartSeekMs = null
+            if (::descriptor.isInitialized) {
+                val _ = runCatching { stop() }
+            } else {
+                descriptor = fetchDlnaDescriptor(descriptorLocation)
             }
-        if (setUriResult.isFailure) {
-            soap(
-                descriptor.avTransportUrl,
-                descriptor.avTransportType,
-                "SetAVTransportURI",
-                "<InstanceID>0</InstanceID><CurrentURI>${xmlEscape(
-                    mediaUrl,
-                )}</CurrentURI><CurrentURIMetaData></CurrentURIMetaData>",
-                logFailure = false,
-            )
+            lastPoll = null
+            lastVolumePoll = null
+            lastPlayingPositionMs = null
+            lastPlayingTrackUri = null
+            stopRequested = false
+            // Some renderers reject full DIDL-Lite; retry with the fields every renderer accepts, then without metadata.
+            val metadataCandidates = listOf(dlnaTrackMetadata(mediaUrl, media), dlnaTrackMetadata(mediaUrl, media, minimal = true), "")
+            var setUriFailure: Exception? = null
+            for (didl in metadataCandidates) {
+                try {
+                    soap(
+                        descriptor.avTransportUrl,
+                        descriptor.avTransportType,
+                        "SetAVTransportURI",
+                        "<InstanceID>0</InstanceID><CurrentURI>${xmlEscape(
+                            mediaUrl,
+                        )}</CurrentURI><CurrentURIMetaData>${xmlEscape(didl)}</CurrentURIMetaData>",
+                        logFailure = false,
+                    )
+                    setUriFailure = null
+                    break
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    setUriFailure = error
+                    Logger.w("DlnaSession", "SetAVTransportURI rejected: ${error.message}")
+                }
+            }
+            setUriFailure?.let { throw it }
+            normalizeSonosPlayMode()
+            // Samsung and many other renderers reject Seek while STOPPED (UPnP 701), so retry it once playback starts.
+            var startPositionMs = positionMs
+            val seekedBeforePlay =
+                positionMs <= 0L ||
+                    try {
+                        seekTo(positionMs)
+                        true
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
+                        Logger.w("DlnaSession", "Seek before Play rejected: ${error.message}")
+                        false
+                    }
+            if (autoplay) {
+                val handoffSeekGeneration = seekGeneration.get()
+                play()
+                if (!seekedBeforePlay && !seekAfterPlaybackStarts(positionMs, mediaGeneration, handoffSeekGeneration)) {
+                    startPositionMs = 0L
+                }
+            } else if (!seekedBeforePlay) {
+                pendingStartSeekMs = positionMs
+            }
+            _state.value =
+                CastSessionState(
+                    connected = true,
+                    isPlaying = autoplay,
+                    isBuffering = autoplay,
+                    positionMs = startPositionMs,
+                    durationMs = media.durationMs,
+                    volume = readVolume(logFailure = false) ?: _state.value.volume,
+                    mediaGeneration = mediaGeneration,
+                )
+            lastVolumePoll = TimeSource.Monotonic.markNow()
+        } finally {
+            // Restart polling if an abandoned replacement left the session connected.
+            ensurePolling()
         }
-        normalizeSonosPlayMode()
-        if (positionMs > 0L) {
-            seekTo(positionMs)
-        }
-        if (autoplay) play()
-        _state.value =
-            CastSessionState(
-                connected = true,
-                isPlaying = autoplay,
-                isBuffering = autoplay,
-                positionMs = positionMs,
-                durationMs = media.durationMs,
-                volume = readVolume(logFailure = false) ?: _state.value.volume,
-                mediaGeneration = mediaGeneration,
-            )
-        lastVolumePoll = TimeSource.Monotonic.markNow()
-        if (pollingJob == null) {
+    }
+
+    private fun ensurePolling() {
+        synchronized(pollingLock) {
+            if (closed || pollingJob?.isActive == true || !::descriptor.isInitialized) return
             pollingJob =
                 scope.launch(Dispatchers.IO) {
                     var consecutiveErrors = 0
@@ -190,6 +217,90 @@ internal class DlnaSession(
         }
     }
 
+    private suspend fun seekAfterPlaybackStarts(
+        positionMs: Long,
+        expectedMediaGeneration: Long,
+        expectedSeekGeneration: Long,
+    ): Boolean {
+        val startedAt = TimeSource.Monotonic.markNow()
+        var polls = 0
+        while (
+            polls++ < HANDOFF_SEEK_POLLS &&
+            startedAt.elapsedNow().inWholeMilliseconds < HANDOFF_SEEK_TIMEOUT_MS &&
+            !closed &&
+            !stopRequested &&
+            mediaGeneration == expectedMediaGeneration &&
+            seekGeneration.get() == expectedSeekGeneration
+        ) {
+            val transportState =
+                runCatching {
+                    soap(
+                        descriptor.avTransportUrl,
+                        descriptor.avTransportType,
+                        "GetTransportInfo",
+                        "<InstanceID>0</InstanceID>",
+                        logFailure = false,
+                    ).text("CurrentTransportState")
+                }.getOrNull()
+            if (transportState == "PLAYING" || transportState == "PAUSED_PLAYBACK") break
+            delay(HANDOFF_SEEK_POLL_MS.milliseconds)
+        }
+        return try {
+            sendHandoffSeek(positionMs, expectedMediaGeneration, expectedSeekGeneration)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            // Playing from the start beats tearing down the session the user just started.
+            PlaybackEventLog.warn(
+                PlaybackEventKind.NETWORK,
+                "[DlnaSession] Renderer rejected the handoff seek; playing from the start",
+                details = mapOf("error" to (error.message ?: error.javaClass.simpleName)),
+            )
+            false
+        }
+    }
+
+    private fun sendHandoffSeek(
+        positionMs: Long,
+        expectedMediaGeneration: Long,
+        expectedSeekGeneration: Long,
+    ): Boolean =
+        synchronized(seekLock) {
+            if (closed || stopRequested || mediaGeneration != expectedMediaGeneration || seekGeneration.get() != expectedSeekGeneration) {
+                return false
+            }
+            soap(
+                descriptor.avTransportUrl,
+                descriptor.avTransportType,
+                "Seek",
+                "<InstanceID>0</InstanceID><Unit>REL_TIME</Unit><Target>${formatDlnaTime(positionMs)}</Target>",
+                logFailure = false,
+            )
+            seekGeneration.incrementAndGet()
+            restartPending = false
+            pendingStartSeekMs = null
+            lastPlayingPositionMs = null
+            lastPlayingTrackUri = null
+            true
+        }
+
+    private fun scheduleDeferredHandoffSeek(
+        positionMs: Long,
+        expectedMediaGeneration: Long,
+        expectedSeekGeneration: Long,
+    ) {
+        synchronized(seekLock) {
+            if (closed || stopRequested || mediaGeneration != expectedMediaGeneration || seekGeneration.get() != expectedSeekGeneration) {
+                return
+            }
+            handoffSeekJob?.cancel()
+            handoffSeekJob =
+                scope.launch(Dispatchers.IO) {
+                    seekAfterPlaybackStarts(positionMs, expectedMediaGeneration, expectedSeekGeneration)
+                }
+        }
+    }
+
     override suspend fun play() =
         withContext(Dispatchers.IO) {
             stopRequested = false
@@ -200,6 +311,25 @@ internal class DlnaSession(
                 "<InstanceID>0</InstanceID><Speed>1</Speed>",
                 logFailure = false,
             )
+            val deferredSeek =
+                synchronized(seekLock) {
+                    val target = pendingStartSeekMs
+                    pendingStartSeekMs = null
+                    target?.takeIf { it > 0L }?.let { Triple(it, mediaGeneration, seekGeneration.get()) }
+                }
+            if (deferredSeek != null) {
+                val (targetMs, generation, expectedSeekGeneration) = deferredSeek
+                // Try immediately while Play is warm; if the renderer is still transitioning, finish off the manager lock.
+                val applied =
+                    try {
+                        sendHandoffSeek(targetMs, generation, expectedSeekGeneration)
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (_: Exception) {
+                        false
+                    }
+                if (!applied) scheduleDeferredHandoffSeek(targetMs, generation, expectedSeekGeneration)
+            }
             Unit
         }
 
@@ -212,8 +342,11 @@ internal class DlnaSession(
     override suspend fun seekTo(positionMs: Long) =
         withContext(Dispatchers.IO) {
             synchronized(seekLock) {
-                seekGeneration++
+                seekGeneration.incrementAndGet()
                 restartPending = false
+                pendingStartSeekMs = null
+                handoffSeekJob?.cancel()
+                handoffSeekJob = null
                 lastPlayingPositionMs = null
                 lastPlayingTrackUri = null
                 soap(
@@ -254,6 +387,10 @@ internal class DlnaSession(
     override suspend fun stop() =
         withContext(Dispatchers.IO) {
             stopRequested = true
+            pendingStartSeekMs = null
+            seekGeneration.incrementAndGet()
+            handoffSeekJob?.cancel()
+            handoffSeekJob = null
             soap(descriptor.avTransportUrl, descriptor.avTransportType, "Stop", "<InstanceID>0</InstanceID>", logFailure = false)
             Unit
         }
@@ -263,7 +400,7 @@ internal class DlnaSession(
             val pollIntervalMs = lastPoll?.elapsedNow()?.inWholeMilliseconds?.coerceAtLeast(POLL_INTERVAL_MS) ?: POLL_INTERVAL_MS
             lastPoll = TimeSource.Monotonic.markNow()
             val pollGeneration = mediaGeneration
-            val pollSeekGeneration = seekGeneration
+            val pollSeekGeneration = seekGeneration.get()
             val position =
                 soap(
                     descriptor.avTransportUrl,
@@ -278,13 +415,30 @@ internal class DlnaSession(
                     "GetTransportInfo",
                     "<InstanceID>0</InstanceID>",
                 )
-            if (pollGeneration != mediaGeneration || pollSeekGeneration != seekGeneration) return@synchronized
+            if (pollGeneration != mediaGeneration || pollSeekGeneration != seekGeneration.get()) return@synchronized
             val current = _state.value
-            val positionMs = position.text("RelTime")?.let(::parseDlnaTime) ?: current.positionMs
-            val durationMs = position.text("TrackDuration")?.let(::parseDlnaTime)?.takeIf { it > 0L } ?: current.durationMs
-            val trackUri = position.text("TrackURI")
             val transportState = transport.text("CurrentTransportState")
             val transportStatus = transport.text("CurrentTransportStatus")
+            val reportedPositionMs = position.text("RelTime")?.let(::parseDlnaTime)
+            val externalStartSeekMs =
+                if (transportState == "PLAYING" && !stopRequested) {
+                    pendingStartSeekMs.also { pendingStartSeekMs = null }
+                } else {
+                    null
+                }
+            if (externalStartSeekMs != null && externalStartSeekMs > 0L) {
+                scheduleDeferredHandoffSeek(externalStartSeekMs, pollGeneration, pollSeekGeneration)
+            }
+            // Keep unapplied handoff seek targets out of observed progress so completion checks only see renderer position.
+            val observedPositionMs = reportedPositionMs ?: lastPlayingPositionMs ?: 0L
+            val positionMs =
+                when {
+                    externalStartSeekMs != null && externalStartSeekMs > 0L -> externalStartSeekMs
+                    transportState == "STOPPED" && !stopRequested && pendingStartSeekMs != null -> pendingStartSeekMs ?: current.positionMs
+                    else -> reportedPositionMs ?: current.positionMs
+                }
+            val durationMs = position.text("TrackDuration")?.let(::parseDlnaTime)?.takeIf { it > 0L } ?: current.durationMs
+            val trackUri = position.text("TrackURI")
             val transportOk = transportStatus.equals("OK", ignoreCase = true)
             val volume =
                 if (lastVolumePoll?.elapsedNow()?.inWholeMilliseconds?.let { it >= VOLUME_POLL_INTERVAL_MS } != false) {
@@ -296,7 +450,7 @@ internal class DlnaSession(
             val isPlaying = transportState == "PLAYING" || transportState == "TRANSITIONING"
             val isBuffering = transportState == "TRANSITIONING"
             normalizeSonosPlayMode()
-            if (pollGeneration != mediaGeneration || pollSeekGeneration != seekGeneration) return@synchronized
+            if (pollGeneration != mediaGeneration || pollSeekGeneration != seekGeneration.get()) return@synchronized
             if (!trackUri.isNullOrEmpty() && lastPlayingTrackUri != null && trackUri != lastPlayingTrackUri) {
                 restartPending = false
                 lastPlayingPositionMs = null
@@ -311,28 +465,29 @@ internal class DlnaSession(
                                 wasPlaying = wasPlaying,
                                 isPlaying = transportState == "PLAYING",
                                 sameMedia = trackUri != null && trackUri == lastPlayingTrackUri,
-                                positionMs = positionMs,
+                                positionMs = observedPositionMs,
                                 durationMs = durationMs,
-                                lastPlayingPositionMs = lastPlayingPositionMs ?: positionMs,
+                                lastPlayingPositionMs = lastPlayingPositionMs ?: observedPositionMs,
                                 pollIntervalMs = pollIntervalMs,
                             )
                     )
             if (restarted) {
                 restartPending = true
-                runCatching {
-                    soap(
-                        descriptor.avTransportUrl,
-                        descriptor.avTransportType,
-                        "Stop",
-                        "<InstanceID>0</InstanceID>",
-                        logFailure = false,
-                    )
-                }.getOrThrow()
+                val _ =
+                    runCatching {
+                        soap(
+                            descriptor.avTransportUrl,
+                            descriptor.avTransportType,
+                            "Stop",
+                            "<InstanceID>0</InstanceID>",
+                            logFailure = false,
+                        )
+                    }.getOrThrow()
                 restartPending = false
                 lastPlayingPositionMs = null
                 lastPlayingTrackUri = null
-            } else if (transportState == "PLAYING") {
-                lastPlayingPositionMs = positionMs
+            } else if (transportState == "PLAYING" && externalStartSeekMs == null) {
+                lastPlayingPositionMs = observedPositionMs
                 lastPlayingTrackUri = trackUri
             }
             val endedWithoutDuration =
@@ -352,9 +507,9 @@ internal class DlnaSession(
                                 castPlaybackEndedNearDuration(
                                     current.isPlaying,
                                     transportState == "STOPPED",
-                                    positionMs,
+                                    observedPositionMs,
                                     durationMs,
-                                    lastPlayingPositionMs = lastPlayingPositionMs ?: positionMs,
+                                    lastPlayingPositionMs = lastPlayingPositionMs ?: observedPositionMs,
                                     pollIntervalMs = pollIntervalMs,
                                 ) || endedWithoutDuration || restarted
                         ),
@@ -375,15 +530,16 @@ internal class DlnaSession(
                 ).text("PlayMode")
             }.getOrNull() ?: return
         if (mode == "NORMAL") return
-        runCatching {
-            soap(
-                descriptor.avTransportUrl,
-                descriptor.avTransportType,
-                "SetPlayMode",
-                "<InstanceID>0</InstanceID><NewPlayMode>NORMAL</NewPlayMode>",
-                logFailure = false,
-            )
-        }
+        val _ =
+            runCatching {
+                soap(
+                    descriptor.avTransportUrl,
+                    descriptor.avTransportType,
+                    "SetPlayMode",
+                    "<InstanceID>0</InstanceID><NewPlayMode>NORMAL</NewPlayMode>",
+                    logFailure = false,
+                )
+            }
     }
 
     private fun readVolume(logFailure: Boolean = true): Float? {
@@ -429,7 +585,7 @@ internal class DlnaSession(
                 throw error
             }
         if (response.status !in 200..299) {
-            val error = IllegalStateException("SOAP $action failed with HTTP ${response.status}")
+            val error = IllegalStateException("SOAP $action failed with HTTP ${response.status}${upnpErrorSummary(response.body)}")
             if (logFailure) {
                 PlaybackEventLog.error(PlaybackEventKind.NETWORK, "DlnaSession", "SOAP $action request failed", error)
             }
@@ -446,28 +602,29 @@ internal class DlnaSession(
     }
 
     override fun close() {
-        if (closed) return
-        closed = true
-        pollingJob?.cancel()
+        val jobToCancel =
+            synchronized(pollingLock) {
+                if (closed) return
+                closed = true
+                pollingJob.also { pollingJob = null }
+            }
+        handoffSeekJob?.cancel()
+        jobToCancel?.cancel()
         _state.value = CastSessionState(mediaGeneration = mediaGeneration)
     }
 }
 
-internal fun formatDlnaTime(positionMs: Long): String {
-    val totalSeconds = positionMs.coerceAtLeast(0L) / 1000L
-    val hours = totalSeconds / 3600L
-    val minutes = totalSeconds % 3600L / 60L
-    val seconds = totalSeconds % 60L
-    return "%02d:%02d:%02d".format(Locale.ROOT, hours, minutes, seconds)
-}
-
-internal fun parseDlnaTime(value: String): Long? {
-    val parts = value.trim().split(':')
-    if (parts.size != 3) return null
-    val hours = parts[0].toLongOrNull() ?: return null
-    val minutes = parts[1].toLongOrNull()?.takeIf { it in 0..59 } ?: return null
-    val seconds = parts[2].substringBefore('.').toLongOrNull()?.takeIf { it in 0..59 } ?: return null
-    return (hours * 3600L + minutes * 60L + seconds) * 1000L
+/** UPnP faults carry the reason (e.g. 701 "Transition not available") in the SOAP body, not the HTTP status. */
+private fun upnpErrorSummary(body: ByteArray): String {
+    val document = runCatching { parseXml(body) }.getOrNull() ?: return ""
+    val code = document.text("errorCode")?.trim()?.takeIf(String::isNotEmpty) ?: return ""
+    val description =
+        document
+            .text("errorDescription")
+            ?.trim()
+            ?.take(120)
+            ?.takeIf(String::isNotEmpty)
+    return " (UPnP $code${description?.let { " $it" }.orEmpty()})"
 }
 
 private fun validatedLocalHttpUri(value: String): URI {
@@ -512,6 +669,19 @@ private data class LocalHttpResponse(
     }
 }
 
+private fun withDlnaSocket(request: (Socket) -> LocalHttpResponse): LocalHttpResponse =
+    Socket().use { socket ->
+        // A per-read timeout resets whenever the renderer sends another byte.
+        val deadline =
+            object : AsyncTimeout() {
+                override fun timedOut() {
+                    runCatching { socket.close() }
+                }
+            }
+        deadline.timeout(HTTP_TIMEOUT_MS.toLong(), TimeUnit.MILLISECONDS)
+        deadline.withTimeout { request(socket) }
+    }
+
 private fun localHttpRequest(
     uri: URI,
     method: String,
@@ -530,15 +700,17 @@ private fun localHttpRequest(
             append(uri.rawPath?.takeIf(String::isNotEmpty) ?: "/")
             uri.rawQuery?.let { append('?').append(it) }
         }
-    val host = if (uri.host.contains(':')) "[${uri.host}]" else uri.host
-    return Socket().use { socket ->
+    // URI.host keeps the brackets around IPv6 literals.
+    val bareHost = uri.host.removeSurrounding("[", "]")
+    val host = if (bareHost.contains(':')) "[$bareHost]" else bareHost
+    return withDlnaSocket { socket ->
         socket.connect(InetSocketAddress(address, port), HTTP_TIMEOUT_MS)
         socket.soTimeout = HTTP_TIMEOUT_MS
         val output = BufferedOutputStream(socket.getOutputStream())
         output.write(
             buildString {
                 append("$method $target HTTP/1.1\r\n")
-                append("Host: $host:$port\r\n")
+                append(if (port == 80) "Host: $host\r\n" else "Host: $host:$port\r\n")
                 append("Connection: close\r\n")
                 headers.forEach { (name, value) -> append("$name: $value\r\n") }
                 if (body.isNotEmpty()) append("Content-Length: ${body.size}\r\n")
@@ -549,18 +721,24 @@ private fun localHttpRequest(
         output.flush()
 
         val input = BufferedInputStream(socket.getInputStream())
-        val statusLine = readHttpLine(input) ?: error("Missing HTTP status")
-        val status = statusLine.split(' ').getOrNull(1)?.toIntOrNull() ?: error("Invalid HTTP status")
+        var status: Int
         val responseHeaders = linkedMapOf<String, String>()
-        var headerBytes = statusLine.length
-        while (true) {
-            val line = readHttpLine(input) ?: error("Incomplete HTTP headers")
-            headerBytes += line.length
-            require(headerBytes <= MAX_HTTP_HEADER_BYTES)
-            if (line.isEmpty()) break
-            val separator = line.indexOf(':')
-            if (separator > 0) responseHeaders[line.substring(0, separator).trim().lowercase()] = line.substring(separator + 1).trim()
-        }
+        var headerBytes = 0
+        // Skip interim 1xx responses such as 100 Continue.
+        do {
+            val statusLine = readHttpLine(input) ?: error("Missing HTTP status")
+            status = statusLine.split(' ').getOrNull(1)?.toIntOrNull() ?: error("Invalid HTTP status")
+            responseHeaders.clear()
+            headerBytes += statusLine.length
+            while (true) {
+                val line = readHttpLine(input) ?: error("Incomplete HTTP headers")
+                headerBytes += line.length
+                require(headerBytes <= MAX_HTTP_HEADER_BYTES)
+                if (line.isEmpty()) break
+                val separator = line.indexOf(':')
+                if (separator > 0) responseHeaders[line.substring(0, separator).trim().lowercase()] = line.substring(separator + 1).trim()
+            }
+        } while (status in 100..199)
         val responseBody =
             if (responseHeaders["transfer-encoding"]?.contains("chunked", true) == true) {
                 readChunkedBody(input)
@@ -654,22 +832,6 @@ private fun Element.text(localName: String): String? {
 
 private fun Document.text(localName: String): String? = elements(localName).firstOrNull()?.textContent
 
-private fun xmlEscape(value: String): String =
-    buildString(value.length) {
-        value.forEach {
-            append(
-                when (it) {
-                    '&' -> "&amp;"
-                    '<' -> "&lt;"
-                    '>' -> "&gt;"
-                    '"' -> "&quot;"
-                    '\'' -> "&apos;"
-                    else -> it
-                },
-            )
-        }
-    }
-
 private const val MAX_XML_BYTES = 1_048_576
 private const val MAX_HTTP_HEADER_BYTES = 32_768
 private const val MAX_HTTP_LINE_BYTES = 8_192
@@ -678,6 +840,9 @@ private const val POLL_INTERVAL_MS = 1_000L
 private const val IDLE_POLL_INTERVAL_MS = 5_000L
 private const val VOLUME_POLL_INTERVAL_MS = 15_000L
 private const val MAX_CONSECUTIVE_POLL_ERRORS = 5
+private const val HANDOFF_SEEK_POLLS = 20
+private const val HANDOFF_SEEK_POLL_MS = 250L
+private const val HANDOFF_SEEK_TIMEOUT_MS = 5_000L
 
 internal data class SonosZone(
     val coordinatorId: String,
@@ -725,10 +890,13 @@ internal suspend fun sonosGroupDevices(speakers: List<CastDevice>): List<CastDev
                 check(response.status in 200..299) { "Sonos topology request failed with HTTP ${response.status}" }
                 val state = parseXml(response.body).text("ZoneGroupState") ?: error("Missing ZoneGroupState")
                 parseSonosZoneGroups(state).mapNotNull { zone ->
+                    val id = "dlna:${zone.coordinatorId}"
+                    // A known coordinator can still be reached when its topology entry omits Location.
+                    speakers.firstOrNull { it.id == id }?.let { return@mapNotNull it.copy(name = zone.name) }
                     runCatching {
                         val uri = validatedLocalHttpUri(zone.location)
                         CastDevice(
-                            id = "dlna:${zone.coordinatorId}",
+                            id = id,
                             name = zone.name,
                             protocol = CastProtocol.SONOS,
                             host = uri.host,

@@ -33,6 +33,8 @@ enum class CastError {
     PLAYBACK_FAILED,
     STREAM_PORT_UNAVAILABLE,
     STREAM_UNREACHABLE,
+    BACKGROUND_EXPIRED,
+    LISTEN_TOGETHER_ACTIVE,
 }
 
 data class CastState(
@@ -52,6 +54,10 @@ data class CastState(
 ) {
     val isConnected: Boolean
         get() = status == CastConnectionStatus.CONNECTED && device != null
+
+    // Receivers report playing while they load or rebuffer.
+    val isActivelyPlaying: Boolean
+        get() = isPlaying && !isBuffering
 }
 
 fun castVolumePercent(volume: Float): Int {

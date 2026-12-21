@@ -19,13 +19,26 @@ data class SleepTimerState(
     val stopAfterCurrentSong: Boolean = false,
     val fadeOut: Boolean = false,
     val finishCurrentSong: Boolean = false,
+    val isFadeOutAvailable: Boolean = true,
+    val stopAtEndOfPlaylist: Boolean = false,
 )
+
+/**
+ * True while the current song is the last one the user queued: only autoplay recommendations, if anything, follow it.
+ * Songs added during playback move the end, so the timer always stops after the queue the user built.
+ * A playlist with unloaded pages has not reached its end yet.
+ */
+fun MusicQueueState.isAtPlaylistEnd(): Boolean =
+    !hasQueueContinuation &&
+        currentIndex in entries.indices &&
+        entries.subList(currentIndex + 1, entries.size).all { it.song.queueSourceTitle.isRecommendationGeneratedQueueSource() }
 
 interface SleepTimerPlayer {
     val isAvailable: Boolean
     val currentPositionMs: Long
     val durationMs: Long
     val playbackProgress: Flow<Pair<Long, Long>>
+    val queueState: Flow<MusicQueueState>
     var pauseAtEndOfMediaItems: Boolean
 
     fun pause()
@@ -52,6 +65,7 @@ open class SleepTimerController(
     }
 
     private var timerJob: Job? = null
+    private var playlistJob: Job? = null
     private var appliedGain = 1f
     private var fadeDurationMs: Long? = null
     private val _state = MutableStateFlow(SleepTimerState())
@@ -59,6 +73,11 @@ open class SleepTimerController(
 
     val isStopAfterCurrentSong: Boolean
         get() = _state.value.stopAfterCurrentSong
+
+    fun setFadeOutAvailable(available: Boolean) {
+        _state.value = _state.value.copy(isFadeOutAvailable = available, fadeOut = _state.value.fadeOut && available)
+        if (!available) applyGain(1f)
+    }
 
     fun start(
         durationMs: Long,
@@ -69,7 +88,15 @@ open class SleepTimerController(
         cancel()
         val deadline = elapsedRealtimeMs() + durationMs
         fadeDurationMs = minOf(FADE_DURATION_MS, durationMs)
-        _state.value = SleepTimerState(true, durationMs, durationMs, fadeOut = fadeOut, finishCurrentSong = finishCurrentSong)
+        _state.value =
+            SleepTimerState(
+                true,
+                durationMs,
+                durationMs,
+                fadeOut = fadeOut && _state.value.isFadeOutAvailable,
+                finishCurrentSong = finishCurrentSong,
+                isFadeOutAvailable = _state.value.isFadeOutAvailable,
+            )
         timerJob =
             scope.launch {
                 while (isActive) {
@@ -78,29 +105,96 @@ open class SleepTimerController(
                     if (!finishCurrentSong) updateFade(remainingMs)
                     if (remainingMs == 0L) {
                         if (finishCurrentSong) {
-                            stopAfterCurrentSong(fadeOut)
+                            stopAfterCurrentSong(_state.value.fadeOut)
                         } else {
                             player.pause()
-                            finish()
+                            cancel()
                         }
                         break
                     }
                     val subscribers = _state.subscriptionCount.value
-                    val untilFade = if (fadeOut && !finishCurrentSong) (remainingMs - FADE_DURATION_MS).coerceAtLeast(0L) else remainingMs
+                    val untilFade =
+                        if (_state.value.fadeOut &&
+                            !finishCurrentSong
+                        ) {
+                            (remainingMs - FADE_DURATION_MS).coerceAtLeast(0L)
+                        } else {
+                            remainingMs
+                        }
                     val waitMs = if (subscribers > 0 || untilFade == 0L) updateIntervalMs.coerceAtMost(remainingMs) else untilFade
                     withTimeoutOrNull(waitMs) { _state.subscriptionCount.first { it != subscribers } }
                 }
             }
     }
 
+    fun stopAtEndOfPlaylist(fadeOut: Boolean) {
+        cancel()
+        if (!player.isAvailable) return
+        waitForPlaylistEnd(fadeOut)
+        playlistJob =
+            scope.launch {
+                // Songs added or removed while waiting or on the last song move the end, so arm and disarm as the queue changes.
+                var armed: Boolean? = null
+                var previousKey: Long? = null
+                player.queueState.collect { queue ->
+                    val key = queue.entries.getOrNull(queue.currentIndex)?.key
+                    val atEnd = queue.isAtPlaylistEnd()
+                    if (atEnd != armed) {
+                        if (atEnd) {
+                            // Promotion to the last song may happen mid-crossfade into it, which must finish.
+                            armStopAfterCurrentSong(
+                                fadeOut,
+                                stopAtEndOfPlaylist = true,
+                                cancelTransition = armed == null || key == previousKey,
+                            )
+                        } else {
+                            waitForPlaylistEnd(fadeOut)
+                        }
+                        armed = atEnd
+                    }
+                    previousKey = key
+                }
+            }
+    }
+
+    private fun waitForPlaylistEnd(fadeOut: Boolean) {
+        resetTimer()
+        _state.value =
+            SleepTimerState(
+                isActive = true,
+                fadeOut = fadeOut && _state.value.isFadeOutAvailable,
+                isFadeOutAvailable = _state.value.isFadeOutAvailable,
+                stopAtEndOfPlaylist = true,
+            )
+    }
+
     fun stopAfterCurrentSong(fadeOut: Boolean) {
         cancel()
-        player.cancelCrossfadeTransition()
+        armStopAfterCurrentSong(fadeOut, stopAtEndOfPlaylist = false, cancelTransition = true)
+    }
+
+    private fun armStopAfterCurrentSong(
+        fadeOut: Boolean,
+        stopAtEndOfPlaylist: Boolean,
+        cancelTransition: Boolean,
+    ) {
+        resetTimer()
+        // Without a cancel, isStopAfterCurrentSong still blocks preparing the song after this one.
+        if (cancelTransition) player.cancelCrossfadeTransition()
         if (!player.isAvailable) return
         val remainingMs = currentTrackRemainingMs()
         fadeDurationMs = remainingMs?.coerceIn(1L, FADE_DURATION_MS)
         player.pauseAtEndOfMediaItems = true
-        _state.value = SleepTimerState(true, remainingMs, remainingMs, true, fadeOut)
+        _state.value =
+            SleepTimerState(
+                true,
+                remainingMs,
+                remainingMs,
+                true,
+                fadeOut && _state.value.isFadeOutAvailable,
+                isFadeOutAvailable = _state.value.isFadeOutAvailable,
+                stopAtEndOfPlaylist = stopAtEndOfPlaylist,
+            )
         timerJob =
             scope.launch {
                 player.playbackProgress.collect { (position, duration) ->
@@ -112,33 +206,29 @@ open class SleepTimerController(
     }
 
     fun cancel() {
-        timerJob?.cancel()
-        timerJob = null
-        player.pauseAtEndOfMediaItems = false
-        appliedGain = 1f
-        fadeDurationMs = null
-        player.setSleepTimerGain(1f)
-        _state.value = SleepTimerState()
+        playlistJob?.cancel()
+        playlistJob = null
+        resetTimer()
+        _state.value = SleepTimerState(isFadeOutAvailable = _state.value.isFadeOutAvailable)
     }
 
     fun onEndOfMediaItem() {
         if (!isStopAfterCurrentSong) return
         player.pause()
-        finish()
+        cancel()
     }
 
     fun onDestroy() {
         cancel()
     }
 
-    private fun finish() {
+    private fun resetTimer() {
         timerJob?.cancel()
         timerJob = null
         player.pauseAtEndOfMediaItems = false
         appliedGain = 1f
         fadeDurationMs = null
         player.setSleepTimerGain(1f)
-        _state.value = SleepTimerState()
     }
 
     private fun currentTrackRemainingMs(): Long? {

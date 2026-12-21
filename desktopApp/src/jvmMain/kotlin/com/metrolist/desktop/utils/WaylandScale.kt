@@ -10,14 +10,17 @@ import com.metrolist.shared.utils.XdgUtils
 import com.metrolist.shared.utils.headlessDisplaySizes
 import com.sun.jna.Library
 import com.sun.jna.Native
+import com.sun.jna.Pointer
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.floatOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
+import java.awt.Rectangle
 import java.io.File
 import java.util.Properties
 import java.util.concurrent.TimeUnit
@@ -45,6 +48,7 @@ object WaylandScale {
     private val outputPattern = Regex("""Output:.*?(?=Output:|\z)""", RegexOption.DOT_MATCHES_ALL)
     private val geometryPattern = Regex("""Geometry:\s*(-?\d+),(-?\d+)\s+(\d+)x(\d+)""")
     private val scalePattern = Regex("""Scale:\s*([\d.]+)""")
+    private val xrandrMonitorPattern = Regex("""^\s*\d+:\s+\S+\s+(\d+)/\d+x(\d+)/\d+([+-]\d+)([+-]\d+)\s+(\S+)\s*$""")
 
     fun requestMonitorRefresh() {
         if (watcherThread != null) monitorWatcher.requestRefresh()
@@ -62,6 +66,16 @@ object WaylandScale {
             overwrite: Int,
         ): Int
     }
+
+    @Suppress("FunctionName")
+    interface Gtk : Library {
+        fun gtk_init_check(
+            argc: Pointer?,
+            argv: Pointer?,
+        ): Int
+    }
+
+    private val gtk: Gtk by lazy { Native.load("gtk-3", Gtk::class.java) }
 
     fun detectAndApply() {
         if (applied) return
@@ -130,21 +144,66 @@ object WaylandScale {
         if (properties.getProperty("metrolist.useWayland") == "false") return false
         if (properties.getProperty("metrolist.useWakefield") == "false") return false
         if (environment["METROLIST_USE_WAYLAND"] == "0" || environment["METROLIST_USE_WAKEFIELD"] == "0") return false
-        if (!waylandDisplayAvailable) return false
+        return waylandDisplayAvailable
+    }
 
-        val explicitlyRequested =
-            properties.getProperty("metrolist.useWayland") == "true" ||
-                properties.getProperty("metrolist.useWakefield") == "true" ||
-                environment["METROLIST_USE_WAYLAND"] == "1" ||
-                environment["METROLIST_USE_WAKEFIELD"] == "1"
-        return explicitlyRequested || environment["DISPLAY"].isNullOrBlank()
+    @Volatile private var gdkBackendOverridden = false
+
+    @Volatile private var originalGdkBackend: String? = null
+
+    internal fun restoreRelaunchEnvironment(
+        environment: MutableMap<String, String>,
+        resetWaylandFallback: Boolean,
+    ) {
+        environment.remove("METROLIST_WAYLAND_SUPERVISOR_PID")
+        environment.remove("METROLIST_WAYLAND_ATTEMPT_FILE")
+        if (resetWaylandFallback) {
+            environment.remove("METROLIST_WAYLAND_FALLBACK")?.let { original ->
+                if (original.isEmpty()) environment.remove("METROLIST_USE_WAYLAND") else environment["METROLIST_USE_WAYLAND"] = original
+            }
+        }
+        if (!gdkBackendOverridden) return
+        val original = originalGdkBackend
+        if (original == null) environment.remove("GDK_BACKEND") else environment["GDK_BACKEND"] = original
+    }
+
+    fun stopLauncherRecovery() {
+        if (!hasLauncherSupervisor()) return
+        runCatching { System.getenv("METROLIST_WAYLAND_ATTEMPT_FILE")?.let { File(it).writeText("") } }
+            .onFailure { System.err.println("[WaylandScale] Could not stop launcher recovery: ${it.javaClass.simpleName}") }
+    }
+
+    fun hasLauncherSupervisor(): Boolean {
+        val supervisorPid = System.getenv("METROLIST_WAYLAND_SUPERVISOR_PID")?.toLongOrNull() ?: return false
+        return ProcessHandle
+            .current()
+            .parent()
+            .orElse(null)
+            ?.pid() == supervisorPid
     }
 
     fun configureNativeWaylandBackend(): Boolean {
+        if (nativeWaylandActive) return true
         if (!shouldUseNativeWayland()) return false
+        nativeWaylandActive = true
         // Keep AWT headless so accidental Swing/AWT lookups never attempt an X11 connection.
         System.setProperty("java.awt.headless", "true")
-        nativeWaylandActive = true
+        if (hasLauncherSupervisor()) {
+            System.getenv("METROLIST_WAYLAND_ATTEMPT_FILE")?.let { File(it).writeText("1") }
+        }
+        if (System.getenv("GDK_BACKEND") != "wayland") {
+            val previous = System.getenv("GDK_BACKEND")
+            check((Native.load("c", LibC::class.java) as LibC).setenv("GDK_BACKEND", "wayland", 1) == 0) {
+                "Failed to select the Wayland GTK backend"
+            }
+            originalGdkBackend = previous
+            gdkBackendOverridden = true
+            updateJavaEnv("GDK_BACKEND", "wayland")
+        }
+        // Tao aborts on GTK initialization failure, so check it before entering its native loop.
+        check(gtk.gtk_init_check(null, null) != 0) {
+            "Failed to initialize GTK on Wayland"
+        }
         // Headless AWT cannot measure displays, so the automatic video cap reads the compositor's monitors.
         // shortcut: KDE reports no per-monitor sizes here, so it keeps the 2160p default; read GdkMonitor if that matters.
         // Probes spawn compositor commands, so they run on their own thread and callers read the last result.
@@ -156,7 +215,7 @@ object WaylandScale {
             lastRefresh.set(System.nanoTime())
             thread(isDaemon = true, name = "WaylandMonitorRefresh") {
                 try {
-                    runCatching { refreshMonitorCache() }
+                    val _ = runCatching { refreshMonitorCache() }
                 } finally {
                     refreshing.set(false)
                 }
@@ -281,6 +340,7 @@ object WaylandScale {
         windowY: Int,
         windowWidth: Int,
         windowHeight: Int,
+        useWindowOrigin: Boolean = false,
     ): Float? {
         if (nativeWaylandActive || (isWayland() && (Settings.shared.disableWaylandScaleFix || shouldUseNativeWayland()))) return null
 
@@ -289,8 +349,26 @@ object WaylandScale {
         // KWin exposes one global Xwayland coordinate scale, even with mixed-scale outputs.
         if (!isWayland() || isKde(System.getenv())) return fallbackScale.get()
 
-        return monitorForWindow(monitorCache.get(), windowX, windowY, windowWidth, windowHeight)?.scale ?: fallbackScale.get()
+        val monitors = monitorCache.get()
+        val monitor =
+            if (useWindowOrigin) {
+                monitorForWindowOrigin(monitors, windowX, windowY)
+            } else {
+                monitorForWindow(monitors, windowX, windowY, windowWidth, windowHeight)
+            }
+        return monitor?.scale ?: fallbackScale.get()
     }
+
+    internal fun monitorForWindowOrigin(
+        monitors: List<Monitor>,
+        x: Int,
+        y: Int,
+    ): Monitor? =
+        monitors.minByOrNull { monitor ->
+            val dx = maxOf(monitor.x.toDouble() - x, x.toDouble() - monitor.x - monitor.w + 1, 0.0)
+            val dy = maxOf(monitor.y.toDouble() - y, y.toDouble() - monitor.y - monitor.h + 1, 0.0)
+            dx * dx + dy * dy
+        }
 
     internal fun monitorForWindow(
         monitors: List<Monitor>,
@@ -358,24 +436,42 @@ object WaylandScale {
             withProbeBudget { detectScale() }?.let(fallbackScale::set)
             return
         }
+        val hyprland = isHyprland()
         val json =
-            if (desktop.contains("hyprland")) {
-                runCommand("hyprctl", "monitors", "-j")
-            } else if (desktop.contains("sway")) {
-                runCommand("swaymsg", "-t", "get_outputs")
+            when {
+                hyprland -> runCommand("hyprctl", "monitors", "-j")
+                desktop.contains("sway") -> runCommand("swaymsg", "-t", "get_outputs")
+                else -> null
+            } ?: return
+        val layout = runCatching { parseMonitorLayout(json, sway = !hyprland) }.getOrNull() ?: return
+        val mapped =
+            if (hyprland && !nativeWaylandActive && !System.getenv("DISPLAY").isNullOrBlank()) {
+                mapXwaylandMonitors(layout, runCommand("xrandr", "--listmonitors"))
             } else {
                 null
             }
-
-        if (json != null) {
-            runCatching { parseJsonMonitors(json, desktop.contains("sway")) }.getOrNull()?.let(::updateMonitorCache)
-        }
+        updateMonitorCache(mapped ?: layout.map { (_, monitor) -> monitor })
     }
+
+    private fun parseXrandrMonitorBounds(output: String?): Map<String, Rectangle> =
+        output
+            .orEmpty()
+            .lineSequence()
+            .mapNotNull { line ->
+                val match = xrandrMonitorPattern.matchEntire(line) ?: return@mapNotNull null
+                val (width, height, x, y, name) = match.destructured
+                name to Rectangle(x.toInt(), y.toInt(), width.toInt(), height.toInt())
+            }.toMap()
 
     internal fun parseJsonMonitors(
         output: String,
         sway: Boolean,
-    ): List<Monitor> =
+    ): List<Monitor> = parseMonitorLayout(output, sway).map { (_, monitor) -> monitor }
+
+    internal fun parseMonitorLayout(
+        output: String,
+        sway: Boolean,
+    ): List<Pair<String?, Monitor>> =
         Json.parseToJsonElement(output).jsonArray.mapNotNull { element ->
             val monitor = element as? JsonObject ?: return@mapNotNull null
             if (monitor["disabled"]?.jsonPrimitive?.booleanOrNull == true ||
@@ -401,8 +497,20 @@ object WaylandScale {
                 height = (height / scale).roundToInt()
             }
             if (width <= 0 || height <= 0) return@mapNotNull null
-            Monitor(x, y, width, height, scale)
+            monitor["name"]?.jsonPrimitive?.contentOrNull to Monitor(x, y, width, height, scale)
         }
+
+    internal fun mapXwaylandMonitors(
+        layout: List<Pair<String?, Monitor>>,
+        xrandr: String?,
+    ): List<Monitor>? {
+        val x11Bounds = parseXrandrMonitorBounds(xrandr)
+        // Do not mix logical and RandR bounds in the same layout.
+        return layout.map { (name, monitor) ->
+            val bounds = name?.let(x11Bounds::get) ?: return null
+            Monitor(bounds.x, bounds.y, bounds.width, bounds.height, monitor.scale)
+        }
+    }
 
     internal fun parseKScreenMonitors(output: String): List<Monitor> =
         outputPattern
@@ -543,7 +651,7 @@ object WaylandScale {
             val compositorScale =
                 when {
                     desktop.contains("gnome") -> detectScaleFromGnome(query)
-                    desktop.contains("hyprland") -> detectScaleFromHyprland { query("hyprctl", listOf("monitors", "-j")) }
+                    isHyprland(environment) -> detectScaleFromHyprland { query("hyprctl", listOf("monitors", "-j")) }
                     isKde(environment) -> detectScaleFromKScreen { query("kscreen-doctor", listOf("-o")) }
                     desktop.contains("sway") -> detectScaleFromSway { query("swaymsg", listOf("-t", "get_outputs")) }
                     else -> null
@@ -562,6 +670,10 @@ object WaylandScale {
         return detectScaleFromGsettings { query("gsettings", listOf("get", "org.gnome.desktop.interface", "scaling-factor")) }
             ?: detectScaleFromWlrRandr { query("wlr-randr", emptyList()) }
     }
+
+    internal fun isHyprland(environment: Map<String, String> = System.getenv()): Boolean =
+        environment["XDG_CURRENT_DESKTOP"]?.contains("hyprland", ignoreCase = true) == true ||
+            !environment["HYPRLAND_INSTANCE_SIGNATURE"].isNullOrBlank()
 
     private fun isKde(environment: Map<String, String>): Boolean =
         environment["XDG_CURRENT_DESKTOP"]?.lowercase()?.let { it.contains("kde") || it.contains("plasma") } == true
@@ -759,17 +871,18 @@ object WaylandScale {
             val output = StringBuilder()
             val readerThread =
                 Thread {
-                    runCatching {
-                        process.inputStream.bufferedReader().use { reader ->
-                            val buffer = CharArray(1_024)
-                            while (true) {
-                                val count = reader.read(buffer)
-                                if (count < 0) break
-                                val remaining = MAX_COMMAND_OUTPUT_CHARS - output.length
-                                if (remaining > 0) output.appendRange(buffer, 0, minOf(count, remaining))
+                    val _ =
+                        runCatching {
+                            process.inputStream.bufferedReader().use { reader ->
+                                val buffer = CharArray(1_024)
+                                while (true) {
+                                    val count = reader.read(buffer)
+                                    if (count < 0) break
+                                    val remaining = MAX_COMMAND_OUTPUT_CHARS - output.length
+                                    if (remaining > 0) output.appendRange(buffer, 0, minOf(count, remaining))
+                                }
                             }
                         }
-                    }
                 }.apply {
                     isDaemon = true
                     start()

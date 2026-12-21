@@ -58,31 +58,30 @@ internal fun SettingsUiRegistryBuilder.registerPlaybackSettings(host: SharedSett
         icon = MetrolistIcons.Outlined.PlayArrow,
         tone = SettingsTone.ROSE,
     ) {
-        if (host.platform != SettingsPlatform.IOS) {
-            group("cast", stringResource(Res.string.settings_cast_title)) {
-                switch(
-                    id = "castEnabled",
-                    title = stringResource(Res.string.settings_cast_title),
-                    description = stringResource(Res.string.cast_description),
-                    checked = settings.castEnabled,
-                ) {
-                    settings.castEnabled = it
-                }
-                if (host.platform == SettingsPlatform.ANDROID) {
-                    inlineSlider(
-                        id = "castVolumeStep",
-                        title = stringResource(Res.string.cast_volume_step),
-                        description = stringResource(Res.string.cast_volume_step_description),
-                        valueLabel = "${settings.castVolumeStep}${stringResource(Res.string.percent_symbol)}",
-                        value = settings.castVolumeStep.toFloat(),
-                        defaultValue = settings.defaultValue(settings::castVolumeStep).toFloat(),
-                        range = 1f..10f,
-                        steps = 8,
-                        enabled = settings.castEnabled,
-                    ) { settings.castVolumeStep = it.roundToInt() }
-                }
+        group("cast", stringResource(Res.string.settings_cast_title)) {
+            switch(
+                id = "castEnabled",
+                title = stringResource(Res.string.settings_cast_title),
+                description = stringResource(Res.string.cast_description),
+                checked = settings.castEnabled,
+            ) {
+                settings.castEnabled = it
+            }
+            if (host.platform == SettingsPlatform.ANDROID) {
+                inlineSlider(
+                    id = "castVolumeStep",
+                    title = stringResource(Res.string.cast_volume_step),
+                    description = stringResource(Res.string.cast_volume_step_description),
+                    valueLabel = "${settings.castVolumeStep}${stringResource(Res.string.percent_symbol)}",
+                    value = settings.castVolumeStep.toFloat(),
+                    defaultValue = settings.defaultValue(settings::castVolumeStep).toFloat(),
+                    range = 1f..10f,
+                    steps = 8,
+                    enabled = settings.castEnabled,
+                ) { settings.castVolumeStep = it.roundToInt() }
             }
         }
+
         group("audio", stringResource(Res.string.general)) {
             choice(
                 id = "audioQuality",
@@ -95,14 +94,12 @@ internal fun SettingsUiRegistryBuilder.registerPlaybackSettings(host: SharedSett
                 settings.audioQuality = it
                 host.onSettingChanged(SettingsChangeEffect.AUDIO, null)
             }
-            if (host.platform != SettingsPlatform.IOS) {
-                switch(
-                    id = "sponsorBlockEnabled",
-                    title = stringResource(Res.string.sponsorblock_podcasts),
-                    description = stringResource(Res.string.sponsorblock_podcasts_description),
-                    checked = settings.sponsorBlockEnabled,
-                ) { settings.sponsorBlockEnabled = it }
-            }
+            switch(
+                id = "sponsorBlockEnabled",
+                title = stringResource(Res.string.sponsorblock_podcasts),
+                description = stringResource(Res.string.sponsorblock_podcasts_description),
+                checked = settings.sponsorBlockEnabled,
+            ) { settings.sponsorBlockEnabled = it }
             switch(
                 id = "skipSilence",
                 title = stringResource(Res.string.skip_silence),
@@ -135,6 +132,14 @@ internal fun SettingsUiRegistryBuilder.registerPlaybackSettings(host: SharedSett
                 description = stringResource(Res.string.keep_paused_on_song_change_description),
                 checked = settings.keepPausedOnSongChange,
             ) { settings.keepPausedOnSongChange = it }
+            if (host.platform == SettingsPlatform.ANDROID) {
+                switch(
+                    id = "playAlongsideOtherApps",
+                    title = stringResource(Res.string.play_alongside_other_apps),
+                    description = stringResource(Res.string.play_alongside_other_apps_description),
+                    checked = settings.playAlongsideOtherApps,
+                ) { settings.playAlongsideOtherApps = it }
+            }
             switch(
                 id = "autoSkipOnError",
                 title = stringResource(Res.string.auto_skip_next_on_error),
@@ -383,6 +388,18 @@ internal fun SettingsUiRegistryBuilder.registerPlaybackSettings(host: SharedSett
                     }
                 }
             }
+            switch(
+                id = "autoDownloadPlaylistAdditions",
+                title = stringResource(Res.string.auto_download_playlist_additions),
+                description = stringResource(Res.string.auto_download_playlist_additions_desc),
+                checked = settings.autoDownloadPlaylistAdditions,
+            ) { enabled ->
+                if (host.platform == SettingsPlatform.ANDROID) {
+                    host.onSettingChanged(SettingsChangeEffect.AUTO_DOWNLOAD_PLAYLIST_ADDITIONS, enabled)
+                } else {
+                    settings.autoDownloadPlaylistAdditions = enabled
+                }
+            }
         }
         if (host.platform != SettingsPlatform.DESKTOP) {
             group("device", stringResource(Res.string.appearance_misc)) {
@@ -396,12 +413,24 @@ internal fun SettingsUiRegistryBuilder.registerPlaybackSettings(host: SharedSett
                         settings.stopMusicOnTaskClear = it
                     }
                     switch(
-                        id = "resumeOnBluetoothConnect",
-                        title = stringResource(Res.string.resume_on_bluetooth_connect),
-                        description = stringResource(Res.string.resume_on_bluetooth_connect_desc),
-                        checked = settings.resumeOnBluetoothConnect,
-                    ) { settings.resumeOnBluetoothConnect = it }
+                        id = "podcastSeekOnSkip",
+                        title = stringResource(Res.string.podcast_seek_on_skip),
+                        description = stringResource(Res.string.podcast_seek_on_skip_desc),
+                        checked = settings.podcastSeekOnSkip,
+                    ) { settings.podcastSeekOnSkip = it }
+                    switch(
+                        id = "replaceSystemPreviousWithLike",
+                        title = stringResource(Res.string.replace_system_previous_with_like),
+                        description = stringResource(Res.string.replace_system_previous_with_like_desc),
+                        checked = settings.replaceSystemPreviousWithLike,
+                    ) { settings.replaceSystemPreviousWithLike = it }
                 }
+                switch(
+                    id = "resumeOnBluetoothConnect",
+                    title = stringResource(Res.string.resume_on_bluetooth_connect),
+                    description = stringResource(Res.string.resume_on_bluetooth_connect_desc),
+                    checked = settings.resumeOnBluetoothConnect,
+                ) { settings.resumeOnBluetoothConnect = it }
                 switch(
                     id = "pauseOnMute",
                     title = stringResource(Res.string.pause_music_when_media_is_muted),

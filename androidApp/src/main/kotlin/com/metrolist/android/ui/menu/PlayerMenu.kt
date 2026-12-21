@@ -99,9 +99,11 @@ import com.metrolist.shared.playback.LocalPlayerSession
 import com.metrolist.shared.settings.MusicVideoQuality
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.settings.displayName
+import com.metrolist.shared.settings.displayNames
 import com.metrolist.shared.settings.targetHeight
 import com.metrolist.shared.state.SongLikeState
 import com.metrolist.shared.ui.LocalIsTv
+import com.metrolist.shared.ui.components.LocalPlayerAppColorScheme
 import com.metrolist.shared.ui.components.PlayerMenuAction
 import com.metrolist.shared.ui.components.PlayerMenuActionGroup
 import com.metrolist.shared.ui.components.PlayerMenuPrimaryActions
@@ -155,12 +157,18 @@ fun PlayerMenu(
     onShowSongDetails: () -> Unit = onDismiss,
     extraActions: List<PlayerMenuAction> = emptyList(),
 ) {
+    val appColorScheme = LocalPlayerAppColorScheme.current ?: MaterialTheme.colorScheme
     val suggestedToHostText = stringResource(Res.string.suggested_to_host)
 
     val uiState by playerViewModel.uiState.collectAsState()
     val currentSong = uiState.currentSong
     val songTitle = currentSong?.title ?: stringResource(Res.string.unknown)
-    val artistName = currentSong?.artists?.joinToString(", ") { it.displayName } ?: stringResource(Res.string.unknown_artist)
+    val artistName =
+        currentSong
+            ?.artists
+            .orEmpty()
+            .displayNames()
+            .ifBlank { stringResource(Res.string.unknown_artist) }
     val thumbnail = currentSong?.displayThumbnail
     val firstArtistId = currentSong?.artists?.firstOrNull()?.id
     val blockedArtistText = pluralStringResource(Res.plurals.blocked_artists_count, 1, 1)
@@ -204,6 +212,7 @@ fun PlayerMenu(
                 },
                 onStart = playerSession::startSleepTimer,
                 onStopAfterCurrentSong = playerSession::stopAfterCurrentSong,
+                onStopAtEndOfPlaylist = playerSession::stopAtEndOfPlaylist,
                 onCancelTimer = playerSession::cancelSleepTimer,
             )
         }
@@ -257,7 +266,7 @@ fun PlayerMenu(
             if (songId == null) {
                 false
             } else {
-                audioCacheManager.isDownloaded(songId)
+                audioCacheManager.isDownloaded(songId, readSpanProbe = true)
             }
     }
 
@@ -373,9 +382,9 @@ fun PlayerMenu(
                                                 modifier = Modifier.weight(1f),
                                                 colors =
                                                     SliderDefaults.colors(
-                                                        thumbColor = MaterialTheme.colorScheme.primary,
-                                                        activeTrackColor = MaterialTheme.colorScheme.primary,
-                                                        inactiveTrackColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f),
+                                                        thumbColor = appColorScheme.primary,
+                                                        activeTrackColor = appColorScheme.primary,
+                                                        inactiveTrackColor = appColorScheme.onSurfaceVariant.copy(alpha = 0.3f),
                                                     ),
                                             )
 

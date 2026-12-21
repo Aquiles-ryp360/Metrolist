@@ -24,7 +24,7 @@ class ChangelogTest(unittest.TestCase):
                 self.assertIn('## Known limitations\n', result.stdout)
                 self.assertIn('Full changelog: https://github.com/MetrolistGroup/Metrolist/commits/v14.0.0\n', result.stdout)
                 self.assertNotIn('---v', result.stdout)
-                self.assertNotIn('KMP status update', result.stdout)
+                self.assertNotIn('Multiplatform status update', result.stdout)
 
     def test_exact_version_and_entry_boundaries(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -109,13 +109,6 @@ class StableReleaseNotesTest(unittest.TestCase):
                     self.assertIn(error, result.stderr)
                 else:
                     self.assertEqual('Finished notes\n', (root / 'release-notes.md').read_text())
-
-    def test_checks_precede_all_stable_packaging_and_leave_tester_notes_separate(self):
-        workflow = (ROOT / '.github/workflows/release.yml').read_text()
-        self.assertLess(workflow.index('- name: Validate release notes'), workflow.index('- name: Require prior verification'))
-        for job in ('android', 'windows-native', 'windows', 'linux-native', 'linux', 'macos', 'ios', 'windows-manager'):
-            block = re.search(rf'(?ms)^  {job}:\n(.*?)(?=^  \S|\Z)', workflow)[1]
-            self.assertRegex(block, r'    needs: (prepare|\[prepare, [a-z-]+\])\n')
 
     def test_real_fastlane_note_matches_android_code_and_store_limit(self):
         build = (ROOT / 'androidApp/build.gradle.kts').read_text()

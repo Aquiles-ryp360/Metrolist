@@ -1,5 +1,6 @@
 package com.metrolist.shared.api
 
+import com.metrolist.innertubex.models.response.PlayerResponse
 import com.metrolist.shared.model.EpisodeItem
 import com.metrolist.shared.model.toSongItem
 import kotlinx.serialization.json.Json
@@ -10,6 +11,43 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 class NewPodcastEpisodeParserTest {
+    @Test
+    fun publisherAudioBelongsToTheRequestedPlayableEpisode() {
+        val player =
+            Json.decodeFromString<PlayerResponse>(
+                """
+                {
+                  "playabilityStatus": {"status": "OK"},
+                  "videoDetails": {"videoId": "episode-one"},
+                  "streamingData": {"formats": [
+                    {"mimeType": "audio/mpeg", "url": "https://cdn.example.org/show.mp3", "contentLength": "37000000"}
+                  ]}
+                }
+                """.trimIndent(),
+            )
+        assertEquals("https://cdn.example.org/show.mp3", YouTubePodcastEpisodeParser.publisherAudio(player, "episode-one")?.url)
+        assertNull(YouTubePodcastEpisodeParser.publisherAudio(player, "another-episode"))
+        val unavailable = player.copy(playabilityStatus = PlayerResponse.PlayabilityStatus("UNPLAYABLE"))
+        assertNull(YouTubePodcastEpisodeParser.publisherAudio(unavailable, "episode-one"))
+    }
+
+    @Test
+    fun youtubeHostedEpisodesStayWithTheExtractor() {
+        val player =
+            Json.decodeFromString<PlayerResponse>(
+                """
+                {
+                  "playabilityStatus": {"status": "OK"},
+                  "videoDetails": {"videoId": "episode-two"},
+                  "streamingData": {"adaptiveFormats": [
+                    {"itag": 140, "mimeType": "audio/mp4", "url": "https://rr1.googlevideo.com/videoplayback"}
+                  ]}
+                }
+                """.trimIndent(),
+            )
+        assertNull(YouTubePodcastEpisodeParser.publisherAudio(player, "episode-two"))
+    }
+
     @Test
     fun parsesSecondaryShelfMultiRowEpisodesWithoutARepositoryOrSession() {
         val response =
@@ -213,6 +251,45 @@ class NewPodcastEpisodeParserTest {
             assertEquals(expected, episode.toSongItem().playbackProgressPercent)
             assertEquals(960L, episode.duration)
         }
+    }
+
+    @Test
+    fun parsesMarkPlayedFeedbackTokensFromEpisodeMenu() {
+        val item =
+            Json
+                .parseToJsonElement(
+                    """
+                    {"musicMultiRowListItemRenderer": {
+                      "onTap": {"watchEndpoint": {"videoId": "ep", "watchEndpointMusicSupportedConfigs": {"watchEndpointMusicConfig": {"musicVideoType": "MUSIC_VIDEO_TYPE_PODCAST_EPISODE"}}}},
+                      "title": {"runs": [{"text": "Episode"}]},
+                      "menu": {"menuRenderer": {"items": [
+                        {"toggleMenuServiceItemRenderer": {
+                          "defaultText": {"runs": [{"text": "Save to library"}]},
+                          "defaultIcon": {"iconType": "BOOKMARK_BORDER"},
+                          "defaultServiceEndpoint": {"feedbackEndpoint": {"feedbackToken": "save"}},
+                          "toggledText": {"runs": [{"text": "Remove from library"}]},
+                          "toggledIcon": {"iconType": "BOOKMARK"},
+                          "toggledServiceEndpoint": {"feedbackEndpoint": {"feedbackToken": "unsave"}},
+                          "isToggled": false
+                        }},
+                        {"toggleMenuServiceItemRenderer": {
+                          "defaultText": {"runs": [{"text": "Mark as played"}]},
+                          "defaultIcon": {"iconType": "CHECK"},
+                          "defaultServiceEndpoint": {"feedbackEndpoint": {"feedbackToken": "mark-played"}},
+                          "toggledText": {"runs": [{"text": "Mark as unplayed"}]},
+                          "toggledIcon": {"iconType": "ARROW_UNDO"},
+                          "toggledServiceEndpoint": {"feedbackEndpoint": {"feedbackToken": "mark-unplayed"}},
+                          "isToggled": true
+                        }}
+                      ]}}
+                    }}
+                    """.trimIndent(),
+                ).jsonObject
+        val episode = YouTubeResponseParser.parseItem(item) as EpisodeItem
+        assertEquals("mark-played", episode.markPlayedToken)
+        assertEquals("mark-unplayed", episode.markUnplayedToken)
+        assertEquals(true, episode.markedPlayed)
+        assertEquals(true, episode.isPlayed)
     }
 
     @Test
