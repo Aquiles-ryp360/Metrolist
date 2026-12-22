@@ -3287,7 +3287,7 @@
     <!-- Translators: Section label in the DJ settings for separating the voice of a song from its music. -->
     <string name="dj_section_stems">Voice separation</string>
     <!-- Translators: Note under the voice separation section in the DJ settings. -->
-    <string name="dj_stems_footer">The AI chosen below reads the titles and lyrics of the next songs and picks which phrases to mix. Only those parts go to your server, as audio without titles. Each mix uses about 30 MB. Use only a server you trust.</string>
+    <string name="dj_stems_footer">The AI chosen below reads the titles and lyrics of the next songs and picks which phrases to mix. Only those parts go to your server, as audio without titles. Each mix uses up to 20 MB. Use only a server you trust.</string>
     <!-- Translators: Toggle label in the DJ settings. It lets the DJ use a server that separates voices. -->
     <string name="dj_stems">Separate voices</string>
     <!-- Translators: Supporting text beneath the separate voices toggle in the DJ settings. -->
