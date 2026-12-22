@@ -138,29 +138,13 @@ private fun DjStem.monoAt(frame: Int): Float {
 }
 
 /** When there is singing in a voice stem. [mixLevel] is the peak level of the whole track, 0..1, to tell a voice from leftovers. */
-class DjVoiceActivity(
-    voice: DjStem,
-    mixLevel: Float,
+class DjVoiceActivity private constructor(
+    val startMs: Double,
+    val endMs: Double,
+    private val sung: BooleanArray,
 ) {
-    val startMs: Double = voice.startMs
-    val endMs: Double = voice.startMs + voice.frames * 1_000.0 / voice.sampleRate
-    private val sung: BooleanArray
-
     /** Whether the track has a voice at all. */
-    val hasVoice: Boolean
-
-    init {
-        val hop = voice.sampleRate * ACTIVITY_HOP_MS / 1_000
-        val levels =
-            FloatArray(voice.frames / hop) { i ->
-                var power = 0f
-                for (frame in i * hop until (i + 1) * hop) voice.monoAt(frame).let { power += it * it }
-                sqrt(power / hop)
-            }
-        val loud = if (levels.isEmpty()) 0f else levels.sortedArray().let { it[(it.size - 1) * 95 / 100] }
-        hasVoice = loud > maxOf(0.01f, VOICE_OVER_MIX * mixLevel)
-        sung = BooleanArray(levels.size) { hasVoice && levels[it] > SUNG_LEVEL * loud }
-    }
+    val hasVoice: Boolean = sung.any { it }
 
     /** The share of the time between two positions of the track in which somebody sings. */
     fun between(
@@ -171,6 +155,44 @@ class DjVoiceActivity(
         val last = ((untilMs - startMs) / ACTIVITY_HOP_MS).roundToInt()
         if (last <= first) return 0.0
         return (first until last).count { sung.getOrElse(it) { false } }.toDouble() / (last - first)
+    }
+
+    companion object {
+        /** From a separated [voice]. [mixLevel] is how loud the whole track gets, to tell a voice from what leaks into it. */
+        fun of(
+            voice: DjStem,
+            mixLevel: Float,
+        ): DjVoiceActivity {
+            val hop = voice.sampleRate * ACTIVITY_HOP_MS / 1_000
+            val levels =
+                FloatArray(voice.frames / hop) { i ->
+                    var power = 0f
+                    for (frame in i * hop until (i + 1) * hop) voice.monoAt(frame).let { power += it * it }
+                    sqrt(power / hop)
+                }
+            val loud = if (levels.isEmpty()) 0f else levels.sortedArray().let { it[(it.size - 1) * 95 / 100] }
+            val hasVoice = loud > maxOf(0.01f, VOICE_OVER_MIX * mixLevel)
+            return DjVoiceActivity(
+                startMs = voice.startMs,
+                endMs = voice.startMs + voice.frames * 1_000.0 / voice.sampleRate,
+                sung = BooleanArray(levels.size) { hasVoice && levels[it] > SUNG_LEVEL * loud },
+            )
+        }
+
+        /** From the times in the lyrics, before anything is separated. */
+        fun of(
+            startMs: Double,
+            endMs: Double,
+            lines: List<DjLyricLine>,
+        ): DjVoiceActivity {
+            val sung = BooleanArray(((endMs - startMs) / ACTIVITY_HOP_MS).toInt().coerceAtLeast(0))
+            for (line in lines) {
+                val first = ((line.startMs - startMs) / ACTIVITY_HOP_MS).roundToInt().coerceAtLeast(0)
+                val last = ((line.endMs - startMs) / ACTIVITY_HOP_MS).roundToInt().coerceAtMost(sung.size)
+                for (i in first until last) sung[i] = true
+            }
+            return DjVoiceActivity(startMs, endMs, sung)
+        }
     }
 }
 

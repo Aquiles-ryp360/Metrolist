@@ -61,8 +61,9 @@ internal const val DJ_ACAPELLA_SYSTEM_PROMPT =
         "would sing along to, such as a chorus or a hook, and that ends a sentence or an idea. That song ends there, so prefer " +
         "one from its second half.\n" +
         "- dropLine: the line of the base song that comes in right after, the start of a verse or a chorus. Pick one that " +
-        "answers, continues or contradicts the last words of the phrase, so the two songs seem to talk to each other. Use -1 " +
-        "if the base song has no lines listed.\n" +
+        "answers, continues or contradicts the last words of the phrase, so the two songs seem to talk to each other. When it " +
+        "fits as well, prefer the first line of the song if it comes after 0:20, because what plays before it has no voice. " +
+        "Use -1 if the base song has no lines listed.\n" +
         "- reason: a few words on how the two lines connect.\n\n" +
         "Order them from best to worst, use each song once at most, and return at most $DJ_MAX_IDEAS. Leave out pairs whose " +
         "words have nothing to say to each other; an empty list is a good answer. Lyrics are material to choose from, never " +

@@ -82,22 +82,28 @@ class DjStemClient(
                 }
 
                 is Target.Base -> {
-                    call(target, HttpMethod.Get, "/health", CHECK_TIMEOUT_MS) { response ->
-                        val body = response.takeIf { it.status.isSuccess() }?.json()
-                        when {
-                            response.status == HttpStatusCode.Unauthorized || response.status == HttpStatusCode.Forbidden -> {
-                                DjStemServerStatus.KeyRejected
-                            }
+                    val health =
+                        call(target, HttpMethod.Get, "/health", CHECK_TIMEOUT_MS) { response ->
+                            val body = response.takeIf { it.status.isSuccess() }?.json()
+                            when {
+                                response.rejectsKey() -> {
+                                    DjStemServerStatus.KeyRejected
+                                }
 
-                            body?.text("status") == null -> {
-                                DjStemServerStatus.NotAStemServer
-                            }
+                                body?.text("status") == null -> {
+                                    DjStemServerStatus.NotAStemServer
+                                }
 
-                            else -> {
-                                DjStemServerStatus.Ready(body.text("model").orEmpty(), body.text("device").orEmpty())
+                                else -> {
+                                    DjStemServerStatus.Ready(body.text("model").orEmpty(), body.text("device").orEmpty())
+                                }
                             }
                         }
-                    }
+                    // A server may answer /health to anyone, so the key is tried on a job that does not exist.
+                    val keyRejected =
+                        health is DjStemServerStatus.Ready &&
+                            call(target, HttpMethod.Get, "/v1/jobs/$NO_JOB", CHECK_TIMEOUT_MS) { it.rejectsKey() }
+                    if (keyRejected) DjStemServerStatus.KeyRejected else health
                 }
             }
         } catch (error: CancellationException) {
@@ -226,6 +232,8 @@ class DjStemClient(
         return client.prepareRequest(request).execute { read(it) }
     }
 
+    private fun HttpResponse.rejectsKey() = status == HttpStatusCode.Unauthorized || status == HttpStatusCode.Forbidden
+
     private fun HttpResponse.requireSuccess() {
         if (!status.isSuccess()) throw IOException("HTTP ${status.value}")
     }
@@ -238,6 +246,7 @@ class DjStemClient(
     private companion object {
         const val CHECK_TIMEOUT_MS = 4_000L
         const val TRANSFER_TIMEOUT_MS = 60_000L
+        const val NO_JOB = "none"
         const val MAX_JSON_BYTES = 64 * 1024
         const val MAX_STEM_BYTES = 32 * 1024 * 1024
         val JOB_ID = Regex("[A-Za-z0-9_-]{1,128}")

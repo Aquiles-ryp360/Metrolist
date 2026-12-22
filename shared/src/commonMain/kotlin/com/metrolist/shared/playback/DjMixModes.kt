@@ -219,6 +219,7 @@ fun placeAcapella(
                     0.8 * incomingVoice.between(bar, bar + 2 * inc.barMs) + 0.6 * opens -
                         (dropMs?.let { abs(bar - it) / WISH_MS } ?: 0.0)
                 } ?: return@flatMap emptyList()
+            val missedLine = dropMs?.let { (abs(inDrop - it) / WISH_MS).coerceAtMost(1.0) } ?: 0.0
             val firstStart = maxOf(earliestStartMs, outgoing.startMs, outgoingVoice.startMs)
             val lastDrop = minOf(outgoing.endMs - ACAPELLA_TAIL_BEATS * beat, outgoingVoice.endMs + beat)
             bars(out, firstStart + layerMs, lastDrop)
@@ -231,7 +232,7 @@ fun placeAcapella(
                     val late = (outDrop - outgoing.startMs) / lengthMs
                     val score =
                         1.5 * sung + finished + 0.5 * sungToTheEnd + 0.4 * late + (if (layerBeats >= 32) 0.3 else 0.0) -
-                            (phraseEndMs?.let { abs(outDrop - it) / WISH_MS } ?: 0.0)
+                            (phraseEndMs?.let { abs(outDrop - it) / WISH_MS } ?: 0.0) - missedLine
                     val mix =
                         DjTimedMix(
                             mode = DjMixMode.ACAPELLA,

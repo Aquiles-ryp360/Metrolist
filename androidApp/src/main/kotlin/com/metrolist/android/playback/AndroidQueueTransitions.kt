@@ -282,6 +282,7 @@ internal class AndroidQueueTransitions(
             lyrics = { djLyricsRepository },
             credentials = { Settings.shared.djAiCredentials() },
             queue = { player.queueState.value.let { state -> state.entries.drop(state.currentIndex.coerceAtLeast(0)).map { it.song } } },
+            positionMs = { player.getRealtimePositionMs() },
             fetch = { fetchPlaybackResource(it, false, false) },
             analyze = { resource, startMs, windowMs -> analyzeTrack(resource, startMs, windowMs) },
             open = { MediaCodecPcmProbe.open(context, it, GlobalYouTube.client) },
@@ -1029,9 +1030,8 @@ internal class AndroidQueueTransitions(
         }
         djSeparating = true
         try {
-            val lastPhraseMs = plan.phraseEndMs ?: player.duration.value
             while (!plan.isSettled) {
-                if (player.getRealtimePositionMs() + ACAPELLA_LEAD_MS + DJ_MIN_PHRASE_MS > lastPhraseMs) {
+                if (player.getRealtimePositionMs() + ACAPELLA_LEAD_MS + DJ_MIN_PHRASE_MS > plan.phrase.endMs) {
                     DjDiagnostics.log { "planned acapella not played: its voice is not separated yet" }
                     return false
                 }
@@ -1050,10 +1050,11 @@ internal class AndroidQueueTransitions(
                     incoming = prepared.incoming,
                     voiceClip = prepared.voice,
                     incomingClip = prepared.incomingClip,
+                    incomingLines = prepared.incomingLines,
                     shift = prepared.shift,
                     unchecked = unchecked,
-                    phraseEndMs = plan.phraseEndMs?.toDouble(),
-                    dropMs = plan.dropMs?.toDouble(),
+                    phraseEndMs = plan.phrase.endMs.toDouble(),
+                    dropMs = prepared.dropMs,
                 ) ?: return false
             scheduleTimedMix(mix, "planned ahead: ${plan.reason.take(120)}", DjMixOptions(listOf(mix), sure = true, "planned"))
             return true
@@ -1070,47 +1071,59 @@ internal class AndroidQueueTransitions(
         val outgoingResource = player.currentPlaybackResource.value ?: return null
         val incomingResource = nextTrackPreloadResource ?: return null
         val (outgoingStartMs, outgoingWindowMs) = djOutgoingWindow
+        val requests =
+            listOf(
+                clipRequest(outgoingResource, outgoingStartMs, outgoingWindowMs, DjStemKind.VOCALS),
+                clipRequest(incomingResource, 0L, DJ_ANALYSIS_WINDOW_MS, DjStemKind.VOCALS, DjStemKind.INSTRUMENTAL),
+            )
+        if (player.getRealtimePositionMs() + djStemSeparator.expectedMs(requests) > outgoing.endMs) {
+            DjDiagnostics.log { "acapella given up: the server is too slow to start now" }
+            return null
+        }
         djSeparating = true
         try {
             val clips =
                 djStemSeparator.separate(
-                    listOf(
-                        clipRequest(outgoingResource, outgoingStartMs, outgoingWindowMs, DjStemKind.VOCALS),
-                        clipRequest(incomingResource, 0L, DJ_ANALYSIS_WINDOW_MS, DjStemKind.VOCALS, DjStemKind.INSTRUMENTAL),
-                    ),
+                    requests,
                     keepWaiting = {
                         withContext(Dispatchers.Main.immediate) {
                             player.getRealtimePositionMs() + ACAPELLA_LEAD_MS + DJ_MIN_PHRASE_MS < outgoing.endMs
                         }
                     },
                 ) ?: return null
-            return placeStems(outgoing, incoming, clips[0], clips[1], options.acapellaShift ?: 0, unchecked = true)
+            return placeStems(outgoing, incoming, clips[0], clips[1], null, options.acapellaShift ?: 0, unchecked = true)
         } finally {
             djSeparating = false
         }
     }
 
-    // Looks for the phrase only now, because where the voice really is decides where the mix goes.
+    // Looks for the phrase only now, because where the voice really is decides where the mix goes. Without an [incomingClip]
+    // the next song plays as it is and [incomingLines] tell where it sings.
     private suspend fun placeStems(
         outgoing: DjTrackAnalysis,
         incoming: DjTrackAnalysis,
         voiceClip: DjSeparatedClip,
-        incomingClip: DjSeparatedClip,
+        incomingClip: DjSeparatedClip?,
+        incomingLines: DjVoiceActivity?,
         shift: Int,
         unchecked: Boolean,
         phraseEndMs: Double? = null,
         dropMs: Double? = null,
     ): DjTimedMix? {
         val voice = voiceClip.load(DjStemKind.VOCALS)
-        val incomingVoice = incomingClip.load(DjStemKind.VOCALS)
-        if (voice == null || incomingVoice == null) {
+        val incomingVoice = incomingClip?.load(DjStemKind.VOCALS)
+        if (voice == null || (incomingClip != null && incomingVoice == null)) {
             DjDiagnostics.log { "stems: the server's audio could not be read, it must be 16-bit FLAC" }
             return null
         }
         val earliestStartMs = player.getRealtimePositionMs() + ACAPELLA_LEAD_MS
         val (mix, stems) =
             withContext(Dispatchers.Default) {
-                val sung = DjVoiceActivity(voice, outgoing.harmony.peakLevel)
+                val sung = DjVoiceActivity.of(voice, outgoing.harmony.peakLevel)
+                val incomingSung =
+                    incomingVoice?.let { DjVoiceActivity.of(it, incoming.harmony.peakLevel) }
+                        ?: incomingLines
+                        ?: return@withContext null
                 if (!sung.hasVoice) {
                     DjDiagnostics.log { "acapella given up: nobody sings in this part of the song" }
                     return@withContext null
@@ -1120,7 +1133,7 @@ internal class AndroidQueueTransitions(
                         outgoing = outgoing,
                         incoming = incoming,
                         outgoingVoice = sung,
-                        incomingVoice = DjVoiceActivity(incomingVoice, incoming.harmony.peakLevel),
+                        incomingVoice = incomingSung,
                         earliestStartMs = earliestStartMs,
                         unchecked = unchecked,
                         phraseEndMs = phraseEndMs,
@@ -1130,7 +1143,12 @@ internal class AndroidQueueTransitions(
                     DjDiagnostics.log { "acapella given up: no sung phrase left to use" }
                     return@withContext null
                 }
-                val music = if (place.incomingSings) incomingClip.load(DjStemKind.INSTRUMENTAL) ?: return@withContext null else null
+                val music =
+                    if (place.incomingSings && incomingClip != null) {
+                        incomingClip.load(DjStemKind.INSTRUMENTAL) ?: return@withContext null
+                    } else {
+                        null
+                    }
                 DjDiagnostics.log {
                     "acapella ready: voice moved $shift semitones, " +
                         "next song ${if (music == null) "has no voice there, plays as it is" else "plays without its voice"}"
