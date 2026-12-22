@@ -267,6 +267,7 @@ internal class AndroidQueueTransitions(
         DjAcapellaPlanner(
             scope = scope,
             separator = djStemSeparator,
+            store = DjAcapellaStore(context),
             oracle = { djAiSetOracle },
             lyrics = { djLyricsRepository },
             credentials = { Settings.shared.djAiCredentials() },
@@ -351,6 +352,7 @@ internal class AndroidQueueTransitions(
                 .collectLatest { (resource, song) ->
                     if (!Settings.shared.djModeEnabled || resource == null) return@collectLatest
                     if (Settings.shared.djStemsEnabled) {
+                        djAcapellaPlanner.restore()
                         djAcapellaPlanner.songStarted(queue.queueSessionId, test = forcedMixMode() == DjMixMode.ACAPELLA)
                         if (placePlannedSongs()) return@collectLatest
                     }
@@ -1041,7 +1043,7 @@ internal class AndroidQueueTransitions(
             val (mix, stems) =
                 prepared.place(positionMs + ACAPELLA_LEAD_MS, unchecked) { notPlayed("$it at ${positionMs}ms") } ?: return false
             DjDiagnostics.log {
-                "acapella ready: voice moved ${prepared.shift} semitones, " +
+                "acapella ready: voice moved ${prepared.shift} semitones and played at x${mix.voiceGain}, music at x${mix.musicGain}, " +
                     "next song ${if (stems.music == null) "has no voice there, plays as it is" else "plays without its voice"}"
             }
             djMixStems = stems

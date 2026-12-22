@@ -5,6 +5,7 @@
 
 package com.metrolist.shared.playback
 
+import kotlinx.serialization.Serializable
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -27,6 +28,7 @@ const val DJ_BEATS_PER_BAR = 4
  * [firstDownbeatMs] is the first beat 1 of a 4/4 bar inside the analysed window. [confidence] rates the beat
  * itself and [downbeatConfidence] how clearly one of the four beats stands out as the start of the bar.
  */
+@Serializable
 data class DjBeatGrid(
     val beatMs: Double,
     val firstDownbeatMs: Double,

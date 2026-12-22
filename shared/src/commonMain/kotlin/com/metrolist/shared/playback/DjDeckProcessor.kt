@@ -6,6 +6,7 @@
 package com.metrolist.shared.playback
 
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.pow
 
@@ -56,12 +57,16 @@ fun outgoingDeckState(
             layered -> 1f - 0.15f * ramp(beat, -mix.layerBeats.toDouble(), 4.0)
             else -> 1f
         }
+    if (acapella) state.gain *= 1f + (mix.voiceGain - 1f) * ramp(mixMs, mix.layerStartMs - DECK_LEAD_MS, OPEN_MS)
     state.midDb = if (layered) -9f * ramp(beat, -mix.layerBeats.toDouble(), 4.0) else 0f
     val rise = ramp(beat, -mix.buildBeats.toDouble(), mix.buildBeats - 1.0)
     state.highPassHz =
         when {
             // Below the voice there are only leftovers of the kick and the bass it was separated from.
-            acapella -> if (mixMs >= mix.layerStartMs - DECK_LEAD_MS) VOICE_LOW_HZ else 0f
+            acapella && mixMs >= mix.layerStartMs - DECK_LEAD_MS -> VOICE_LOW_HZ
+
+            // The own kick and bass step back in the last two beats, so that those of the next track are heard to come in.
+            acapella -> ramp(beat, -mix.layerBeats - 2.0, 1.5).let { if (it <= 0f) 0f else sweep(OUTGOING_LOW_HZ, BODY_HZ, it) }
 
             rise <= 0f -> 0f
 
@@ -115,7 +120,7 @@ fun incomingDeckState(
         // The music comes in with its kick and bass, because the outgoing track has just let go of its own, and thins out before
         // the drop.
         state.gain =
-            (MUSIC_LEVEL + (1f - MUSIC_LEVEL) * dropped) *
+            (mix.musicGain + (1f - mix.musicGain) * dropped) *
             ramp(mixMs, mix.layerStartMs - DECK_LEAD_MS, OPEN_MS).coerceAtLeast(if (mix.introBeats > 0) HATS_LEVEL else 0f)
         val thin = ramp(beat, -mix.buildBeats.toDouble(), mix.buildBeats.toDouble())
         state.highPassHz = if (dropped >= 1f || thin <= 0f) 0f else sweep(OUTGOING_LOW_HZ, MUSIC_HIGH_HZ, thin)
@@ -172,6 +177,7 @@ class DjDeckProcessor(
     private var send = 0f
     private var ret = 0f
     private var filtered = 0f
+    private var headroom = 1f
     private var dry = FloatArray(0)
     private var wet = FloatArray(0)
 
@@ -201,7 +207,7 @@ class DjDeckProcessor(
         val startFiltered = filtered
         val endFiltered = filtered + (filterTarget - filtered).coerceIn(-FILTER_FADE_PER_BLOCK, FILTER_FADE_PER_BLOCK)
         val quiet = state.echoSend == 0f && send == 0f && state.echoReturn == 0f && ret == 0f
-        if (quiet && startGain == 1f && state.gain == 1f && startFiltered == 0f && endFiltered == 0f) {
+        if (quiet && headroom == 1f && startGain == 1f && state.gain == 1f && startFiltered == 0f && endFiltered == 0f) {
             // Untouched audio stays bit-exact, so entering and leaving the mix cannot be heard.
             gain = 1f
             return
@@ -236,11 +242,29 @@ class DjDeckProcessor(
             }
         }
         if (!quiet) addEcho(frames, size)
+        limit(frames, size)
         for (i in 0 until size) samples[offset + i] = wet[i].coerceIn(-32_768f, 32_767f).toInt().toShort()
         gain = state.gain
         filtered = endFiltered
         send = state.echoSend
         ret = state.echoReturn
+    }
+
+    // A stem that is turned up can go over full scale for a moment. Turning it down for that moment is not heard, cutting its
+    // peaks off is. It goes down within a block and comes back over a few tenths of a second.
+    private fun limit(
+        frames: Int,
+        size: Int,
+    ) {
+        var peak = 0f
+        for (i in 0 until size) peak = maxOf(peak, abs(wet[i]))
+        val start = headroom
+        headroom = minOf(1f, start + LIMITER_RELEASE_PER_BLOCK, if (peak > 32_767f) 32_767f / peak else 1f)
+        if (start == 1f && headroom == 1f) return
+        for (frame in 0 until frames) {
+            val level = start + (headroom - start) * (frame + 1f) / frames
+            for (channel in 0 until channels) wet[frame * channels + channel] *= level
+        }
     }
 
     // [dry] holds the deck before its level, so what was playing when it was cut keeps feeding the echo until the send closes.
@@ -273,6 +297,7 @@ class DjDeckProcessor(
 internal const val DECK_LEAD_MS = 20.0
 private const val BLOCK_FRAMES = 64
 private const val FILTER_FADE_PER_BLOCK = 0.15f
+private const val LIMITER_RELEASE_PER_BLOCK = 0.004f
 
 // The two sections of a fourth-order Butterworth filter.
 private val HIGH_PASS_QS = doubleArrayOf(0.5412, 1.3066)
@@ -297,7 +322,7 @@ private const val HATS_LEVEL = 0.7f
 private const val SHARED_LEVEL = 0.8f
 private const val SHARED_MID_DB = -4f
 private const val VOICE_LOW_HZ = 110f
-private const val MUSIC_LEVEL = 0.85f
+internal const val MUSIC_LEVEL = 0.85f
 private const val MUSIC_HIGH_HZ = 400f
 private const val ECHO_BEATS = 0.5
 private const val ECHO_LEVEL = 0.8f

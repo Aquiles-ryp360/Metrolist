@@ -5,6 +5,8 @@
 
 package com.metrolist.shared.playback
 
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -17,6 +19,7 @@ import kotlin.math.sqrt
  * Everything the DJ needs to know about one stretch of a track, measured from a single decode: the beat and bar
  * grid, the key, how the harmony and the loudness move. Positions are in milliseconds of the track.
  */
+@Serializable
 class DjTrackAnalysis(
     val startMs: Double,
     val endMs: Double,
@@ -97,14 +100,17 @@ private fun downmixPcm16(
 }
 
 /** Pitch-class content and loudness of a window over time. Times are relative to the start of the window. */
+@Serializable
 class DjChroma(
     private val frames: Array<FloatArray>,
     private val levels: FloatArray,
     private val hopMs: Double,
 ) {
     /** The pitch classes of the whole window, summing to 1. */
+    @Transient
     val average: FloatArray = meanBetween(0.0, frames.size * hopMs)
 
+    @Transient
     val peakLevel: Float = levels.sortedArray().let { it[(it.size - 1) * 95 / 100] }
 
     fun meanBetween(

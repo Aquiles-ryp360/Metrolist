@@ -5,6 +5,7 @@
 
 package com.metrolist.shared.playback
 
+import kotlinx.serialization.Serializable
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.log2
@@ -19,6 +20,7 @@ import kotlin.math.sqrt
  * clearly this key beat the alternatives (0..1). [camelot] is the Camelot-wheel code DJs use to
  * judge harmonic compatibility (e.g. 8B = C major, 8A = A minor).
  */
+@Serializable
 data class KeyEstimate(
     val pitchClass: Int,
     val major: Boolean,

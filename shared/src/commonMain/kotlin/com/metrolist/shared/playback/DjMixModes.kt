@@ -51,6 +51,9 @@ data class DjTimedMix(
     val introBeats: Int = 0,
     /** False when no beat was found to place the drop on, so that nothing should change abruptly there. */
     val onBeat: Boolean = true,
+    /** How much louder the separated voice of an acapella plays, and at what level the music under it. See [balanced]. */
+    val voiceGain: Float = 1f,
+    val musicGain: Float = MUSIC_LEVEL,
 ) {
     /** When the two tracks are first layered, or the rise begins. */
     val layerStartMs: Double get() = -maxOf(layerBeats, buildBeats) * beatMs
@@ -223,7 +226,8 @@ fun placeAcapella(
             val inDrop =
                 incomingDrop(incoming, inc, firstDrop, incomingVoice.endMs) { bar ->
                     val opens = 1.0 - incomingVoice.between(bar - 1.5 * inc.beatMs, bar - 0.25 * inc.beatMs)
-                    0.8 * incomingVoice.between(bar, bar + 2 * inc.barMs) + 0.6 * opens -
+                    0.8 * incomingVoice.between(bar, bar + 2 * inc.barMs) + 0.6 * opens +
+                        musicUnder(incoming, inc, bar - layerMs * speed, bar) -
                         (dropMs?.let { abs(bar - it) / WISH_MS } ?: 0.0)
                 } ?: return@flatMap emptyList()
             val missedLine = dropMs?.let { (abs(inDrop - it) / WISH_MS).coerceAtMost(1.0) } ?: 0.0
@@ -258,6 +262,52 @@ fun placeAcapella(
     val sings = incomingVoice.between(mix.incomingPositionMs(mix.startMs), mix.inDropMs)
     return DjAcapella(mix, incomingSings = sings > SINGS_UNDER)
 }
+
+// A voice needs music to sing over. How full it is in the stretch from [fromMs] to the drop, and above all how it enters.
+private fun musicUnder(
+    track: DjTrackAnalysis,
+    grid: DjBeatGrid,
+    fromMs: Double,
+    dropMs: Double,
+): Double {
+    val from = fromMs - track.startMs
+    val peak = track.harmony.peakLevel.coerceAtLeast(1e-4f)
+    val whole = (track.harmony.levelBetween(from, dropMs - track.startMs) / peak).coerceAtMost(1f)
+    val entry = (track.harmony.levelBetween(from, from + 2 * grid.barMs) / peak).coerceAtMost(1f)
+    return 0.4 * whole + 0.4 * entry
+}
+
+/**
+ * Sets how loud the [voice] and the [music] of an acapella play. Each came out of a full mix in which something else was
+ * louder, by a different amount in every song, so left alone either could drown the other. Both are brought to a fixed share
+ * of the loudness of their own track, the voice a little above the music, and together about as loud as the track that drops
+ * next. Without [music] the incoming track plays as it is and its analysis tells its level.
+ */
+fun DjTimedMix.balanced(
+    voice: DjStem,
+    music: DjStem?,
+    outgoing: DjTrackAnalysis,
+    incoming: DjTrackAnalysis,
+): DjTimedMix {
+    val voiceLevel = voice.levelBetween(outDropMs + layerStartMs, outDropMs)
+    val fromMs = incomingPositionMs(layerStartMs)
+    // Its last beats are thinned out anyway.
+    val untilMs = incomingPositionMs(-buildBeats * beatMs)
+    val musicLevel =
+        music?.levelBetween(fromMs, untilMs)
+            ?: incoming.harmony.levelBetween(fromMs - incoming.startMs, untilMs - incoming.startMs)
+    return copy(
+        voiceGain = gainTo(VOICE_SHARE * outgoing.harmony.peakLevel, voiceLevel, 1f, MAX_VOICE_GAIN),
+        musicGain = gainTo(MUSIC_SHARE * incoming.harmony.peakLevel, musicLevel, MUSIC_LEVEL, MAX_MUSIC_GAIN),
+    )
+}
+
+private fun gainTo(
+    target: Float,
+    level: Float,
+    least: Float,
+    most: Float,
+): Float = if (level <= 0f) least else (target / level).coerceIn(least, most)
 
 /** The outgoing voice in place of its track, from where the incoming music takes over. */
 fun DjTimedMix.outgoingSwap(voice: DjStem): DjStemSwap =
@@ -455,6 +505,12 @@ private const val MIN_SUNG = 0.4
 private const val MIN_FINISHED = 0.3
 private const val SINGS_UNDER = 0.03
 private const val WISH_MS = 4_000.0
+
+// Shares of the loudest passages of the own track. A stretch as loud as the whole track on average is at about 0.7.
+private const val VOICE_SHARE = 0.5f
+private const val MUSIC_SHARE = 0.68f
+private const val MAX_VOICE_GAIN = 1.7f
+private const val MAX_MUSIC_GAIN = 1.6f
 private val MASHUP_LAYER_BEATS = listOf(32, 16)
 
 // Where in a blend the kick and the bass change hands.

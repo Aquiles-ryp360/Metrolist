@@ -5,6 +5,7 @@
 
 package com.metrolist.android
 
+import android.app.ActivityManager
 import android.app.Application
 import android.app.UiModeManager
 import android.app.WallpaperManager
@@ -133,6 +134,7 @@ class App :
 
     companion object {
         private const val TAG = "App"
+        private const val LOGGED_EXITS = 8
         lateinit var instance: App
             private set
 
@@ -315,6 +317,7 @@ class App :
         if (BuildConfig.DEBUG) {
             Timber.plant(Timber.DebugTree())
             DjDiagnostics.sink = { message -> Log.d(DjDiagnostics.TAG, message) }
+            logLastExits()
         }
 
         val koinStart = SystemClock.elapsedRealtime()
@@ -391,6 +394,15 @@ class App :
                 .lineSequence()
                 .filter(::isAllowedListenTogetherServerUrl)
                 .joinToString("\n")
+    }
+
+    // A process that the system ends leaves nothing in the log, only this record.
+    private fun logLastExits() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        runCatching { getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(null, 0, LOGGED_EXITS) }
+            .getOrNull()
+            ?.filter { it.processName == packageName }
+            ?.forEach { exit -> DjDiagnostics.log { "earlier end of the app: $exit" } }
     }
 
     private fun migrateTelemetryConsent() {

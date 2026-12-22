@@ -51,6 +51,9 @@ enum class DjStemJobState {
     WAITING,
     DONE,
     FAILED,
+
+    /** The server does not have the job, or no longer. */
+    UNKNOWN,
 }
 
 /**
@@ -122,6 +125,7 @@ class DjStemClient(
 
     suspend fun state(id: String): DjStemJobState =
         call(base(), HttpMethod.Get, "/v1/jobs/$id", CHECK_TIMEOUT_MS) { response ->
+            if (response.status == HttpStatusCode.NotFound) return@call DjStemJobState.UNKNOWN
             response.requireSuccess()
             when (val status = response.json()?.text("status")) {
                 "queued", "running" -> DjStemJobState.WAITING

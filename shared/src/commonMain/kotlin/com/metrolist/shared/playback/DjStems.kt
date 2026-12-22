@@ -131,6 +131,28 @@ private fun bestJoin(
     return (rough - JOIN_STRIDE + 1 until rough + JOIN_STRIDE).maxBy(::likeness)
 }
 
+/** How loud the stem is between two positions of the track while it sounds, 0..1, so that pauses do not count. 0 for silence. */
+fun DjStem.levelBetween(
+    fromMs: Double,
+    untilMs: Double,
+): Float {
+    val hop = sampleRate * ACTIVITY_HOP_MS / 1_000
+    val first = ((fromMs - startMs) / ACTIVITY_HOP_MS).toInt().coerceAtLeast(0)
+    val last = minOf(((untilMs - startMs) / ACTIVITY_HOP_MS).toInt(), frames / hop)
+    val levels = (first until last).map { levelOf(it * hop, hop) }
+    val loud = levels.filter { it > SUNG_LEVEL * levels.max() }
+    return if (loud.isEmpty()) 0f else sqrt(loud.sumOf { (it * it).toDouble() } / loud.size).toFloat()
+}
+
+private fun DjStem.levelOf(
+    firstFrame: Int,
+    count: Int,
+): Float {
+    var power = 0f
+    for (frame in firstFrame until firstFrame + count) monoAt(frame).let { power += it * it }
+    return sqrt(power / count)
+}
+
 private fun DjStem.monoAt(frame: Int): Float {
     var sum = 0
     for (channel in 0 until channels) sum += samples[frame * channels + channel]
@@ -165,11 +187,7 @@ class DjVoiceActivity private constructor(
         ): DjVoiceActivity {
             val hop = voice.sampleRate * ACTIVITY_HOP_MS / 1_000
             val levels =
-                FloatArray(voice.frames / hop) { i ->
-                    var power = 0f
-                    for (frame in i * hop until (i + 1) * hop) voice.monoAt(frame).let { power += it * it }
-                    sqrt(power / hop)
-                }
+                FloatArray(voice.frames / hop) { i -> voice.levelOf(i * hop, hop) }
             val loud = if (levels.isEmpty()) 0f else levels.sortedArray().let { it[(it.size - 1) * 95 / 100] }
             val hasVoice = loud > maxOf(0.01f, VOICE_OVER_MIX * mixLevel)
             return DjVoiceActivity(

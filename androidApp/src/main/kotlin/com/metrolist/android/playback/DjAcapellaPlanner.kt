@@ -15,6 +15,7 @@ import com.metrolist.shared.playback.DjSungTrack
 import com.metrolist.shared.playback.DjTimedMix
 import com.metrolist.shared.playback.DjTrackAnalysis
 import com.metrolist.shared.playback.DjVoiceActivity
+import com.metrolist.shared.playback.balanced
 import com.metrolist.shared.playback.canSingOver
 import com.metrolist.shared.playback.djMixOptions
 import com.metrolist.shared.playback.isAcapellaDue
@@ -43,11 +44,13 @@ internal class DjMixStems(
  * Prepares acapella mixes in the background, because separating a voice can take a home computer minutes. It measures the
  * upcoming songs, lets the AI read the lyrics of those that could sing over each other and pick the phrases, and has only
  * those stretches separated. The songs of a mix are held back while others play, and [dueMix] says when a finished one gets
- * its turn. Everything here is optional: without a finished mix the playlist just goes on.
+ * its turn. Everything here is optional: without a finished mix the playlist just goes on. The plans outlive the app process
+ * in the [store].
  */
 internal class DjAcapellaPlanner(
     private val scope: CoroutineScope,
     private val separator: DjStemSeparator,
+    private val store: DjAcapellaStore,
     private val oracle: () -> DjAiSetOracle,
     private val lyrics: () -> LyricsRepository?,
     private val credentials: () -> DjAiCredentials?,
@@ -68,11 +71,15 @@ internal class DjAcapellaPlanner(
         val voice: DjSeparatedClip,
         /** Null when the lyrics say that nobody sings before the drop, so the song can play as it is. */
         val incomingClip: DjSeparatedClip?,
-        /** Where the incoming song sings by its lyrics, only around the place chosen for the mix. */
-        val incomingLines: DjVoiceActivity,
+        /** The part of the incoming song around the place chosen for the mix, and where its lyrics say that it sings there. */
+        val incomingFromMs: Double,
+        val incomingUntilMs: Double,
+        baseLines: List<DjLyricLine>,
         val phraseEndMs: Double,
         val dropMs: Double,
     ) {
+        private val incomingLines = DjVoiceActivity.of(incomingFromMs, incomingUntilMs, baseLines)
+
         /**
          * The mix and what it plays, starting no earlier than [earliestStartMs]. Looks for the phrase in the separated voice,
          * because where that really sings decides where the mix goes. [giveUp] hears why there is none.
@@ -109,7 +116,8 @@ internal class DjAcapellaPlanner(
                     } else {
                         null
                     }
-                place.mix.withIntro(earliestStartMs) to DjMixStems(sound.pitchShifted(shift), music)
+                val moved = sound.pitchShifted(shift)
+                place.mix.withIntro(earliestStartMs).balanced(moved, music, outgoing, incoming) to DjMixStems(moved, music)
             }
         }
     }
@@ -154,6 +162,8 @@ internal class DjAcapellaPlanner(
     private var currentId: String? = null
     private var songsSinceMix = 0
     private var test = false
+    private var isRestored = false
+    private var saving: Job? = null
 
     fun planFor(voiceId: String?): Plan? = plans.firstOrNull { it.voice.id == voiceId && !it.failed }
 
@@ -174,7 +184,98 @@ internal class DjAcapellaPlanner(
 
     fun mixPlayed(voiceId: String?) {
         planFor(voiceId)?.wasPlayed = true
+        save()
     }
+
+    /** Brings back what was planned before the app was closed. Call before the first [songStarted]. */
+    suspend fun restore() {
+        if (isRestored) return
+        val saved = store.load()
+        val songs = queue().associateBy { it.id }
+        val restored =
+            saved?.plans.orEmpty().mapNotNull { plan ->
+                val voice = songs[plan.voiceId] ?: return@mapNotNull null
+                val base = songs[plan.baseId] ?: return@mapNotNull null
+                restore(plan, voice, base)
+            }
+        // Loading takes a moment, in which another song may have started and called this again.
+        if (isRestored) return
+        isRestored = true
+        if (saved == null) return
+        currentId = saved.songId
+        songsSinceMix = saved.songsSinceMix
+        plans += restored
+        DjDiagnostics.log {
+            "acapella plan: ${restored.size} of ${saved.plans.size} mixes brought back from before the restart, " +
+                "${restored.count { it.prepared != null }} ready"
+        }
+    }
+
+    private suspend fun restore(
+        saved: SavedAcapellas.Plan,
+        voice: SongItem,
+        base: SongItem,
+    ): Plan {
+        val lines = saved.baseLines.map { DjLyricLine(it.startMs, it.endMs, "") }
+        val phrase = DjLyricLine(saved.phrase.startMs, saved.phrase.endMs, "")
+        val plan = Plan(voice, base, phrase, saved.dropMs, lines, saved.reason)
+        plan.tries = saved.tries
+        val mix = saved.mix ?: return plan
+        // Without its clips the mix is prepared again, which only asks for what is missing.
+        val voiceClip = separator.kept(mix.voiceClip, VOICE_KINDS) ?: return plan
+        val incomingClip = mix.incomingClip?.let { separator.kept(it, INCOMING_KINDS) ?: return plan }
+        plan.settle(
+            Prepared(
+                outgoingId = mix.outgoingId,
+                incomingId = mix.incomingId,
+                outgoing = mix.outgoing,
+                incoming = mix.incoming,
+                shift = mix.shift,
+                voice = voiceClip,
+                incomingClip = incomingClip,
+                incomingFromMs = mix.incomingFromMs,
+                incomingUntilMs = mix.incomingUntilMs,
+                baseLines = lines,
+                phraseEndMs = phrase.endMs.toDouble(),
+                dropMs = mix.dropMs,
+            ),
+        )
+        return plan
+    }
+
+    // A mix that has played is not brought back.
+    private fun save() {
+        val kept = plans.filter { !it.failed && !it.wasPlayed }.map(::saved)
+        val state = SavedAcapellas(System.currentTimeMillis(), currentId, songsSinceMix, kept).takeIf { kept.isNotEmpty() }
+        saving?.cancel()
+        saving = scope.launch { store.save(state) }
+    }
+
+    private fun saved(plan: Plan) =
+        SavedAcapellas.Plan(
+            voiceId = plan.voice.id,
+            baseId = plan.base.id,
+            phrase = SavedAcapellas.Line(plan.phrase.startMs, plan.phrase.endMs),
+            dropMs = plan.dropMs,
+            baseLines = plan.baseLines.map { SavedAcapellas.Line(it.startMs, it.endMs) },
+            reason = plan.reason,
+            tries = plan.tries,
+            mix =
+                plan.prepared?.let {
+                    SavedAcapellas.Mix(
+                        outgoingId = it.outgoingId,
+                        incomingId = it.incomingId,
+                        outgoing = it.outgoing,
+                        incoming = it.incoming,
+                        shift = it.shift,
+                        voiceClip = it.voice.name,
+                        incomingClip = it.incomingClip?.name,
+                        incomingFromMs = it.incomingFromMs,
+                        incomingUntilMs = it.incomingUntilMs,
+                        dropMs = it.dropMs,
+                    )
+                },
+        )
 
     /**
      * Call when a song starts. A plan lasts as long as both of its songs are still to come, also when the same playlist is
@@ -191,8 +292,11 @@ internal class DjAcapellaPlanner(
             consideredIds = emptySet()
             failedVoiceIds.clear()
             askedDuringId = null
-            currentId = null
-            songsSinceMix = 0
+            // The first queue of a new process is the one that the restored plans were made for.
+            if (plannedQueueId != null) {
+                currentId = null
+                songsSinceMix = 0
+            }
             plannedQueueId = queueId
         }
         val songs = queue()
@@ -214,6 +318,7 @@ internal class DjAcapellaPlanner(
             }
             if (plan === preparing) job?.cancel()
         }
+        save()
         if (job?.isActive != true) job = scope.launch { prepareMixes() }
     }
 
@@ -244,6 +349,7 @@ internal class DjAcapellaPlanner(
                         break
                     } finally {
                         preparing = null
+                        save()
                     }
                 }
                 plans.filter { it.failed }.forEach {
@@ -286,7 +392,9 @@ internal class DjAcapellaPlanner(
     // Planning takes a while, in which a song may have become the next one.
     private fun add(plan: Plan) {
         val songs = queue().map { it.id }
-        if (songs.indexOf(plan.voice.id) >= 2 && songs.indexOf(plan.base.id) >= 2) plans += plan
+        if (songs.indexOf(plan.voice.id) < 2 || songs.indexOf(plan.base.id) < 2) return
+        plans += plan
+        save()
     }
 
     private suspend fun planByLyrics() {
@@ -393,8 +501,8 @@ internal class DjAcapellaPlanner(
         val baseUntilMs = mix.inDropMs + CLIP_MARGIN_MS
         val requests =
             listOfNotNull(
-                clip(voiceResource, mix.outStartMs - barMs, mix.outDropMs + barMs, DjStemKind.VOCALS),
-                clip(baseResource, baseFromMs, baseUntilMs, DjStemKind.VOCALS, DjStemKind.INSTRUMENTAL)
+                clip(voiceResource, mix.outStartMs - barMs, mix.outDropMs + barMs, VOICE_KINDS),
+                clip(baseResource, baseFromMs, baseUntilMs, INCOMING_KINDS)
                     .takeIf { plan.baseLines.isEmpty() || place.incomingSings },
             )
         DjDiagnostics.log {
@@ -413,7 +521,9 @@ internal class DjAcapellaPlanner(
                 shift = shift,
                 voice = clips.first(),
                 incomingClip = clips.getOrNull(1),
-                incomingLines = DjVoiceActivity.of(baseFromMs, baseUntilMs, plan.baseLines),
+                incomingFromMs = baseFromMs,
+                incomingUntilMs = baseUntilMs,
+                baseLines = plan.baseLines,
                 phraseEndMs = plan.phrase.endMs.toDouble(),
                 dropMs = mix.inDropMs,
             )
@@ -427,10 +537,10 @@ internal class DjAcapellaPlanner(
         resource: PlaybackResource,
         fromMs: Double,
         untilMs: Double,
-        vararg kinds: DjStemKind,
+        kinds: Set<DjStemKind>,
     ): DjClipRequest {
         val startMs = minOf(fromMs, untilMs - SHORTEST_CLIP_MS).toLong().coerceAtLeast(0L)
-        return DjClipRequest(resource.videoId, startMs, untilMs.toLong() - startMs, kinds.toSet()) { open(resource) }
+        return DjClipRequest(resource.videoId, startMs, untilMs.toLong() - startMs, kinds) { open(resource) }
     }
 
     private suspend fun timedLines(song: SongItem): List<DjLyricLine> {
@@ -474,6 +584,9 @@ internal class DjAcapellaPlanner(
         const val BASE_BEFORE_DROP_MS = 34_000L
         const val CLIP_MARGIN_MS = 1_000.0
         const val SHORTEST_CLIP_MS = 9_000L
+
+        val VOICE_KINDS = setOf(DjStemKind.VOCALS)
+        val INCOMING_KINDS = setOf(DjStemKind.VOCALS, DjStemKind.INSTRUMENTAL)
 
         const val UNREADABLE = "the server's audio could not be read, it must be 16-bit FLAC"
     }
