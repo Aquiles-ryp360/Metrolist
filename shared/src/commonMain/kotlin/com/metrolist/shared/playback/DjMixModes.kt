@@ -285,7 +285,11 @@ fun DjTimedMix.withIntro(earliestStartMs: Double): DjTimedMix {
  * bass take over from the outgoing ones in one go. That moment is the drop of the mix. It goes on a bar of [incoming] near
  * the middle of the blend, on a beat if the bars are not certain, and earlier if the music of [outgoing] ends before.
  *
- * Both positions are those heard right now, as the blend begins. Without a beat the layers follow each other gradually.
+ * Tracks that keep different tempos, because nothing could match them, are layered only for a bar on each side of the drop:
+ * two drummers out of step cannot be mixed, only relieved.
+ *
+ * Both positions are those heard right now, as the blend begins. [dropMs] is the place in [incoming] to drop, if it was already chosen. Without a beat the layers follow
+ * each other gradually.
  */
 fun layeredBlend(
     outgoing: DjTrackAnalysis?,
@@ -294,13 +298,17 @@ fun layeredBlend(
     inPositionMs: Double,
     durationMs: Double,
     speed: Float,
+    dropMs: Double? = null,
 ): DjTimedMix {
     val grid = incoming?.grid?.takeIf { it.confidence >= SURE_BEAT }
     val beatMs = (grid?.beatMs ?: UNKNOWN_BEAT_MS) / speed
     val musicLeftMs = outgoing?.musicEndMs()?.minus(outPositionMs) ?: Double.POSITIVE_INFINITY
     val wishMs = minOf(durationMs * SWAP_AT, musicLeftMs).coerceAtLeast(durationMs * EARLIEST_SWAP_AT)
     var swapMs = wishMs
-    if (grid != null) {
+    val chosenMs = dropMs?.let { (it - inPositionMs) / speed }
+    if (grid != null && chosenMs != null && chosenMs in 0.0..durationMs) {
+        swapMs = chosenMs
+    } else if (grid != null) {
         val steps = if (grid.downbeatConfidence >= SURE_DOWNBEAT) listOf(DJ_BEATS_PER_BAR, 1) else listOf(1)
         swapMs =
             steps.firstNotNullOfOrNull { beats ->
@@ -310,7 +318,10 @@ fun layeredBlend(
                     .takeIf { it >= minOf(beatMs, wishMs) && it <= maxOf(durationMs * LATEST_SWAP_AT, wishMs + beatMs / 2) }
             } ?: wishMs
     }
-    val layerBeats = (swapMs / beatMs).roundToInt().coerceAtLeast(1)
+    val outBpm = outgoing?.grid?.takeIf { it.confidence >= SURE_BEAT }?.bpm
+    val outOfStep = grid != null && outBpm != null && beatmatchSpeed(outBpm, grid.bpm * speed, SAME_TEMPO) == null
+    val longestBeats = if (outOfStep) DJ_BEATS_PER_BAR else Int.MAX_VALUE
+    val layerBeats = (swapMs / beatMs).roundToInt().coerceIn(1, longestBeats)
     return DjTimedMix(
         mode = DjMixMode.BLEND,
         outDropMs = outPositionMs + swapMs,
@@ -319,7 +330,7 @@ fun layeredBlend(
         beatMs = beatMs,
         layerBeats = layerBeats,
         buildBeats = (layerBeats / 2).coerceAtLeast(1),
-        tailBeats = ((durationMs - swapMs) / beatMs).toInt().coerceAtLeast(1),
+        tailBeats = ((durationMs - swapMs) / beatMs).toInt().coerceIn(1, longestBeats),
         onBeat = grid != null,
     )
 }
@@ -451,6 +462,7 @@ private const val SWAP_AT = 0.55
 private const val EARLIEST_SWAP_AT = 0.2
 private const val LATEST_SWAP_AT = 0.8
 private const val UNKNOWN_BEAT_MS = 500.0
+private const val SAME_TEMPO = 0.01f
 private const val MAX_LAYER_MS = 21_000.0
 private const val SURE_BEAT = 0.6f
 private const val SURE_DOWNBEAT = 0.2f

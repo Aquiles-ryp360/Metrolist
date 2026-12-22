@@ -59,6 +59,7 @@ import com.metrolist.shared.playback.playbackCrossfadeDurationMs
 import com.metrolist.shared.playback.playbackCrossfadeGains
 import com.metrolist.shared.playback.playbackCrossfadeProgress
 import com.metrolist.shared.playback.songsShareAlbum
+import com.metrolist.shared.playback.withIntro
 import com.metrolist.shared.repository.LyricsRepository
 import com.metrolist.shared.settings.BlockedContent
 import com.metrolist.shared.settings.Settings
@@ -1432,9 +1433,8 @@ internal class AndroidQueueTransitions(
                     crossfadeJob = null
                     return@launch
                 }
-                if (modeCurrent && timedMix == null && Settings.shared.djModeEnabled) {
-                    alignIncomingDownbeat()
-                }
+                val alignedDropMs =
+                    if (modeCurrent && timedMix == null && Settings.shared.djModeEnabled) alignIncomingDownbeat() else null
                 val started = modeCurrent && if (timedMix == null) player.startNextPlayback() else true
                 if (!started) {
                     val advanceAfterAbort = crossfadeCompletionGuard.takeConsumedCompletion()
@@ -1470,10 +1470,7 @@ internal class AndroidQueueTransitions(
                     if (mix != null) {
                         minOf(endPositionMs, mix.outEndMs.roundToLong())
                     } else if (Settings.shared.djModeEnabled) {
-                        // The brain may shorten the blend (never lengthen past the user's setting).
-                        val userBlendSec = Settings.shared.djBlendDuration
-                        val blendSec = djTransitionPlan?.blendSeconds?.toFloat()?.coerceIn(0f, userBlendSec) ?: userBlendSec
-                        minOf(endPositionMs, startPositionMs + (blendSec * 1000f).toLong())
+                        minOf(endPositionMs, startPositionMs + djBlendMs())
                     } else {
                         endPositionMs
                     }
@@ -1488,13 +1485,16 @@ internal class AndroidQueueTransitions(
                             inPositionMs = player.nextPlaybackPositionMs.toDouble(),
                             durationMs = (blendEndPositionMs - startPositionMs).toDouble(),
                             speed = djAppliedBeatmatchSpeed ?: 1f,
+                            dropMs = alignedDropMs,
                         )
                     } else {
                         null
                     }
+                if (blend != null && alignedDropMs != null) learnStartLatency(blend)
                 blend?.let {
                     DjDiagnostics.log {
-                        "blend layers: hats now, snare and melody ${it.buildBeats} beats before the drop, " +
+                        "blend layers: hats ${it.layerBeats} beats before the drop, snare and melody ${it.buildBeats}, " +
+                            "gone ${it.tailBeats} after, " +
                             "kick and bass at ${it.outDropMs.roundToLong()}ms (next track ${it.inDropMs.roundToLong()}ms), " +
                             if (it.onBeat) "on the beat" else "gradually, no sure beat"
                     }
@@ -1733,33 +1733,61 @@ internal class AndroidQueueTransitions(
             }
     }
 
-    // DJ beat alignment (Phase A4): hold the incoming track back by up to one beat so its first downbeat lands
-    // on the outgoing track's beat grid, instead of entering at an arbitrary point. Uses the phases measured
-    // during preload; skips silently when the beats are not confident enough to trust.
-    private suspend fun alignIncomingDownbeat() {
+    // The brain may shorten the blend (never lengthen past the user's setting).
+    private fun djBlendMs(): Long {
+        val userBlendSec = Settings.shared.djBlendDuration
+        val blendSec = djTransitionPlan?.blendSeconds?.toFloat()?.coerceIn(0f, userBlendSec) ?: userBlendSec
+        return (blendSec * 1000f).toLong()
+    }
+
+    // DJ beat alignment (Phase A4): hold the incoming track back by up to one beat so that the bar where its kick takes
+    // over lands on the outgoing track's beat grid, instead of at an arbitrary point. At that bar and not at the start,
+    // because tracks whose tempos were not matched have drifted apart by then. Uses the phases measured during preload;
+    // skips silently when the beats are not confident enough to trust. Returns the position of that bar.
+    private suspend fun alignIncomingDownbeat(): Double? {
         awaitDjAnalysis()
-        val outgoing = djOutgoingAnalysis ?: return
-        val incoming = djIncomingAnalysis ?: return
-        val outPhase = outgoing.tempo ?: return
-        val inPhase = incoming.tempo ?: return
-        if (outPhase.confidence < DJ_BEAT_CONFIDENCE || inPhase.confidence < DJ_BEAT_CONFIDENCE) {
-            return
-        }
-        if (outPhase.bpm <= 0f) return
+        val outgoing = djOutgoingAnalysis ?: return null
+        val incoming = djIncomingAnalysis ?: return null
+        val outPhase = outgoing.tempo ?: return null
+        val inPhase = incoming.tempo ?: return null
+        if (outPhase.confidence < DJ_BEAT_CONFIDENCE || inPhase.confidence < DJ_BEAT_CONFIDENCE) return null
+        if (outPhase.bpm <= 0f) return null
+        val speed = djAppliedBeatmatchSpeed ?: 1f
+        val positionMs = player.getRealtimePositionMs()
+        val blend =
+            layeredBlend(
+                outgoing = outgoing,
+                incoming = incoming,
+                outPositionMs = positionMs.toDouble(),
+                inPositionMs = 0.0,
+                durationMs = minOf(djBlendMs(), player.duration.value - positionMs).coerceAtLeast(1L).toDouble(),
+                speed = speed,
+            )
+        if (!blend.onBeat) return null
         val periodMs = 60_000f / outPhase.bpm
         val alignMs =
             beatAlignDelayMs(
                 outgoingWindowStartMs = outgoing.startMs.toFloat(),
                 outgoingBeatPhaseMs = outPhase.beatPhaseMs,
-                outgoingPositionMs = player.getRealtimePositionMs().toFloat(),
-                incomingBeatPhaseMs = incoming.startMs.toFloat() + inPhase.beatPhaseMs,
-                incomingSpeed = djAppliedBeatmatchSpeed ?: 1f,
+                // The incoming track is only heard some time after it is told to start.
+                outgoingPositionMs = positionMs.toFloat() + djStartLatencyMs.toFloat(),
+                incomingBeatPhaseMs = blend.inDropMs.toFloat(),
+                incomingSpeed = speed,
                 periodMs = periodMs,
             )
         if (alignMs != null && alignMs.isFinite() && alignMs >= 1f && alignMs < periodMs) {
             DjDiagnostics.log { "downbeat align: holding incoming ${alignMs.toLong()}ms" }
             delay(alignMs.toLong())
         }
+        return blend.inDropMs
+    }
+
+    // What remains between the drop and the outgoing beat comes from how long the start really took, so the next one is closer.
+    private fun learnStartLatency(blend: DjTimedMix) {
+        val beat = djOutgoingAnalysis?.grid ?: return
+        val lateMs = (blend.outDropMs - beat.firstDownbeatMs + beat.beatMs / 2).mod(beat.beatMs) - beat.beatMs / 2
+        DjDiagnostics.log { "blend sync: the drop is ${lateMs.roundToInt()}ms behind the outgoing beat" }
+        djStartLatencyMs = (djStartLatencyMs + lateMs / 2).coerceIn(0.0, DJ_MAX_START_LATENCY_MS)
     }
 
     // Always decodes on the IO dispatcher: MediaCodec probing is heavy and must never run on the caller's
