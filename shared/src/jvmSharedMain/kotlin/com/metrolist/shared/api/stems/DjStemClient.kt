@@ -55,7 +55,7 @@ enum class DjStemJobState {
 
 /**
  * Talks to a server that separates the voice of a song from its music. The user gives its [address] and [key]; docs/dj-stems.md
- * describes what it must answer. Requests are never repeated here: a mix that misses its moment is simply not played.
+ * describes what it must answer. Requests are never repeated here; that is up to the caller.
  *
  * A server at home usually has no certificate, so plain HTTP is accepted, but only to an address inside the local network
  * or a Tailscale one. It goes through an engine of its own, so the ban on plain HTTP stays in force for the rest of the app.
@@ -244,8 +244,8 @@ class DjStemClient(
     private fun JsonObject.text(name: String): String? = runCatching { this[name]?.jsonPrimitive?.contentOrNull }.getOrNull()
 
     private companion object {
-        const val CHECK_TIMEOUT_MS = 4_000L
-        const val TRANSFER_TIMEOUT_MS = 60_000L
+        const val CHECK_TIMEOUT_MS = 10_000L
+        const val TRANSFER_TIMEOUT_MS = 120_000L
         const val NO_JOB = "none"
         const val MAX_JSON_BYTES = 64 * 1024
         const val MAX_STEM_BYTES = 32 * 1024 * 1024

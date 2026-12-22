@@ -71,8 +71,8 @@ internal class DjClipRequest(
 }
 
 /**
- * Gets songs separated by the user's server ahead of a mix, and keeps the results. Nothing is asked twice: a server that
- * does not answer is left alone for a while and a clip that failed is not sent again in this session.
+ * Gets songs separated by the user's server ahead of a mix, and keeps the results. It waits out short network failures; a
+ * clip that the server or the decoder cannot handle is not sent again in this session.
  */
 internal class DjStemSeparator(
     context: Context,
@@ -81,22 +81,14 @@ internal class DjStemSeparator(
 ) {
     private val root = File(context.cacheDir, "dj-stems")
     private val failed = HashSet<String>()
-    private var restUntil = 0L
-    private var restingAddress = ""
 
-    /** Whether asking for a separation has a chance now. Cheap enough to call before every transition. */
+    /** Whether asking for a separation has a chance now. */
     suspend fun isAvailable(): Boolean {
         val settings = Settings.shared
         if (!settings.djStemsEnabled || settings.djStemsServerUrl.isBlank()) return false
-        if (settings.djStemsServerUrl == restingAddress && SystemClock.elapsedRealtime() < restUntil) {
-            DjDiagnostics.log { "stems: server left alone after its last failure" }
-            return false
-        }
         val status = client.check()
         if (status !is DjStemServerStatus.Ready) {
             DjDiagnostics.log { "stems: server not usable, $status" }
-            restingAddress = settings.djStemsServerUrl
-            restUntil = SystemClock.elapsedRealtime() + REST_AFTER_FAILURE_MS
             return false
         }
         DjDiagnostics.log { "stems: server ready, model=${status.model} device=${status.device}" }
@@ -104,16 +96,10 @@ internal class DjStemSeparator(
         return true
     }
 
-    /** How long separating what is not kept yet should take, going by the last clips this server did. */
-    suspend fun expectedMs(requests: List<DjClipRequest>): Long =
-        withContext(Dispatchers.IO) { expectedMs(requests.filter { cached(it) == null }.sumOf { it.windowMs }) }
-
-    fun expectedMs(audioMs: Long): Long {
-        val pace = runCatching { File(root, PACE_FILE).readText().toDouble() }.getOrDefault(UNKNOWN_PACE)
-        return (audioMs * pace).toLong()
-    }
-
-    /** Separates every clip, or none: null when one fails or [keepWaiting] says that it would come too late. */
+    /**
+     * Separates every clip, or none: null when one can never be had or [keepWaiting] says that nobody wants it any more. Throws
+     * an [IOException] when the server could not be reached for a while; what was finished by then is kept for the next try.
+     */
     suspend fun separate(
         requests: List<DjClipRequest>,
         keepWaiting: suspend () -> Boolean,
@@ -133,10 +119,10 @@ internal class DjStemSeparator(
                 for (request in missing) {
                     current = request
                     val cutAt = SystemClock.elapsedRealtime()
-                    val clip = probeMutex.withLock { cut(request) } ?: throw IOException("the song could not be decoded")
+                    val clip = probeMutex.withLock { cut(request) } ?: throw UnusableClip("the song could not be decoded")
                     ensureActive()
                     val sentAt = SystemClock.elapsedRealtime()
-                    jobs[request] = client.separate(clip.wav)
+                    jobs[request] = patiently(UPLOAD_TRIES) { client.separate(clip.wav) }
                     if (serverFreeAt == 0L) serverFreeAt = SystemClock.elapsedRealtime()
                     File(directory(request).apply { mkdirs() }, CLIP_FILE).writeText("${clip.startMs} ${clip.sampleRate}")
                     DjDiagnostics.log {
@@ -147,20 +133,12 @@ internal class DjStemSeparator(
                 for (request in missing) {
                     current = request
                     val id = jobs.getValue(request)
-                    var misses = 0
                     while (true) {
-                        // A job can take many minutes, in which the Wi-Fi may drop for a moment.
-                        val state =
-                            try {
-                                client.state(id).also { misses = 0 }
-                            } catch (error: IOException) {
-                                if (++misses > MAX_MISSED_POLLS) throw error
-                                null
-                            }
+                        val state = patiently(POLL_TRIES) { client.state(id) }
                         if (state == DjStemJobState.DONE) break
-                        if (state == DjStemJobState.FAILED) throw IOException("the server reported an error")
+                        if (state == DjStemJobState.FAILED) throw UnusableClip("the server reported an error")
                         if (!keepWaiting()) {
-                            DjDiagnostics.log { "stems: given up, too late after ${SystemClock.elapsedRealtime() - startedAt}ms" }
+                            DjDiagnostics.log { "stems: no longer wanted after ${SystemClock.elapsedRealtime() - startedAt}ms" }
                             return@withContext null
                         }
                         delay(if (SystemClock.elapsedRealtime() - startedAt < QUICK_POLLS_MS) POLL_MS else SLOW_POLL_MS)
@@ -168,11 +146,10 @@ internal class DjStemSeparator(
                     val doneAt = SystemClock.elapsedRealtime()
                     val pace = (doneAt - serverFreeAt).toDouble() / request.windowMs
                     serverFreeAt = doneAt
-                    File(root, PACE_FILE).writeText("$pace")
                     for (kind in request.kinds) {
                         val file = File(directory(request), kind.fileName)
                         val partial = File(directory(request), "${kind.fileName}.part")
-                        partial.writeBytes(client.download(id, kind))
+                        partial.writeBytes(patiently(UPLOAD_TRIES) { client.download(id, kind) })
                         if (!partial.renameTo(file)) throw IOException("the stem could not be saved")
                     }
                     DjDiagnostics.log {
@@ -181,9 +158,12 @@ internal class DjStemSeparator(
                     }
                 }
                 trim(keep = requests)
-                requests.map { cached(it) ?: throw IOException("a stem is missing") }
+                requests.map { cached(it) ?: throw UnusableClip("a stem is missing") }
             } catch (error: CancellationException) {
                 DjDiagnostics.log { "stems: cancelled after ${SystemClock.elapsedRealtime() - startedAt}ms" }
+                throw error
+            } catch (error: IOException) {
+                DjDiagnostics.log { "stems: ${current?.name} not done, ${client.describe(error)}" }
                 throw error
             } catch (error: Exception) {
                 DjDiagnostics.log { "stems: ${current?.name} failed, ${client.describe(error)}" }
@@ -198,6 +178,26 @@ internal class DjStemSeparator(
                 }
             }
         }
+
+    private class UnusableClip(
+        message: String,
+    ) : Exception(message)
+
+    // A job takes minutes, in which a phone changes network or loses it for a moment.
+    private suspend fun <T> patiently(
+        tries: Int,
+        request: suspend () -> T,
+    ): T {
+        repeat(tries - 1) {
+            try {
+                return request()
+            } catch (error: IOException) {
+                DjDiagnostics.log { "stems: trying again, ${client.describe(error)}" }
+                delay(SLOW_POLL_MS)
+            }
+        }
+        return request()
+    }
 
     private class Clip(
         val startMs: Double,
@@ -276,17 +276,12 @@ internal class DjStemSeparator(
         const val MODEL_FILE = "model.txt"
         const val WAV_HEADER_BYTES = 44
         const val MIN_CLIP_SECONDS = 8
-        const val PACE_FILE = "pace.txt"
         const val POLL_MS = 1_000L
         const val SLOW_POLL_MS = 5_000L
         const val QUICK_POLLS_MS = 30_000L
-        const val MAX_MISSED_POLLS = 12
-
-        // Times the length of the audio, for a home computer without a graphics card and a heavy model. It only counts until
-        // the first clip is done; a guess that is too high costs a mix in the first songs, one too low minutes of work.
-        const val UNKNOWN_PACE = 12.0
+        const val UPLOAD_TRIES = 3
+        const val POLL_TRIES = 12
         const val CLEANUP_TIMEOUT_MS = 5_000L
-        const val REST_AFTER_FAILURE_MS = 3 * 60_000L
         const val MAX_KEPT_BYTES = 200L * 1024 * 1024
     }
 }

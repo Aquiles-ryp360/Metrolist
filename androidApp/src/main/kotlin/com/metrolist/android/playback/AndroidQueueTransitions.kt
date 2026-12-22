@@ -237,8 +237,6 @@ internal class AndroidQueueTransitions(
     private var djOutgoingAnalysis: DjTrackAnalysis? = null
     private var djIncomingAnalysis: DjTrackAnalysis? = null
 
-    // Start and length of the stretch the outgoing analysis covers.
-    private var djOutgoingWindow = 0L to 0L
     private val djOutgoingEndPhase: TempoEstimate? get() = djOutgoingAnalysis?.tempo
     private val djIncomingStartPhase: TempoEstimate? get() = djIncomingAnalysis?.tempo
 
@@ -282,7 +280,7 @@ internal class AndroidQueueTransitions(
             lyrics = { djLyricsRepository },
             credentials = { Settings.shared.djAiCredentials() },
             queue = { player.queueState.value.let { state -> state.entries.drop(state.currentIndex.coerceAtLeast(0)).map { it.song } } },
-            positionMs = { player.getRealtimePositionMs() },
+            isPlaying = { player.isPlaying.value },
             fetch = { fetchPlaybackResource(it, false, false) },
             analyze = { resource, startMs, windowMs -> analyzeTrack(resource, startMs, windowMs) },
             open = { MediaCodecPcmProbe.open(context, it, GlobalYouTube.client) },
@@ -363,10 +361,7 @@ internal class AndroidQueueTransitions(
                     if (!Settings.shared.djModeEnabled || resource == null) return@collectLatest
                     if (Settings.shared.djStemsEnabled) {
                         djAcapellaPlanner.songStarted(queue.queueSessionId, test = forcedMixMode() == DjMixMode.ACAPELLA)
-                        djAcapellaPlanner.planFor(song?.id)?.let { plan ->
-                            moveToNextSlot(plan.base.id)
-                            return@collectLatest
-                        }
+                        if (placePlannedSongs()) return@collectLatest
                     }
                     orderUpcomingSet(resource, song)
                 }
@@ -934,7 +929,6 @@ internal class AndroidQueueTransitions(
         val windowMs = if (testMode) DJ_TEST_WINDOW_MS else DJ_ANALYSIS_WINDOW_MS
         val windowStart =
             if (testMode) DJ_TEST_WINDOW_START_MS else (durationMs - DJ_ANALYSIS_WINDOW_MS).coerceAtLeast(0L)
-        djOutgoingWindow = windowStart to windowMs
         djPhaseJob =
             scope.launch {
                 val startedAt = SystemClock.elapsedRealtime()
@@ -980,10 +974,8 @@ internal class AndroidQueueTransitions(
         val forced = forcedMixMode()
         if ((forced == null || forced == DjMixMode.ACAPELLA) && playPlannedAcapella(unchecked = forced != null)) return
         if (forced == DjMixMode.ACAPELLA) {
-            val options = timedMixOptions(unchecked = true)
+            scheduleTimedMix(null, "forced for testing ($forced), none is ready for these songs", timedMixOptions(unchecked = true))
             computeDjTransitionPlan(emptyList())
-            val ready = options.acapellaShift != null && djStemSeparator.isAvailable()
-            scheduleTimedMix(if (ready) prepareAcapella(options) else null, "forced for testing ($forced)", options)
             return
         }
         if (forced != null) {
@@ -1063,40 +1055,6 @@ internal class AndroidQueueTransitions(
         }
     }
 
-    // For testing: has both songs separated while the current one already plays, which needs a fast server. Null leaves the
-    // plain blend, for any reason: a server that is slow, off or fails, no voice, or no phrase left to sing.
-    private suspend fun prepareAcapella(options: DjMixOptions): DjTimedMix? {
-        val outgoing = djOutgoingAnalysis ?: return null
-        val incoming = djIncomingAnalysis ?: return null
-        val outgoingResource = player.currentPlaybackResource.value ?: return null
-        val incomingResource = nextTrackPreloadResource ?: return null
-        val (outgoingStartMs, outgoingWindowMs) = djOutgoingWindow
-        val requests =
-            listOf(
-                clipRequest(outgoingResource, outgoingStartMs, outgoingWindowMs, DjStemKind.VOCALS),
-                clipRequest(incomingResource, 0L, DJ_ANALYSIS_WINDOW_MS, DjStemKind.VOCALS, DjStemKind.INSTRUMENTAL),
-            )
-        if (player.getRealtimePositionMs() + djStemSeparator.expectedMs(requests) > outgoing.endMs) {
-            DjDiagnostics.log { "acapella given up: the server is too slow to start now" }
-            return null
-        }
-        djSeparating = true
-        try {
-            val clips =
-                djStemSeparator.separate(
-                    requests,
-                    keepWaiting = {
-                        withContext(Dispatchers.Main.immediate) {
-                            player.getRealtimePositionMs() + ACAPELLA_LEAD_MS + DJ_MIN_PHRASE_MS < outgoing.endMs
-                        }
-                    },
-                ) ?: return null
-            return placeStems(outgoing, incoming, clips[0], clips[1], null, options.acapellaShift ?: 0, unchecked = true)
-        } finally {
-            djSeparating = false
-        }
-    }
-
     // Looks for the phrase only now, because where the voice really is decides where the mix goes. Without an [incomingClip]
     // the next song plays as it is and [incomingLines] tell where it sings.
     private suspend fun placeStems(
@@ -1104,11 +1062,11 @@ internal class AndroidQueueTransitions(
         incoming: DjTrackAnalysis,
         voiceClip: DjSeparatedClip,
         incomingClip: DjSeparatedClip?,
-        incomingLines: DjVoiceActivity?,
+        incomingLines: DjVoiceActivity,
         shift: Int,
         unchecked: Boolean,
-        phraseEndMs: Double? = null,
-        dropMs: Double? = null,
+        phraseEndMs: Double,
+        dropMs: Double,
     ): DjTimedMix? {
         val voice = voiceClip.load(DjStemKind.VOCALS)
         val incomingVoice = incomingClip?.load(DjStemKind.VOCALS)
@@ -1120,10 +1078,7 @@ internal class AndroidQueueTransitions(
         val (mix, stems) =
             withContext(Dispatchers.Default) {
                 val sung = DjVoiceActivity.of(voice, outgoing.harmony.peakLevel)
-                val incomingSung =
-                    incomingVoice?.let { DjVoiceActivity.of(it, incoming.harmony.peakLevel) }
-                        ?: incomingLines
-                        ?: return@withContext null
+                val incomingSung = incomingVoice?.let { DjVoiceActivity.of(it, incoming.harmony.peakLevel) } ?: incomingLines
                 if (!sung.hasVoice) {
                     DjDiagnostics.log { "acapella given up: nobody sings in this part of the song" }
                     return@withContext null
@@ -1157,15 +1112,6 @@ internal class AndroidQueueTransitions(
             } ?: return null
         djMixStems = stems
         return mix
-    }
-
-    private fun clipRequest(
-        resource: PlaybackResource,
-        startMs: Long,
-        windowMs: Long,
-        vararg kinds: DjStemKind,
-    ) = DjClipRequest(resource.videoId, startMs, windowMs, kinds.toSet()) {
-        MediaCodecPcmProbe.open(context, resource, GlobalYouTube.client)
     }
 
     // Why no timed mix can play now, or null. [allowRepeat] lifts the rule that two special ones never follow each other.
@@ -1321,8 +1267,12 @@ internal class AndroidQueueTransitions(
                         mix.outgoingSwap(stems.voice),
                     ) -> "the voice came too late or does not match the track's audio"
 
-                    else -> return mix
+                    else -> null
                 }
+            if (problem == null) {
+                djAcapellaPlanner.mixPlayed(player.currentSong.value?.id)
+                return mix
+            }
             DjDiagnostics.log { "ACAPELLA reduced to DROP: $problem" }
             return mix.withoutLayer()
         }
@@ -1859,8 +1809,8 @@ internal class AndroidQueueTransitions(
         val upcoming =
             snapshot.entries
                 .drop(snapshot.currentIndex + 1)
+                .filterNot { isHeldForAcapella(it.song.id) }
                 .take(DJ_NEXT_CANDIDATE_WINDOW)
-                .filterNot { Settings.shared.djStemsEnabled && djAcapellaPlanner.isPlanned(it.song.id) }
         if (upcoming.size < 2) return
         var probed = 0
         var bestSongId: String? = null
@@ -1885,6 +1835,8 @@ internal class AndroidQueueTransitions(
                 bestInKey = inKey
             }
         }
+        // The search takes seconds, in which a mix may have been planned with the song it found.
+        if (bestSongId != null && isHeldForAcapella(bestSongId)) return
         if (bestSongId != null) {
             DjDiagnostics.log {
                 "set order: moved $bestSongId next by tempo (current $currentBpm BPM, distance $bestDistance, in key=$bestInKey)"
@@ -1914,11 +1866,38 @@ internal class AndroidQueueTransitions(
                     }
                 val chosenId = withContext(Dispatchers.IO) { djAiSetOracle.chooseNextTrack(current, candidates, credentials) }
                 DjDiagnostics.log { "set order: AI picked ${chosenId ?: "nothing"} among ${candidates.size}" }
-                if (chosenId != null) {
+                if (chosenId != null && !isHeldForAcapella(chosenId)) {
                     moveToNextSlot(chosenId)
                 }
             }
         }
+    }
+
+    private fun isHeldForAcapella(songId: String) = Settings.shared.djStemsEnabled && djAcapellaPlanner.isPlanned(songId)
+
+    // Gives the songs of the planned acapellas their place, now that a song starts. True when that settles which one is next:
+    // the partner of the current voice, or the voice of a finished mix whose turn has come. Otherwise others play first.
+    private suspend fun placePlannedSongs(): Boolean {
+        while (isCrossfading) delay(CROSSFADE_UPDATE_INTERVAL_MS.milliseconds)
+        djAcapellaPlanner.planFor(player.currentSong.value?.id)?.let { plan ->
+            DjDiagnostics.log { "acapella turn: ${plan.voice.id} is playing, ${plan.base.id} goes next" }
+            moveToNextSlot(plan.base.id)
+            return true
+        }
+        djAcapellaPlanner.dueMix()?.let { plan ->
+            DjDiagnostics.log { "acapella turn: ${plan.voice.id} goes next and ${plan.base.id} after it" }
+            moveToNextSlot(plan.base.id)
+            moveToNextSlot(plan.voice.id)
+            return true
+        }
+        val upcoming = player.queueState.value.let { state -> state.entries.drop(state.currentIndex + 1).map { it.song.id } }
+        if (upcoming.firstOrNull()?.let(::isHeldForAcapella) == true) {
+            upcoming.firstOrNull { !isHeldForAcapella(it) }?.let { other ->
+                DjDiagnostics.log { "acapella turn: ${upcoming.first()} waits for its mix, $other plays first" }
+                moveToNextSlot(other)
+            }
+        }
+        return false
     }
 
     private fun moveToNextSlot(songId: String) {
@@ -1926,7 +1905,7 @@ internal class AndroidQueueTransitions(
         if (isCrossfading) return
         val latest = player.queueState.value
         val nextSlot = latest.currentIndex + 1
-        val fromIndex = latest.entries.indexOfFirst { it.song.id == songId }
+        val fromIndex = (nextSlot..latest.entries.lastIndex).firstOrNull { latest.entries[it].song.id == songId } ?: return
         if (fromIndex > nextSlot) player.moveQueueItem(fromIndex, nextSlot)
     }
 

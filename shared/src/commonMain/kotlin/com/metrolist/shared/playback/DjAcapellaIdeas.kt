@@ -168,6 +168,28 @@ internal fun parseDjAcapellaIdeas(
         }.take(DJ_MAX_IDEAS)
 }
 
+/**
+ * Whether the next song should start an acapella that is [ready]. Like a DJ who plays other records while the next trick is
+ * being prepared, it lets [songsSinceLast] songs pass first and prefers to keep another mix in reserve. It stops waiting for
+ * the reserve after a while, and when there are no [others] left to play meanwhile. [test] only leaves one song in between.
+ */
+fun isAcapellaDue(
+    songsSinceLast: Int,
+    ready: Int,
+    others: Int,
+    test: Boolean = false,
+): Boolean =
+    when {
+        ready == 0 -> false
+        others == 0 -> true
+        test -> songsSinceLast >= 1
+        ready > 1 -> songsSinceLast >= SONGS_BETWEEN
+        else -> songsSinceLast >= SONGS_WITHOUT_RESERVE
+    }
+
+private const val SONGS_BETWEEN = 3
+private const val SONGS_WITHOUT_RESERVE = 5
+
 // A voice song is heard for a while before it ends on the phrase, and a base song does not lose more than its opening.
 private const val MIN_PHRASE_START_MS = 45_000L
 private const val MAX_DROP_MS = 80_000L

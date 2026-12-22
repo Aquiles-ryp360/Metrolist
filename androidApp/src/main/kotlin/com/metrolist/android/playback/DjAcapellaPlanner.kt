@@ -15,6 +15,7 @@ import com.metrolist.shared.playback.DjTrackAnalysis
 import com.metrolist.shared.playback.DjVoiceActivity
 import com.metrolist.shared.playback.canSingOver
 import com.metrolist.shared.playback.djMixOptions
+import com.metrolist.shared.playback.isAcapellaDue
 import com.metrolist.shared.playback.placeAcapella
 import com.metrolist.shared.repository.LyricsRepository
 import com.metrolist.shared.settings.Settings
@@ -25,11 +26,13 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.IOException
 
 /**
- * Plans acapella mixes several songs ahead, because separating a voice can take a home computer minutes. It measures the
+ * Prepares acapella mixes in the background, because separating a voice can take a home computer minutes. It measures the
  * upcoming songs, lets the AI read the lyrics of those that could sing over each other and pick the phrases, and has only
- * those stretches separated. Everything here is optional: whatever fails or comes late leaves the usual transition.
+ * those stretches separated. The songs of a mix are held back while others play, and [dueMix] says when a finished one gets
+ * its turn. Everything here is optional: without a finished mix the playlist just goes on.
  */
 internal class DjAcapellaPlanner(
     private val scope: CoroutineScope,
@@ -39,8 +42,7 @@ internal class DjAcapellaPlanner(
     private val credentials: () -> DjAiCredentials?,
     /** The current song and those after it, in order. */
     private val queue: () -> List<SongItem>,
-    /** How far the current song is. */
-    private val positionMs: () -> Long,
+    private val isPlaying: () -> Boolean,
     private val fetch: suspend (SongItem) -> PlaybackResource?,
     private val analyze: suspend (PlaybackResource, Long, Long) -> DjTrackAnalysis?,
     private val open: (PlaybackResource) -> MediaCodecPcmProbe?,
@@ -73,6 +75,8 @@ internal class DjAcapellaPlanner(
         var prepared: Prepared? = null
             private set
         val failed: Boolean get() = isSettled && prepared == null
+        var wasPlayed = false
+        var tries = 0
 
         /** Null when it could not be prepared. */
         fun settle(result: Prepared?) {
@@ -84,39 +88,97 @@ internal class DjAcapellaPlanner(
     private val plans = ArrayList<Plan>()
     private var job: Job? = null
     private var consideredIds = emptySet<String>()
+
+    // Voices that could not be prepared. They play like any other song, so that the same pair is not made again.
+    private val failedVoiceIds = HashSet<String>()
+    private var askedDuringId: String? = null
     private var plannedQueueId: Long? = null
+    private var currentId: String? = null
+    private var songsSinceMix = 0
+    private var test = false
 
     fun planFor(voiceId: String?): Plan? = plans.firstOrNull { it.voice.id == voiceId && !it.failed }
 
     /** Whether the song waits for its turn in a plan and should not be moved for other reasons. */
     fun isPlanned(songId: String): Boolean = plans.any { !it.failed && (it.voice.id == songId || it.base.id == songId) }
 
+    /** The mix to play next, now that a song starts, or null while others should play first. */
+    fun dueMix(): Plan? {
+        val ready = plans.filter { it.prepared != null }
+        val others = queue().drop(1).count { !isPlanned(it.id) }
+        val due = isAcapellaDue(songsSinceMix, ready.size, others, test)
+        DjDiagnostics.log {
+            "acapella turn: ${if (due) "now" else "not yet"}, $songsSinceMix songs since the last one, ${ready.size} mixes ready, " +
+                "${plans.count { !it.isSettled }} being prepared"
+        }
+        return ready.firstOrNull()?.takeIf { due }
+    }
+
+    fun mixPlayed(voiceId: String?) {
+        planFor(voiceId)?.wasPlayed = true
+    }
+
     /**
      * Call when a song starts. The plans last as long as [queueId], the playlist or queue being played: another one drops
-     * them, which also cancels their jobs on the server. [test] prepares every pair of neighbours without asking the AI.
+     * them, which also cancels their jobs on the server. [test] pairs songs without asking the AI or checking that they fit.
      */
     fun songStarted(
         queueId: Long,
         test: Boolean,
     ) {
+        this.test = test
         if (queueId != plannedQueueId) {
-            if (plans.isNotEmpty() || job?.isActive == true) DjDiagnostics.log { "acapella plan: another queue, starting over" }
+            if (plans.isNotEmpty()) DjDiagnostics.log { "acapella plan: another queue, starting over" }
             clear()
             plannedQueueId = queueId
         }
         val songs = queue()
+        val current = songs.firstOrNull()?.id
+        if (current != null && current != currentId) {
+            currentId = current
+            songsSinceMix = if (plans.any { it.base.id == current && it.wasPlayed }) 0 else songsSinceMix + 1
+        }
         val ids = songs.map { it.id }.toSet()
-        plans.removeAll { it.failed || it.voice.id !in ids || it.base.id !in ids || it.base.id == songs.firstOrNull()?.id }
-        if (job?.isActive == true) return
-        job =
-            scope.launch {
-                // The next transition is measured first, with the same decoder. It also leaves time to change one's mind.
-                delay(START_DELAY_MS)
-                if (!separator.isAvailable()) return@launch
-                if (test) planNeighbours() else planByLyrics()
-                for (plan in plans.toList()) if (!plan.isSettled) plan.settle(prepare(plan, test))
-            }
+        plans.removeAll { it.voice.id !in ids || it.base.id !in ids || it.base.id == current }
+        if (job?.isActive != true) job = scope.launch { prepareMixes() }
     }
+
+    private suspend fun prepareMixes() {
+        // The next transition is measured first, with the same decoder. It also leaves time to change one's mind.
+        delay(START_DELAY_MS)
+        while (isOn()) {
+            val hasWork = plans.any { !it.isSettled } || plans.size < MIN_PLANS
+            if (hasWork && isPlaying() && separator.isAvailable()) {
+                if (plans.size < MIN_PLANS) {
+                    if (test) {
+                        pairUp()
+                    } else {
+                        planByLyrics()
+                    }
+                }
+                for (plan in plans.toList()) {
+                    if (plan.isSettled) continue
+                    try {
+                        plan.settle(prepare(plan))
+                    } catch (error: IOException) {
+                        val again = ++plan.tries < MAX_TRIES
+                        DjDiagnostics.log {
+                            "acapella ${plan.voice.id} over ${plan.base.id}: ${if (again) "kept for later" else "given up"}"
+                        }
+                        if (!again) plan.settle(null)
+                        break
+                    }
+                }
+                plans.filter { it.failed }.forEach {
+                    failedVoiceIds += it.voice.id
+                    plans -= it
+                }
+            }
+            delay(ROUND_MS)
+        }
+    }
+
+    private fun isOn() = Settings.shared.djModeEnabled && Settings.shared.djStemsEnabled
 
     fun clear() {
         job?.cancel()
@@ -124,45 +186,42 @@ internal class DjAcapellaPlanner(
         plans.forEach { if (!it.isSettled) it.settle(null) }
         plans.clear()
         consideredIds = emptySet()
+        failedVoiceIds.clear()
+        askedDuringId = null
+        currentId = null
+        songsSinceMix = 0
     }
 
-    private suspend fun planNeighbours() {
-        val songs = queue().drop(1).take(TEST_SONGS)
-        for ((voice, base) in songs.zipWithNext()) {
-            val lengthMs = voice.duration?.times(1_000L) ?: continue
-            if (isPlanned(voice.id) && planFor(voice.id)?.base?.id == base.id) continue
+    // The next song is left out: it is already being loaded and nothing could be ready for it.
+    private fun candidates(): List<SongItem> =
+        queue()
+            .drop(2)
+            .filter { !it.isPodcast && !it.isLive && (it.duration ?: 0L) in SONG_SECONDS && !isPlanned(it.id) }
+            .filter { it.id !in failedVoiceIds }
+            .distinctBy { it.id }
+            .take(MAX_SONGS)
+
+    private suspend fun pairUp() {
+        for ((voice, base) in candidates().chunked(2).filter { it.size == 2 }.take(TEST_PLANS)) {
+            val lengthMs = (voice.duration ?: continue) * 1_000L
             val lines = timedLines(voice)
             val endMs = lines.lastOrNull { it.endMs < lengthMs - TEST_END_MS }?.endMs ?: (lengthMs - 2 * TEST_END_MS)
             val phrase = DjLyricLine((endMs - TEST_PHRASE_MS).coerceAtLeast(0L), endMs, "")
             val baseLines = timedLines(base)
-            plans += Plan(voice, base, phrase, baseLines.firstOrNull()?.startMs, baseLines, "testing")
+            add(Plan(voice, base, phrase, baseLines.firstOrNull()?.startMs, baseLines, "testing"))
         }
     }
 
-    /**
-     * How long until [atMs] of a song in the queue is heard, or null if it is not there. Mixes leave songs before their end, so
-     * some of the time is not counted on.
-     */
-    private fun timeLeftMs(
-        songId: String,
-        atMs: Long,
-    ): Long? {
-        val songs = queue()
-        val index = songs.indexOfFirst { it.id == songId }
-        if (index < 0) return null
-        val before = songs.take(index).sumOf { (it.duration ?: 0L) * 1_000L }
-        return ((before + atMs - positionMs()) * COUNTED_ON).toLong() - LEAD_MS
+    // Planning takes a while, in which a song may have become the next one.
+    private fun add(plan: Plan) {
+        val songs = queue().map { it.id }
+        if (songs.indexOf(plan.voice.id) >= 2 && songs.indexOf(plan.base.id) >= 2) plans += plan
     }
 
     private suspend fun planByLyrics() {
-        // The next group is planned while the last mix of this one is still ahead, so there is time to separate it.
-        if (plans.count { !it.failed } > 1) return
-        val songs =
-            queue()
-                .drop(1)
-                .filter { !it.isPodcast && !it.isLive && (it.duration ?: 0L) in SONG_SECONDS && !isPlanned(it.id) }
-                .distinctBy { it.id }
-                .take(MAX_SONGS)
+        // The AI is asked once per song at most.
+        if (askedDuringId == currentId) return
+        val songs = candidates()
         val ids = songs.map { it.id }.toSet()
         if (ids.size < 2 || (ids - consideredIds).size < minOf(MIN_NEW_SONGS, ids.size)) return
         val credentials = credentials() ?: return
@@ -190,18 +249,14 @@ internal class DjAcapellaPlanner(
                 )
             }
         // Without timed lines nobody can tell where a phrase is.
-        val shortestMs = separator.expectedMs(SHORTEST_CLIP_MS)
-        val sung =
-            fits.filter {
-                val voice = songs[it.voice]
-                tracks[it.voice].lines.isNotEmpty() && (timeLeftMs(voice.id, (voice.duration ?: 0L) * 1_000L) ?: 0L) > shortestMs
-            }
+        val sung = fits.filter { tracks[it.voice].lines.isNotEmpty() }
         DjDiagnostics.log {
             "acapella plan: ${songs.size} songs, ${analyses.count { it?.tempo != null }} measured, ${fits.size} pairs fit, " +
                 "${involved.count {
                     tracks[it].lines.isNotEmpty()
-                }} of ${involved.size} with timed lyrics, ${sung.size} pairs in time to separate, which takes ${shortestMs / 1_000}s or more"
+                }} of ${involved.size} with timed lyrics, ${sung.size} pairs to choose from"
         }
+        askedDuringId = currentId
         if (sung.isEmpty()) return
         val ideas = withContext(Dispatchers.IO) { oracle().chooseAcapellas(tracks, sung, credentials) }
         if (ideas == null) {
@@ -209,8 +264,7 @@ internal class DjAcapellaPlanner(
             return
         }
         consideredIds = ids
-        // The server does one thing at a time, so what is heard first goes first.
-        for (idea in ideas.sortedBy { it.fit.voice }) {
+        for (idea in ideas) {
             val plan =
                 Plan(
                     voice = songs[idea.fit.voice],
@@ -220,7 +274,7 @@ internal class DjAcapellaPlanner(
                     baseLines = tracks[idea.fit.base].lines,
                     reason = idea.reason,
                 )
-            plans += plan
+            add(plan)
             DjDiagnostics.log {
                 "acapella plan: ${plan.voice.id} ${idea.phraseStartMs}-${idea.phraseEndMs}ms over ${plan.base.id} " +
                     "dropping at ${idea.dropMs ?: "any line"}, ${idea.reason.take(120)}"
@@ -229,20 +283,15 @@ internal class DjAcapellaPlanner(
         if (ideas.isEmpty()) DjDiagnostics.log { "acapella plan: the AI liked none" }
     }
 
-    private suspend fun prepare(
-        plan: Plan,
-        test: Boolean,
-    ): Prepared? {
+    private suspend fun prepare(plan: Plan): Prepared? {
         fun giveUp(why: String): Prepared? {
             DjDiagnostics.log { "acapella ${plan.voice.id} over ${plan.base.id} given up: $why" }
             return null
         }
 
         fun wanted(): Boolean {
-            if (!Settings.shared.djModeEnabled || !Settings.shared.djStemsEnabled) return false
-            val songs = queue()
-            return songs.any { it.id == plan.base.id } && songs.first().id != plan.base.id &&
-                (timeLeftMs(plan.voice.id, plan.phrase.startMs) ?: 0L) > 0L
+            val ids = queue().map { it.id }
+            return isOn() && plan in plans && plan.voice.id in ids && plan.base.id in ids.drop(1)
         }
         if (!wanted()) return giveUp("the queue or the settings changed")
         val (voiceResource, baseResource) = withContext(Dispatchers.IO) { fetch(plan.voice) to fetch(plan.base) }
@@ -275,14 +324,10 @@ internal class DjAcapellaPlanner(
                 clip(baseResource, baseFromMs, baseUntilMs, DjStemKind.VOCALS, DjStemKind.INSTRUMENTAL)
                     .takeIf { plan.baseLines.isEmpty() || place.incomingSings },
             )
-        val neededMs = separator.expectedMs(requests)
-        val leftMs = timeLeftMs(plan.voice.id, plan.phrase.startMs) ?: 0L
         DjDiagnostics.log {
             "acapella ${plan.voice.id} over ${plan.base.id}: ${requests.sumOf { it.windowMs } / 1_000}s of audio to separate, " +
-                "${if (requests.size == 1) "the next song has no voice there" else "both songs"}, " +
-                "${neededMs / 1_000}s needed and ${leftMs / 1_000}s left"
+                if (requests.size == 1) "the next song has no voice there" else "both songs"
         }
-        if (neededMs > leftMs) return giveUp("the server would not be done in time")
         val clips =
             separator.separate(requests, keepWaiting = { withContext(Dispatchers.Main.immediate) { wanted() } })
                 ?: return giveUp("not separated")
@@ -333,12 +378,17 @@ internal class DjAcapellaPlanner(
         const val BETWEEN_SONGS_MS = 2_000L
         const val ANALYSIS_MS = 45_000L
         const val MAX_SONGS = 10
+
+        // One mix to play and one in reserve. With fewer, more are planned.
+        const val MIN_PLANS = 2
+        const val MAX_TRIES = 3
+        const val ROUND_MS = 60_000L
         const val MIN_NEW_SONGS = 4
         const val MIN_TIMED_LINES = 6
         const val BEATS_PER_BAR = 4
         val SONG_SECONDS = 90L..600L
 
-        const val TEST_SONGS = 6
+        const val TEST_PLANS = 2
         const val TEST_END_MS = 12_000L
         const val TEST_PHRASE_MS = 14_000L
 
@@ -346,9 +396,5 @@ internal class DjAcapellaPlanner(
         const val BASE_BEFORE_DROP_MS = 34_000L
         const val CLIP_MARGIN_MS = 1_000.0
         const val SHORTEST_CLIP_MS = 9_000L
-
-        // Setting a mix up takes some seconds, and songs rarely play to their last one.
-        const val LEAD_MS = 15_000L
-        const val COUNTED_ON = 0.9
     }
 }

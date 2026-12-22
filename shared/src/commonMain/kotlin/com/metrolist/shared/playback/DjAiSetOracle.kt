@@ -547,6 +547,6 @@ class DjAiSetOracle(
         private const val NARRATION_MAX_TOKENS = 400
 
         // Up to three short mixes, with headroom for thinking models.
-        private const val ACAPELLA_MAX_TOKENS = 1_500
+        private const val ACAPELLA_MAX_TOKENS = 4_000
     }
 }
