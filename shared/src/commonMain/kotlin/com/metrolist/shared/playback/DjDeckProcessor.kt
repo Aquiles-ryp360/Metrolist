@@ -31,7 +31,8 @@ fun outgoingDeckState(
     state: DjDeckState,
 ) {
     val beat = mixMs / mix.beatMs
-    val layered = mix.layerBeats > 0
+    val acapella = mix.mode == DjMixMode.ACAPELLA
+    val layered = mix.layerBeats > 0 && !acapella
     // One beat before the drop the track itself stops and only its echo is left hanging.
     val cut = -1.0
     state.gain =
@@ -42,7 +43,15 @@ fun outgoingDeckState(
         }
     state.midDb = if (layered) -9f * ramp(beat, -mix.layerBeats.toDouble(), 4.0) else 0f
     val rise = ramp(beat, -mix.buildBeats.toDouble(), mix.buildBeats - 1.0)
-    state.highPassHz = if (rise <= 0f) 0f else sweep(OUTGOING_LOW_HZ, OUTGOING_HIGH_HZ, rise)
+    state.highPassHz =
+        when {
+            // Below the voice there are only leftovers of the kick and the bass it was separated from.
+            acapella -> if (mixMs >= mix.startMs - DECK_LEAD_MS) VOICE_LOW_HZ else 0f
+
+            rise <= 0f -> 0f
+
+            else -> sweep(OUTGOING_LOW_HZ, OUTGOING_HIGH_HZ, rise)
+        }
     state.echoSend = if (beat >= cut - 1.0) 1f else 0f
     // The echo builds up unheard during the last beat and appears as the track is cut, then dies out by the end.
     state.echoReturn = ECHO_LEVEL * ramp(mixMs, cut * mix.beatMs - CUT_MS, CUT_MS) * (1f - ramp(beat, mix.tailBeats - 2.0, 2.0))
@@ -58,13 +67,20 @@ fun incomingDeckState(
     state.echoSend = 0f
     state.echoReturn = 0f
     // The beat is measured where the hit rises, so opening a little earlier keeps its attack.
-    val dropped = ramp(mixMs, -ATTACK_LEAD_MS, OPEN_MS)
+    val dropped = ramp(mixMs, -DECK_LEAD_MS, OPEN_MS)
     if (mix.layerBeats == 0) {
         state.gain = dropped
         state.highPassHz = 0f
         return
     }
     val beat = mixMs / mix.beatMs
+    if (mix.mode == DjMixMode.ACAPELLA) {
+        // The music comes in whole, because the outgoing track has just let go of its own, and thins out before the drop.
+        state.gain = (MUSIC_LEVEL + (1f - MUSIC_LEVEL) * dropped) * ramp(mixMs, mix.startMs - DECK_LEAD_MS, OPEN_MS)
+        val thin = ramp(beat, -mix.buildBeats.toDouble(), mix.buildBeats.toDouble())
+        state.highPassHz = if (dropped >= 1f || thin <= 0f) 0f else sweep(OUTGOING_LOW_HZ, MUSIC_HIGH_HZ, thin)
+        return
+    }
     val layerStart = -mix.layerBeats.toDouble()
     val layerGain = LAYER_LEVEL * ramp(beat, layerStart - 0.05, 1.0)
     state.gain = layerGain + (1f - layerGain) * dropped
@@ -206,6 +222,8 @@ class DjDeckProcessor(
     }
 }
 
+/** How far ahead of its beat a deck opens or closes, because the beat is measured where the hit has already risen. */
+internal const val DECK_LEAD_MS = 20.0
 private const val BLOCK_FRAMES = 64
 private const val FILTER_FADE_PER_BLOCK = 0.15f
 
@@ -214,13 +232,15 @@ private val HIGH_PASS_QS = doubleArrayOf(0.5412, 1.3066)
 private const val VOICE_HZ = 1_200.0
 private const val VOICE_Q = 0.5
 private const val CUT_MS = 15.0
-private const val ATTACK_LEAD_MS = 20.0
 private const val OPEN_MS = 10.0
 private const val LAYER_LEVEL = 0.8f
 private const val OUTGOING_LOW_HZ = 30f
 private const val OUTGOING_HIGH_HZ = 900f
 private const val INCOMING_LOW_HZ = 250f
 private const val INCOMING_HIGH_HZ = 1_200f
+private const val VOICE_LOW_HZ = 110f
+private const val MUSIC_LEVEL = 0.85f
+private const val MUSIC_HIGH_HZ = 400f
 private const val ECHO_BEATS = 0.5
 private const val ECHO_LEVEL = 0.8f
 private const val ECHO_FEEDBACK = 0.55f

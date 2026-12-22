@@ -185,6 +185,12 @@ class DjAiSetOracle(
                             "to hear at once.\n"
                     }
 
+                    DjMixMode.ACAPELLA -> {
+                        "  \"${mode.id}\": the outgoing singer goes on alone over the music of the incoming song for a whole " +
+                            "phrase, and then the incoming song drops with its own voice. The most striking one, for two " +
+                            "well-known songs whose voice and beat would surprise together.\n"
+                    }
+
                     DjMixMode.BLEND -> {
                         ""
                     }
