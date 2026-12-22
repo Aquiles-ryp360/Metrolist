@@ -13,7 +13,7 @@ enum class DjMixMode(
     /** The name the AI brain and the settings know it by. */
     val id: String,
 ) {
-    /** The plain equal-power blend with bass swap. */
+    /** The plain blend. See [layeredBlend] for how the incoming track enters. */
     BLEND("blend"),
 
     /** The outgoing track is cut short with an echo and the incoming one lands at full power on beat 1. */
@@ -45,11 +45,18 @@ data class DjTimedMix(
     val layerBeats: Int,
     /** The rise before the drop, where filters take the bass away. */
     val buildBeats: Int,
-    /** How long the echo of the outgoing track rings over the incoming one. */
+    /** How long the echo of the outgoing track, or in a [DjMixMode.BLEND] the track itself, is heard over the incoming one. */
     val tailBeats: Int,
+    /** How long the hats of the incoming track announce an acapella before its music takes over. */
+    val introBeats: Int = 0,
+    /** False when no beat was found to place the drop on, so that nothing should change abruptly there. */
+    val onBeat: Boolean = true,
 ) {
+    /** When the two tracks are first layered, or the rise begins. */
+    val layerStartMs: Double get() = -maxOf(layerBeats, buildBeats) * beatMs
+
     /** When the mix first changes what is heard. */
-    val startMs: Double get() = -maxOf(layerBeats, buildBeats) * beatMs
+    val startMs: Double get() = layerStartMs - introBeats * beatMs
     val endMs: Double get() = tailBeats * beatMs
     val outStartMs: Double get() = outDropMs + startMs
     val outEndMs: Double get() = outDropMs + endMs
@@ -253,10 +260,69 @@ fun placeAcapella(
 }
 
 /** The outgoing voice in place of its track, from where the incoming music takes over. */
-fun DjTimedMix.outgoingSwap(voice: DjStem): DjStemSwap = DjStemSwap(voice, outStartMs - DECK_LEAD_MS, Double.POSITIVE_INFINITY)
+fun DjTimedMix.outgoingSwap(voice: DjStem): DjStemSwap =
+    DjStemSwap(voice, outDropMs + layerStartMs - DECK_LEAD_MS, Double.POSITIVE_INFINITY)
 
-/** The incoming music in place of its track, until the drop. */
-fun DjTimedMix.incomingSwap(music: DjStem): DjStemSwap = DjStemSwap(music, Double.NEGATIVE_INFINITY, inDropMs - DECK_LEAD_MS * speed)
+/** The incoming music in place of its track, from where it takes over until the drop. The hats before that come from the track. */
+fun DjTimedMix.incomingSwap(music: DjStem): DjStemSwap =
+    DjStemSwap(music, incomingPositionMs(layerStartMs - DECK_LEAD_MS), inDropMs - DECK_LEAD_MS * speed)
+
+/**
+ * Lets the hats of the incoming track play over the end of the outgoing music, for as many bars as both tracks have room
+ * for, so that its drums do not start all at once. [earliestStartMs] is as in [djMixOptions].
+ */
+fun DjTimedMix.withIntro(earliestStartMs: Double): DjTimedMix {
+    val beats =
+        INTRO_BEATS.firstOrNull { beats ->
+            val startsMs = layerStartMs - beats * beatMs
+            outDropMs + startsMs >= earliestStartMs && incomingPositionMs(startsMs - prerollMs) >= 0.0
+        }
+    return copy(introBeats = beats ?: 0)
+}
+
+/**
+ * The plain blend, laid out in layers: the incoming track enters with its hats, then its snare and melody, and its kick and
+ * bass take over from the outgoing ones in one go. That moment is the drop of the mix. It goes on a bar of [incoming] near
+ * the middle of the blend, on a beat if the bars are not certain, and earlier if the music of [outgoing] ends before.
+ *
+ * Both positions are those heard right now, as the blend begins. Without a beat the layers follow each other gradually.
+ */
+fun layeredBlend(
+    outgoing: DjTrackAnalysis?,
+    incoming: DjTrackAnalysis?,
+    outPositionMs: Double,
+    inPositionMs: Double,
+    durationMs: Double,
+    speed: Float,
+): DjTimedMix {
+    val grid = incoming?.grid?.takeIf { it.confidence >= SURE_BEAT }
+    val beatMs = (grid?.beatMs ?: UNKNOWN_BEAT_MS) / speed
+    val musicLeftMs = outgoing?.musicEndMs()?.minus(outPositionMs) ?: Double.POSITIVE_INFINITY
+    val wishMs = minOf(durationMs * SWAP_AT, musicLeftMs).coerceAtLeast(durationMs * EARLIEST_SWAP_AT)
+    var swapMs = wishMs
+    if (grid != null) {
+        val steps = if (grid.downbeatConfidence >= SURE_DOWNBEAT) listOf(DJ_BEATS_PER_BAR, 1) else listOf(1)
+        swapMs =
+            steps.firstNotNullOfOrNull { beats ->
+                val step = beats * grid.beatMs
+                val line = ((inPositionMs + wishMs * speed - grid.firstDownbeatMs) / step).roundToInt()
+                ((grid.firstDownbeatMs + line * step - inPositionMs) / speed)
+                    .takeIf { it >= minOf(beatMs, wishMs) && it <= maxOf(durationMs * LATEST_SWAP_AT, wishMs + beatMs / 2) }
+            } ?: wishMs
+    }
+    val layerBeats = (swapMs / beatMs).roundToInt().coerceAtLeast(1)
+    return DjTimedMix(
+        mode = DjMixMode.BLEND,
+        outDropMs = outPositionMs + swapMs,
+        inDropMs = inPositionMs + swapMs * speed,
+        speed = speed,
+        beatMs = beatMs,
+        layerBeats = layerBeats,
+        buildBeats = (layerBeats / 2).coerceAtLeast(1),
+        tailBeats = ((durationMs - swapMs) / beatMs).toInt().coerceAtLeast(1),
+        onBeat = grid != null,
+    )
+}
 
 private fun placeMix(
     mode: DjMixMode,
@@ -291,9 +357,7 @@ private fun outgoingDrop(
 ): Double? {
     val music = track.harmony
     val lengthMs = track.endMs - track.startMs
-    var musicEndMs = lengthMs
-    while (musicEndMs > 1_000 && music.levelBetween(musicEndMs - 1_000, musicEndMs) < 0.4f * music.peakLevel) musicEndMs -= 250
-    val untilMs = minOf(track.startMs + musicEndMs + grid.beatMs, track.endMs - tailMs)
+    val untilMs = minOf(track.musicEndMs() + grid.beatMs, track.endMs - tailMs)
     val span = 2 * grid.barMs
     return bars(grid, maxOf(fromMs, track.startMs + grid.barMs), untilMs).maxByOrNull { bar ->
         val at = bar - track.startMs
@@ -302,6 +366,13 @@ private fun outgoingDrop(
         val late = (bar - track.startMs) / lengthMs
         1.5 * music.changeAt(at, span) + 0.6 * fall + before.coerceAtMost(1f) + 0.8 * late
     }
+}
+
+/** Where the track falls quiet for good within the analysed part, or the end of that part. */
+private fun DjTrackAnalysis.musicEndMs(): Double {
+    var end = endMs - startMs
+    while (end > 1_000 && harmony.levelBetween(end - 1_000, end) < 0.4f * harmony.peakLevel) end -= 250
+    return startMs + end
 }
 
 /** The bar of the incoming track to land on: an early one where it opens up, so the drop has something to drop. */
@@ -364,6 +435,7 @@ internal const val DROP_BUILD_BEATS = 4
 internal const val DROP_TAIL_BEATS = 4
 internal const val MASHUP_BUILD_BEATS = 8
 private const val MASHUP_TAIL_BEATS = 8
+private val INTRO_BEATS = listOf(8, 4)
 private const val ACAPELLA_BUILD_BEATS = 2
 private const val ACAPELLA_TAIL_BEATS = 4
 private val ACAPELLA_LAYER_BEATS = listOf(32, 16)
@@ -373,6 +445,12 @@ private const val MIN_FINISHED = 0.3
 private const val SINGS_UNDER = 0.03
 private const val WISH_MS = 4_000.0
 private val MASHUP_LAYER_BEATS = listOf(32, 16)
+
+// Where in a blend the kick and the bass change hands.
+private const val SWAP_AT = 0.55
+private const val EARLIEST_SWAP_AT = 0.2
+private const val LATEST_SWAP_AT = 0.8
+private const val UNKNOWN_BEAT_MS = 500.0
 private const val MAX_LAYER_MS = 21_000.0
 private const val SURE_BEAT = 0.6f
 private const val SURE_DOWNBEAT = 0.2f

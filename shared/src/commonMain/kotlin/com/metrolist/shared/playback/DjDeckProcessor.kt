@@ -5,6 +5,8 @@
 
 package com.metrolist.shared.playback
 
+import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.pow
 
 /** The knobs of one deck at one moment of a [DjTimedMix]. */
@@ -31,6 +33,19 @@ fun outgoingDeckState(
     state: DjDeckState,
 ) {
     val beat = mixMs / mix.beatMs
+    if (mix.mode == DjMixMode.BLEND) {
+        val swapped = swapped(mix, mixMs)
+        val leaving = ramp(beat, 0.0, mix.tailBeats.toDouble())
+        val crowded = ramp(beat, -mix.buildBeats.toDouble(), 1.0)
+        // Full until the body of the incoming track needs room, then without its kick and bass, thinner and thinner.
+        state.gain = (1f - (1f - SHARED_LEVEL) * crowded) * cos(leaving * PI.toFloat() / 2)
+        state.midDb = SHARED_MID_DB * crowded
+        state.highPassHz =
+            if (swapped <= 0f) 0f else maxOf(sweep(OUTGOING_LOW_HZ, BODY_HZ, swapped), sweep(BODY_HZ, OUTGOING_HIGH_HZ, leaving))
+        state.echoSend = 0f
+        state.echoReturn = 0f
+        return
+    }
     val acapella = mix.mode == DjMixMode.ACAPELLA
     val layered = mix.layerBeats > 0 && !acapella
     // One beat before the drop the track itself stops and only its echo is left hanging.
@@ -46,7 +61,7 @@ fun outgoingDeckState(
     state.highPassHz =
         when {
             // Below the voice there are only leftovers of the kick and the bass it was separated from.
-            acapella -> if (mixMs >= mix.startMs - DECK_LEAD_MS) VOICE_LOW_HZ else 0f
+            acapella -> if (mixMs >= mix.layerStartMs - DECK_LEAD_MS) VOICE_LOW_HZ else 0f
 
             rise <= 0f -> 0f
 
@@ -74,9 +89,34 @@ fun incomingDeckState(
         return
     }
     val beat = mixMs / mix.beatMs
+    if (mix.mode == DjMixMode.BLEND) {
+        // The hats first, then down to the snare and the melody, and the kick and the bass on the beat of the drop.
+        val swapped = swapped(mix, mixMs)
+        val hats = HATS_LEVEL * ramp(beat, -mix.layerBeats.toDouble(), minOf(2.0, mix.layerBeats / 2.0))
+        val body = ramp(beat, -mix.buildBeats - 1.0, 1.0)
+        val before = hats + (SHARED_LEVEL - hats) * body
+        state.gain = before + (1f - before) * swapped
+        state.highPassHz =
+            when {
+                swapped >= 1f -> 0f
+                swapped > 0f -> sweep(BODY_HZ, OUTGOING_LOW_HZ, swapped)
+                else -> sweep(HATS_HZ, BODY_HZ, body)
+            }
+        return
+    }
     if (mix.mode == DjMixMode.ACAPELLA) {
-        // The music comes in whole, because the outgoing track has just let go of its own, and thins out before the drop.
-        state.gain = (MUSIC_LEVEL + (1f - MUSIC_LEVEL) * dropped) * ramp(mixMs, mix.startMs - DECK_LEAD_MS, OPEN_MS)
+        if (mixMs < mix.layerStartMs - DECK_LEAD_MS) {
+            // Its hats play along with the outgoing drums and open up in the last bar, before the music takes over.
+            val layer = -mix.layerBeats.toDouble()
+            state.gain = if (mix.introBeats == 0) 0f else HATS_LEVEL * ramp(beat, layer - mix.introBeats, 2.0)
+            state.highPassHz = sweep(HATS_HZ, SNARE_HZ, ramp(beat, layer - 4.0, 2.0))
+            return
+        }
+        // The music comes in with its kick and bass, because the outgoing track has just let go of its own, and thins out before
+        // the drop.
+        state.gain =
+            (MUSIC_LEVEL + (1f - MUSIC_LEVEL) * dropped) *
+            ramp(mixMs, mix.layerStartMs - DECK_LEAD_MS, OPEN_MS).coerceAtLeast(if (mix.introBeats > 0) HATS_LEVEL else 0f)
         val thin = ramp(beat, -mix.buildBeats.toDouble(), mix.buildBeats.toDouble())
         state.highPassHz = if (dropped >= 1f || thin <= 0f) 0f else sweep(OUTGOING_LOW_HZ, MUSIC_HIGH_HZ, thin)
         return
@@ -85,8 +125,15 @@ fun incomingDeckState(
     val layerGain = LAYER_LEVEL * ramp(beat, layerStart - 0.05, 1.0)
     state.gain = layerGain + (1f - layerGain) * dropped
     val rise = ramp(beat, -mix.buildBeats.toDouble(), mix.buildBeats.toDouble())
-    state.highPassHz = if (dropped >= 1f) 0f else sweep(INCOMING_LOW_HZ, INCOMING_HIGH_HZ, rise)
+    val opening = sweep(HATS_HZ, INCOMING_LOW_HZ, ramp(beat, layerStart, 4.0))
+    state.highPassHz = if (dropped >= 1f) 0f else maxOf(opening, sweep(INCOMING_LOW_HZ, INCOMING_HIGH_HZ, rise))
 }
+
+/** How far the kick and the bass of a blend have changed hands: at once on a beat, gradually where none was found. */
+private fun swapped(
+    mix: DjTimedMix,
+    mixMs: Double,
+): Float = if (mix.onBeat) ramp(mixMs, -DECK_LEAD_MS, OPEN_MS) else ramp(mixMs, -mix.beatMs, 2 * mix.beatMs)
 
 /** 0 before [start], 1 once [length] has passed, straight in between. */
 private fun ramp(
@@ -238,6 +285,17 @@ private const val OUTGOING_LOW_HZ = 30f
 private const val OUTGOING_HIGH_HZ = 900f
 private const val INCOMING_LOW_HZ = 250f
 private const val INCOMING_HIGH_HZ = 1_200f
+
+// The layers a track enters in: above the first only hats and air, above the second the crack of the snare, and above the
+// last everything but the kick and the bass.
+private const val HATS_HZ = 5_000f
+private const val SNARE_HZ = 1_500f
+private const val BODY_HZ = 220f
+private const val HATS_LEVEL = 0.7f
+
+// Both tracks while they share the range of the voices.
+private const val SHARED_LEVEL = 0.8f
+private const val SHARED_MID_DB = -4f
 private const val VOICE_LOW_HZ = 110f
 private const val MUSIC_LEVEL = 0.85f
 private const val MUSIC_HIGH_HZ = 400f

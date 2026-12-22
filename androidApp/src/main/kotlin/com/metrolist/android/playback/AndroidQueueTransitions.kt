@@ -50,6 +50,7 @@ import com.metrolist.shared.playback.djOutgoingHighPassHz
 import com.metrolist.shared.playback.djSyncNudge
 import com.metrolist.shared.playback.ffmpeg.DirectPlaybackCache
 import com.metrolist.shared.playback.incomingSwap
+import com.metrolist.shared.playback.layeredBlend
 import com.metrolist.shared.playback.mixCompatibility
 import com.metrolist.shared.playback.outgoingSwap
 import com.metrolist.shared.playback.pitchShifted
@@ -1108,7 +1109,7 @@ internal class AndroidQueueTransitions(
                     "acapella ready: voice moved $shift semitones, " +
                         "next song ${if (music == null) "has no voice there, plays as it is" else "plays without its voice"}"
                 }
-                place.mix to DjMixStems(voice.pitchShifted(shift), music)
+                place.mix.withIntro(earliestStartMs) to DjMixStems(voice.pitchShifted(shift), music)
             } ?: return null
         djMixStems = stems
         return mix
@@ -1153,7 +1154,7 @@ internal class AndroidQueueTransitions(
             } else {
                 "mix mode: ${mix.mode} will play, $choice, ${options.reason}; out drop ${mix.outDropMs.roundToLong()}ms, " +
                     "in drop ${mix.inDropMs.roundToLong()}ms, speed x${mix.speed}, beat ${mix.beatMs.roundToInt()}ms, " +
-                    "together ${mix.layerBeats} beats, rise ${mix.buildBeats}, echo ${mix.tailBeats}"
+                    "hats ${mix.introBeats} beats, together ${mix.layerBeats}, rise ${mix.buildBeats}, echo ${mix.tailBeats}"
             }
         }
         if (mix == null) return
@@ -1189,7 +1190,7 @@ internal class AndroidQueueTransitions(
     }
 
     /** Mix time at which the incoming track starts playing, muted. */
-    private fun mixRunUpStartMs(mix: DjTimedMix): Double = -mix.layerBeats * mix.beatMs - mix.prerollMs
+    private fun mixRunUpStartMs(mix: DjTimedMix): Double = -(mix.layerBeats + mix.introBeats) * mix.beatMs - mix.prerollMs
 
     // Moves the next track to its place, starts it muted and brings it onto the beat before anyone hears it. Returns the
     // mix to play, without its overlap if the two tracks could not be brought close enough, or null to give up.
@@ -1237,7 +1238,7 @@ internal class AndroidQueueTransitions(
 
         // The voice has to be swapped in before the output takes the samples it starts with.
         val stemLeadMs = if (mix.mode == DjMixMode.ACAPELLA) DJ_STEM_LEAD_MS else 0.0
-        val heardAtMs = -mix.layerBeats * mix.beatMs - stemLeadMs
+        val heardAtMs = -(mix.layerBeats + mix.introBeats) * mix.beatMs - stemLeadMs
         var errorMs = Double.POSITIVE_INFINITY
         var firstMeasure = true
         while (outgoingMixMs() < heardAtMs - DJ_OUTPUT_SETTLE_MS - DJ_SYNC_SAMPLES * CROSSFADE_UPDATE_INTERVAL_MS) {
@@ -1271,7 +1272,8 @@ internal class AndroidQueueTransitions(
                 }
             if (problem == null) {
                 djAcapellaPlanner.mixPlayed(player.currentSong.value?.id)
-                return mix
+                // Two sets of drums next to each other need to be closer than a voice and its music.
+                return if (abs(errorMs) > DJ_MAX_FLAM_MS) mix.copy(introBeats = 0) else mix
             }
             DjDiagnostics.log { "ACAPELLA reduced to DROP: $problem" }
             return mix.withoutLayer()
@@ -1475,6 +1477,28 @@ internal class AndroidQueueTransitions(
                     } else {
                         endPositionMs
                     }
+                // The brain may turn the bass swap off, which leaves the plain crossfade.
+                val swapsBass = djTransitionPlan?.effects?.contains(DjEffect.BASS_SWAP) != false
+                val blend =
+                    if (Settings.shared.djModeEnabled && mix == null && swapsBass) {
+                        layeredBlend(
+                            outgoing = djOutgoingAnalysis,
+                            incoming = djIncomingAnalysis,
+                            outPositionMs = startPositionMs.toDouble(),
+                            inPositionMs = player.nextPlaybackPositionMs.toDouble(),
+                            durationMs = (blendEndPositionMs - startPositionMs).toDouble(),
+                            speed = djAppliedBeatmatchSpeed ?: 1f,
+                        )
+                    } else {
+                        null
+                    }
+                blend?.let {
+                    DjDiagnostics.log {
+                        "blend layers: hats now, snare and melody ${it.buildBeats} beats before the drop, " +
+                            "kick and bass at ${it.outDropMs.roundToLong()}ms (next track ${it.inDropMs.roundToLong()}ms), " +
+                            if (it.onBeat) "on the beat" else "gradually, no sure beat"
+                    }
+                }
                 var progress = if (crossfadeCompletionGuard.hasConsumedCompletion) 1f else 0f
                 if (Settings.shared.djModeEnabled) {
                     DjDiagnostics.log { "blend running ${blendEndPositionMs - startPositionMs}ms from ${startPositionMs}ms" }
@@ -1557,8 +1581,9 @@ internal class AndroidQueueTransitions(
                                 it.progress(player.nextPlaybackPositionMs, playing = true, clockSpeed = player.playbackSpeed.value),
                             )
                     }
-                    val playingMix = mix?.takeIf { crossfadeSkip == null }
-                    if (playingMix == null || !player.setDjTimedMix(playingMix)) {
+                    val playingMix = (mix ?: blend)?.takeIf { crossfadeSkip == null }
+                    val shaped = playingMix != null && player.setDjTimedMix(playingMix)
+                    if (playingMix == null || !shaped) {
                         player.setCrossfadeProgress(progress, blendEndPositionMs - startPositionMs)
                     } else if (!dropHeard && player.getRealtimePositionMs() >= playingMix.outDropMs) {
                         dropHeard = true
@@ -1571,7 +1596,7 @@ internal class AndroidQueueTransitions(
                             "${playingMix.mode} drop: next track ${errorMs.roundToInt()}ms behind the beat"
                         }
                     }
-                    if (djActive && mix == null) {
+                    if (djActive && mix == null && !shaped) {
                         // Bass swap keeps only one bassline at a time; the outgoing track is also high-passed
                         // so it thins and lifts away as it leaves. The brain may enable only some of these.
                         val plan = djTransitionPlan
