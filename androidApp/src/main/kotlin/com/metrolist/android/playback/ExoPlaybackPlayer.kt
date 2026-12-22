@@ -1676,12 +1676,16 @@ class ExoPlaybackPlayer(
         val next = nextPlayer ?: return
         if (nextStarted) return
         nextAudioSource?.updatePlaybackPosition(positionMs)
+        nextVideoSource?.updatePlaybackPosition(positionMs)
         recordSeek(next, positionMs, PlaybackSeekSource("replacement", mapOf("reason" to "dj_mix")), nextResource?.videoId)
         next.seekTo(positionMs)
     }
 
     override val isNextPlaybackReady: Boolean
         get() = nextPlayer?.playbackState == Player.STATE_READY
+
+    override val isNextPlaybackSeparate: Boolean
+        get() = nextPlayer != null && nextPlaylistIndex == C.INDEX_UNSET
 
     override fun clearDjTransition() {
         djTransitionProcessors.values.forEach { processor ->

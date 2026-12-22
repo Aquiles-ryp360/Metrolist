@@ -187,6 +187,9 @@ interface AndroidPlaybackPlayer {
 
     val isNextPlaybackReady: Boolean get() = false
 
+    /** Whether the next track waits in its own player, instead of behind the current one in the same playlist. */
+    val isNextPlaybackSeparate: Boolean get() = false
+
     /** Clears the DJ transition filters on both players back to bypass once a transition settles. */
     fun clearDjTransition() {}
 

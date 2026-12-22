@@ -171,6 +171,7 @@ internal class AndroidQueueTransitions(
         // and the pattern that strips LRC timing/metadata tags like [00:12.34] or [ar:...] to plain words.
         private const val DJ_LYRICS_EXCERPT_LINES = 6
         private const val DJ_LYRICS_EXCERPT_CHARS = 320
+        private val DJ_URL = Regex("https?://\\S+")
         private val DJ_LRC_TAG = Regex("\\[[^\\]]*]")
 
         // DJ bass swap / filter-out strength on Android. The headphone/earbud output here benefits from a
@@ -222,6 +223,10 @@ internal class AndroidQueueTransitions(
     private var djIncomingAnalysis: DjTrackAnalysis? = null
     private val djOutgoingEndPhase: TempoEstimate? get() = djOutgoingAnalysis?.tempo
     private val djIncomingStartPhase: TempoEstimate? get() = djIncomingAnalysis?.tempo
+
+    // What became of each measurement, so a transition without a tempo can say why.
+    private var djOutgoingNote = "not started"
+    private var djIncomingNote = "not started"
     private val djAnalyses = LinkedHashMap<String, DjTrackAnalysis>()
 
     // The timed mix planned for the next transition, and the job that waits for its moment. The start latency is what
@@ -870,16 +875,21 @@ internal class AndroidQueueTransitions(
         outgoingDurationMs: Long,
     ) {
         clearDjAnalysis()
-        if (!Settings.shared.djModeEnabled || outgoingResource == null) return
+        if (!Settings.shared.djModeEnabled) return
+        if (outgoingResource == null) {
+            djOutgoingNote = "the current track has no stream"
+            return
+        }
+        val durationMs = outgoingDurationMs.takeIf { it > 0L } ?: outgoingResource.durationSeconds?.times(1_000L) ?: 0L
         val testMode = Settings.shared.djTestModeEnabled
         val windowMs = if (testMode) DJ_TEST_WINDOW_MS else DJ_ANALYSIS_WINDOW_MS
         val windowStart =
-            if (testMode) DJ_TEST_WINDOW_START_MS else (outgoingDurationMs - DJ_ANALYSIS_WINDOW_MS).coerceAtLeast(0L)
+            if (testMode) DJ_TEST_WINDOW_START_MS else (durationMs - DJ_ANALYSIS_WINDOW_MS).coerceAtLeast(0L)
         djPhaseJob =
             scope.launch {
                 val startedAt = SystemClock.elapsedRealtime()
-                djOutgoingAnalysis = analyzeTrack(outgoingResource, windowStart, windowMs)
-                djIncomingAnalysis = analyzeTrack(incomingResource, 0L, DJ_ANALYSIS_WINDOW_MS)
+                djOutgoingAnalysis = analyzeTrack(outgoingResource, windowStart, windowMs) { djOutgoingNote = it }
+                djIncomingAnalysis = analyzeTrack(incomingResource, 0L, DJ_ANALYSIS_WINDOW_MS) { djIncomingNote = it }
                 DjDiagnostics.log {
                     "analysis out=${describeTempo(djOutgoingEndPhase)} key ${describeKey(djOutgoingAnalysis?.key)} | " +
                         "in=${describeTempo(djIncomingStartPhase)} key ${describeKey(djIncomingAnalysis?.key)} " +
@@ -901,6 +911,8 @@ internal class AndroidQueueTransitions(
         djPhaseJob = null
         djOutgoingAnalysis = null
         djIncomingAnalysis = null
+        djOutgoingNote = "not started"
+        djIncomingNote = "not started"
         clearTimedMix()
     }
 
@@ -954,7 +966,7 @@ internal class AndroidQueueTransitions(
                 player.playbackSpeed() != 1f -> "playback speed is not 1x"
                 Settings.shared.skipSilence -> "skip silence is on"
                 current.isPodcast || next.isPodcast -> "podcast"
-                !player.canFadeOutAfterPromotion -> "video or gapless playback"
+                !player.isNextPlaybackSeparate -> "the next track is not in its own player"
                 Settings.shared.crossfadeGapless && songsShareAlbum(current, next) -> "gapless album"
                 else -> null
             }
@@ -1477,12 +1489,12 @@ internal class AndroidQueueTransitions(
                 awaitDjAnalysis()
                 val out =
                     djOutgoingEndPhase ?: run {
-                        DjDiagnostics.log { "beatmatch skipped: outgoing tempo not measured" }
+                        DjDiagnostics.log { "beatmatch skipped: outgoing tempo not measured, $djOutgoingNote" }
                         return@launch
                     }
                 val inc =
                     djIncomingStartPhase ?: run {
-                        DjDiagnostics.log { "beatmatch skipped: incoming tempo not measured" }
+                        DjDiagnostics.log { "beatmatch skipped: incoming tempo not measured, $djIncomingNote" }
                         return@launch
                     }
                 if (out.confidence < DJ_BEAT_CONFIDENCE || inc.confidence < DJ_BEAT_CONFIDENCE) {
@@ -1537,29 +1549,55 @@ internal class AndroidQueueTransitions(
         resource: PlaybackResource,
         startMs: Long,
         windowMs: Long,
+        onNote: (String) -> Unit = {},
     ): DjTrackAnalysis? {
-        val key = resource.videoId?.let { "$it@$startMs+$windowMs" }
-        key?.let { djAnalyses[it] }?.let { return it }
+        val key = "${resource.videoId}@$startMs+$windowMs"
+        djAnalyses[key]?.let {
+            onNote("measured earlier")
+            return it
+        }
+        onNote("waiting for another measurement to finish")
+        var problem: String? = null
         val analysis =
             withContext(Dispatchers.IO) {
                 djProbeMutex.withLock {
                     ensureActive()
-                    val probe = MediaCodecPcmProbe.open(context, resource, GlobalYouTube.client) ?: return@withLock null
+                    onNote("still being measured")
+                    val probe =
+                        MediaCodecPcmProbe.open(context, resource, GlobalYouTube.client) { problem = describeProbeError(it) }
+                    if (probe == null) {
+                        problem = "could not open it (${problem ?: "no readable audio"})"
+                        return@withLock null
+                    }
                     try {
-                        analyzeDjTrack(probe, startMs, windowMs, keepGoing = { isActive })
-                    } catch (_: Exception) {
+                        analyzeDjTrack(probe, startMs, windowMs, keepGoing = { isActive }).also {
+                            if (it?.grid != null) return@also
+                            val cause = probe.streamFailure?.let(::describeProbeError)
+                            problem = if (it == null) "too little audio decoded (${cause ?: "no stream error"})" else "no steady beat"
+                        }
+                    } catch (error: Exception) {
+                        problem = describeProbeError(error)
                         null
                     } finally {
                         probe.close()
                     }
                 }
             }
-        if (key != null && analysis != null) {
+        val outcome = problem ?: "measured"
+        onNote(outcome)
+        if (problem != null) DjDiagnostics.log { "analysis of $key: $outcome" }
+        if (analysis != null) {
             djAnalyses[key] = analysis
             while (djAnalyses.size > DJ_ANALYSIS_CACHE_MAX) djAnalyses.remove(djAnalyses.keys.first())
         }
         return analysis
     }
+
+    // Stream errors can quote signed media URLs, which do not belong in a log.
+    private fun describeProbeError(error: Throwable): String =
+        generateSequence(error) { it.cause }
+            .take(3)
+            .joinToString(" < ") { DjDiagnostics.describeError(it).replace(DJ_URL, "url") }
 
     // DJ set ordering (Phase A5 / C1): measure this track's tempo, then reorder the upcoming queue so the next
     // track is the most beatmatchable one. Each candidate's BPM is measured at most once (cached per video).
