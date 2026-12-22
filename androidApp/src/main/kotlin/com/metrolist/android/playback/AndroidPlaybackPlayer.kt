@@ -4,6 +4,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import com.metrolist.shared.deviceconnect.DcLocalPlaybackState
 import com.metrolist.shared.model.SongItem
+import com.metrolist.shared.playback.DjTimedMix
 import com.metrolist.shared.playback.MusicQueueSnapshot
 import com.metrolist.shared.playback.MusicQueueState
 import com.metrolist.shared.playback.PlaybackFailure
@@ -158,7 +159,7 @@ interface AndroidPlaybackPlayer {
     fun setNextPlaybackBeatmatch(speed: Float) {}
 
     /**
-     * DJ beatmatch glide: vinyl-style transient rate for the current player while easing back to the
+     * DJ beatmatch glide: transient rate for the current player, at its own pitch, while easing back to the
      * user's speed after a beatmatched transition is promoted. Does not change the user setting.
      */
     fun setCurrentPlaybackBeatmatchTransient(speed: Float) {}
@@ -174,6 +175,17 @@ interface AndroidPlaybackPlayer {
 
     /** DJ bass swap for the incoming (next) player during a transition: low-shelf gain in dB. */
     fun setDjTransitionIncoming(lowShelfGainDb: Float) {}
+
+    /**
+     * Shapes both players' samples for a timed DJ mix, by the media time each sample plays at. Call it on every frame
+     * of the mix to follow the players' clocks; null hands the levels back. Returns false when either output is not PCM.
+     */
+    fun setDjTimedMix(mix: DjTimedMix?): Boolean = false
+
+    /** Moves the prepared next track to another starting point while it is not audible. */
+    fun seekNextPlayback(positionMs: Long) {}
+
+    val isNextPlaybackReady: Boolean get() = false
 
     /** Clears the DJ transition filters on both players back to bypass once a transition settles. */
     fun clearDjTransition() {}

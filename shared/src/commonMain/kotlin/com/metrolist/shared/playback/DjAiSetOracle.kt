@@ -40,7 +40,8 @@ data class DjTrackHands(
  * [blendSeconds] is the crossfade length, [beatmatch]/[matchKey] ask the engine to lock tempo and
  * respect the Camelot wheel, [effects] names the transition effects to apply (a subset of
  * [DjEffect]), and [cutEarly]/[cutAtSeconds] let the brain end the outgoing track before its natural
- * end, like a real DJ. [reason] is a short human line for diagnostics.
+ * end, like a real DJ. [mode] is the way of mixing it picked among the ones offered to it, null when none were or it
+ * named none of them. [reason] is a short human line for diagnostics.
  */
 data class DjMixPlan(
     val blendSeconds: Int,
@@ -50,6 +51,7 @@ data class DjMixPlan(
     val cutEarly: Boolean,
     val cutAtSeconds: Int,
     val reason: String,
+    val mode: DjMixMode? = null,
 )
 
 /** DJ mode (Phase Cola): one upcoming track the brain may pick as the next to play, by metadata only. */
@@ -95,7 +97,10 @@ class DjAiSetOracle(
         maxBlendSeconds: Int,
         credentials: DjAiCredentials,
         bold: Boolean = false,
+        specialModes: List<DjMixMode> = emptyList(),
+        recentModes: List<DjMixMode> = emptyList(),
     ): DjMixPlan? {
+        val modes = if (specialModes.isEmpty()) emptyList() else listOf(DjMixMode.BLEND) + specialModes
         val systemPrompt =
             "You are the brain of an AI DJ inside a music player, mixing one continuous set like a real club " +
                 "DJ. You never touch the audio; you direct the DSP engine — your hands — and it executes your " +
@@ -129,13 +134,23 @@ class DjAiSetOracle(
                             "outgoing before its natural end when the energy calls for it, giving the second to cut at.\n\n"
                     }
                 ) +
+                (if (modes.isEmpty()) "" else modeInstructions(specialModes)) +
                 "Keep the energy flowing: prefer mixing tracks of similar energy, read a small tempo rise as a " +
                 "lift and a drop as an ease-off, and avoid jarring jumps. Answer only with the structured fields " +
                 "plus a short reason."
         val userPrompt =
             "Outgoing track: ${describe(outgoing)}.\n" +
                 "Incoming track: ${describe(incoming)}.\n" +
-                "Engine compatibility: $compatibilitySummary.\n\n" +
+                "Engine compatibility: $compatibilitySummary.\n" +
+                (
+                    if (modes.isEmpty()) {
+                        ""
+                    } else {
+                        "How the last transitions were mixed, oldest first: " +
+                            "${recentModes.joinToString(", ") { it.id }.ifEmpty { "none yet" }}.\n"
+                    }
+                ) +
+                "\n" +
                 "Give the transition plan."
         val content =
             ask("plan", credentials) {
@@ -147,12 +162,36 @@ class DjAiSetOracle(
                     systemPrompt = systemPrompt,
                     userPrompt = userPrompt,
                     schemaName = "dj_mix_plan",
-                    schema = planSchema(),
+                    schema = planSchema(modes),
                     maxTokens = MAX_TOKENS,
                 )
             } ?: return null
-        return parse(content, maxBlendSeconds)
+        return parse(content, maxBlendSeconds)?.let { plan -> plan.copy(mode = plan.mode?.takeIf { it in modes }) }
     }
+
+    private fun modeInstructions(specialModes: List<DjMixMode>): String =
+        "- mode: how this transition is mixed. \"${DjMixMode.BLEND.id}\" is the usual one and uses the fields above. The " +
+            "engine has checked that this pair also allows:\n" +
+            specialModes.joinToString("") { mode ->
+                when (mode) {
+                    DjMixMode.DROP -> {
+                        "  \"${mode.id}\": the outgoing track is filtered, cut one beat short with an echo, and the " +
+                            "incoming one lands at full power on beat 1. For energy and surprise.\n"
+                    }
+
+                    DjMixMode.MASHUP -> {
+                        "  \"${mode.id}\": both tracks play together for several bars, the rhythm of the outgoing under " +
+                            "the melody of the incoming, then a build-up and a drop. For two songs that would be fun " +
+                            "to hear at once.\n"
+                    }
+
+                    DjMixMode.BLEND -> {
+                        ""
+                    }
+                }
+            } +
+            "Those are spontaneous moments, not a habit: pick one about one time in three that it is offered, when these " +
+            "two songs in particular call for it, and prefer the one you used longer ago.\n\n"
 
     /**
      * DJ mode (Phase Cola, C1): order the set. Given the current track's measured hands and the upcoming
@@ -390,7 +429,7 @@ class DjAiSetOracle(
 
     private fun percent(value: Float?): String = value?.let { "${(it * 100).roundToInt()}%" } ?: "n/a"
 
-    private fun planSchema(): JsonObject =
+    private fun planSchema(modes: List<DjMixMode>): JsonObject =
         buildJsonObject {
             put("type", JsonPrimitive("object"))
             put(
@@ -414,14 +453,25 @@ class DjAiSetOracle(
                     )
                     put("cutEarly", boolField())
                     put("cutAtSeconds", intField())
+                    if (modes.isNotEmpty()) {
+                        put(
+                            "mode",
+                            buildJsonObject {
+                                put("type", JsonPrimitive("string"))
+                                put("enum", JsonArray(modes.map { JsonPrimitive(it.id) }))
+                            },
+                        )
+                    }
                     put("reason", buildJsonObject { put("type", JsonPrimitive("string")) })
                 },
             )
             put(
                 "required",
                 JsonArray(
-                    listOf("blendSeconds", "beatmatch", "matchKey", "effects", "cutEarly", "cutAtSeconds", "reason")
-                        .map(::JsonPrimitive),
+                    (
+                        listOf("blendSeconds", "beatmatch", "matchKey", "effects", "cutEarly", "cutAtSeconds") +
+                            listOfNotNull("mode".takeIf { modes.isNotEmpty() }) + "reason"
+                    ).map(::JsonPrimitive),
                 ),
             )
             put("additionalProperties", JsonPrimitive(false))
@@ -451,6 +501,7 @@ class DjAiSetOracle(
                 cutEarly = obj.bool("cutEarly"),
                 cutAtSeconds = obj.int("cutAtSeconds").coerceAtLeast(0),
                 reason = obj["reason"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                mode = obj["mode"]?.jsonPrimitive?.contentOrNull?.let { id -> DjMixMode.entries.firstOrNull { it.id == id } },
             )
         }.getOrNull()
 

@@ -51,19 +51,21 @@ internal class MediaCodecPcmProbe private constructor(
 
     override fun readPcmFrame(): ByteArray? {
         if (outputDone || unsupportedEncoding) return null
+        var emptyWaits = 0
         while (true) {
-            if (!inputDone) {
-                val inIndex = codec.dequeueInputBuffer(TIMEOUT_US)
-                if (inIndex >= 0) {
-                    val inBuf = codec.getInputBuffer(inIndex)
-                    val sampleSize = if (inBuf != null) extractor.readSampleData(inBuf, 0) else -1
-                    if (sampleSize < 0) {
-                        codec.queueInputBuffer(inIndex, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                        inputDone = true
-                    } else {
-                        codec.queueInputBuffer(inIndex, 0, sampleSize, extractor.sampleTime, 0)
-                        extractor.advance()
-                    }
+            // Hand over every free input buffer before waiting for output. Feeding one 20 ms packet at a time and
+            // waiting for it to come back made the decoder's round trip, not its speed, set how long a window took.
+            while (!inputDone) {
+                val inIndex = codec.dequeueInputBuffer(0L)
+                if (inIndex < 0) break
+                val inBuf = codec.getInputBuffer(inIndex)
+                val sampleSize = if (inBuf != null) extractor.readSampleData(inBuf, 0) else -1
+                if (sampleSize < 0) {
+                    codec.queueInputBuffer(inIndex, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                    inputDone = true
+                } else {
+                    codec.queueInputBuffer(inIndex, 0, sampleSize, extractor.sampleTime, 0)
+                    extractor.advance()
                 }
             }
             val outIndex = codec.dequeueOutputBuffer(bufferInfo, TIMEOUT_US)
@@ -100,7 +102,8 @@ internal class MediaCodecPcmProbe private constructor(
                 }
 
                 outIndex == MediaCodec.INFO_TRY_AGAIN_LATER -> {
-                    if (inputDone) return null
+                    // Packets already queued still come out after the last one went in.
+                    if (inputDone && ++emptyWaits >= MAX_EMPTY_WAITS) return null
                 }
             }
         }
@@ -116,6 +119,7 @@ internal class MediaCodecPcmProbe private constructor(
 
     companion object {
         private const val TIMEOUT_US = 10_000L
+        private const val MAX_EMPTY_WAITS = 50
 
         // android.media.AudioFormat.ENCODING_PCM_16BIT, avoided as an import to keep the probe self-contained.
         private const val ENCODING_PCM_16BIT = 2

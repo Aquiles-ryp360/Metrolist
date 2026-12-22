@@ -65,6 +65,7 @@ import com.metrolist.shared.equalizer.EqualizerProfiles
 import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.model.isLive
 import com.metrolist.shared.model.isPodcast
+import com.metrolist.shared.playback.DjTimedMix
 import com.metrolist.shared.playback.MusicQueue
 import com.metrolist.shared.playback.MusicQueueSnapshot
 import com.metrolist.shared.playback.PlaybackFailure
@@ -1199,7 +1200,17 @@ class ExoPlaybackPlayer(
                     _playbackSpeed,
                 ) { playing, wantsPlayback, state, visible, speed ->
                     Triple(shouldSamplePlaybackProgress(playing, wantsPlayback, state), visible, speed)
-                }.combine(snapshotFlow { Settings.shared.crossfadeEnabled to Settings.shared.crossfadeDuration }) { playback, crossfade ->
+                }.combine(
+                    snapshotFlow {
+                        // The DJ blend has its own switch and length. Without them here, background polling every 5 s
+                        // started the blend up to 5 s late and cut it short.
+                        if (Settings.shared.djModeEnabled) {
+                            true to Settings.shared.djBlendDuration
+                        } else {
+                            Settings.shared.crossfadeEnabled to Settings.shared.crossfadeDuration
+                        }
+                    },
+                ) { playback, crossfade ->
                     playback to crossfade
                 }.combine(sleepingForOffloadState) { state, sleeping ->
                     state to sleeping
@@ -1599,14 +1610,14 @@ class ExoPlaybackPlayer(
         if (!speed.isFinite() || speed !in 0.5f..2f) return
         synchronized(tempoPitchLock) {
             val next = nextPlayer ?: return
-            setPlaybackParameters(next, PlaybackParameters(speed, speed))
+            setPlaybackParameters(next, PlaybackParameters(speed, _playbackPitch.value))
         }
     }
 
     override fun setCurrentPlaybackBeatmatchTransient(speed: Float) {
         if (!speed.isFinite() || speed !in 0.5f..2f) return
         synchronized(tempoPitchLock) {
-            setPlaybackParameters(exo, PlaybackParameters(speed, speed))
+            setPlaybackParameters(exo, PlaybackParameters(speed, _playbackPitch.value))
         }
     }
 
@@ -1624,6 +1635,53 @@ class ExoPlaybackPlayer(
         val next = nextPlayer ?: return
         djTransitionProcessors[next]?.lowShelfGainDb = lowShelfGainDb
     }
+
+    override fun setDjTimedMix(mix: DjTimedMix?): Boolean {
+        val next = nextPlayer ?: return false
+        val outgoing = silenceSupport.getValue(exo).playoutTracker
+        val incoming = silenceSupport.getValue(next).playoutTracker
+        if (mix == null || !outgoing.canFadePcm || !incoming.canFadePcm) {
+            outgoing.fade = null
+            incoming.fade = null
+            transitionGain = 1f
+            nextTransitionGain = 0f
+            applyPlaybackGains()
+            return false
+        }
+        outgoing.fade = deckFade(mix, outgoing, exo, incoming = false)
+        incoming.fade = deckFade(mix, incoming, next, incoming = true)
+        // The decks carry the levels in the samples, so both players stay open for the whole mix.
+        if (transitionGain != 1f || nextTransitionGain != 1f) {
+            transitionGain = 1f
+            nextTransitionGain = 1f
+            applyPlaybackGains()
+        }
+        return true
+    }
+
+    private fun deckFade(
+        mix: DjTimedMix,
+        tracker: AudioPlayoutTracker,
+        player: ExoPlayer,
+        incoming: Boolean,
+    ) = PcmCrossfade.Fade(
+        incoming = incoming,
+        progress = 0f,
+        durationMs = 1L,
+        speed = 1f,
+        deck = PcmCrossfade.Deck(mix, tracker.mediaClockOffsetUs(player.currentPosition * 1_000L)),
+    )
+
+    override fun seekNextPlayback(positionMs: Long) {
+        val next = nextPlayer ?: return
+        if (nextStarted) return
+        nextAudioSource?.updatePlaybackPosition(positionMs)
+        recordSeek(next, positionMs, PlaybackSeekSource("replacement", mapOf("reason" to "dj_mix")), nextResource?.videoId)
+        next.seekTo(positionMs)
+    }
+
+    override val isNextPlaybackReady: Boolean
+        get() = nextPlayer?.playbackState == Player.STATE_READY
 
     override fun clearDjTransition() {
         djTransitionProcessors.values.forEach { processor ->

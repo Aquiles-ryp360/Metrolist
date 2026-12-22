@@ -16,6 +16,8 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.runtime.Composable
 import com.metrolist.shared.api.lyrics.AiProviderPresets
 import com.metrolist.shared.generated.resources.*
+import com.metrolist.shared.playback.DjDiagnostics
+import com.metrolist.shared.playback.DjMixMode
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import org.jetbrains.compose.resources.pluralStringResource
@@ -73,6 +75,36 @@ internal fun SettingsUiRegistryBuilder.registerDjSettings(host: SharedSettingsHo
             ) {
                 settings.djTestModeEnabled = it
                 host.onSettingChanged(SettingsChangeEffect.AUDIO, null)
+            }
+            switch(
+                id = "djSurpriseMixes",
+                title = stringResource(Res.string.dj_surprise_mixes),
+                description = stringResource(Res.string.dj_surprise_mixes_desc),
+                checked = settings.djSurpriseMixesEnabled,
+                enabled = settings.djModeEnabled,
+            ) {
+                settings.djSurpriseMixesEnabled = it
+            }
+            // Diagnostics only have somewhere to go in the debug build, which is also the only one that may force a style.
+            if (DjDiagnostics.sink != null) {
+                val styles =
+                    listOf(
+                        SettingsChoice("", stringResource(Res.string.automatic)),
+                        SettingsChoice(DjMixMode.BLEND.id, stringResource(Res.string.dj_mix_style_blend)),
+                        SettingsChoice(DjMixMode.DROP.id, stringResource(Res.string.dj_mix_style_drop)),
+                        SettingsChoice(DjMixMode.MASHUP.id, stringResource(Res.string.dj_mix_style_mashup)),
+                    )
+                choice(
+                    id = "djMixStyle",
+                    title = stringResource(Res.string.dj_mix_style),
+                    description = stringResource(Res.string.dj_mix_style_desc),
+                    valueLabel = styles.firstOrNull { it.id == settings.djMixStyle }?.label,
+                    choices = styles,
+                    selectedChoiceId = settings.djMixStyle,
+                    enabled = settings.djModeEnabled,
+                ) {
+                    settings.djMixStyle = it
+                }
             }
         }
         group("djBrain", stringResource(Res.string.dj_section_brain)) {

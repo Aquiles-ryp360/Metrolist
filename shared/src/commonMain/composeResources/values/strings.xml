@@ -3268,6 +3268,20 @@
     <string name="dj_test_mode">Test mode</string>
     <!-- Translators: Supporting text beneath the DJ test mode option in the settings. -->
     <string name="dj_test_mode_desc">Transition quickly and always beatmatch, to hear the DJ without waiting for a track to end</string>
+    <!-- Translators: Toggle label in the DJ settings. A drop cuts one song and lands the next on the beat; a mashup plays two songs at once. -->
+    <string name="dj_surprise_mixes">Surprise mixes</string>
+    <!-- Translators: Supporting text beneath the surprise mixes toggle in the DJ settings. -->
+    <string name="dj_surprise_mixes_desc">When the AI doesn\u0027t answer, now and then use a drop or a mashup if both songs fit</string>
+    <!-- Translators: Label in the DJ settings of test builds for the option that forces one way of mixing songs. -->
+    <string name="dj_mix_style">Force a mix style</string>
+    <!-- Translators: Supporting text beneath the option that forces one way of mixing songs. -->
+    <string name="dj_mix_style_desc">Only for testing: use it in every transition, even if the songs don\u0027t fit</string>
+    <!-- Translators: Mix style in the DJ settings: one song fades out while the next fades in. -->
+    <string name="dj_mix_style_blend">Blend</string>
+    <!-- Translators: Mix style in the DJ settings: the current song is cut with an echo and the next one starts at full power on the beat. -->
+    <string name="dj_mix_style_drop">Drop</string>
+    <!-- Translators: Mix style in the DJ settings: two songs play at the same time, one with the rhythm and the other with the melody. -->
+    <string name="dj_mix_style_mashup">Mashup</string>
     <!-- Translators: Toggle label for the DJ mode AI second opinion in the settings. -->
     <string name="dj_ai">AI assist</string>
     <!-- Translators: Supporting text beneath the DJ mode AI assist option in the settings. -->

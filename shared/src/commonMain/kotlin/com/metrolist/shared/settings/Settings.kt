@@ -554,6 +554,8 @@ class Settings(
     var djModeEnabled by preference(false)
     var djBlendDuration by preference(12f)
     var djTestModeEnabled by preference(false)
+    var djSurpriseMixesEnabled by preference(true)
+    var djMixStyle by preference("")
     var djAiEnabled by preference(false)
     var djAiProvider by preference("")
     var djAiApiKey by preference("")

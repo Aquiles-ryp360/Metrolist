@@ -81,25 +81,27 @@ internal class SilenceSkippingSupport(
                 enableAudioOutputPlaybackParams: Boolean,
             ): AudioSink {
                 val equalizer = EqualizerAudioProcessor().also { this@SilenceSkippingSupport.equalizer = it }
-                return pitchSafeAudioSink(
-                    context,
-                    enableAudioOutputPlaybackParams,
-                    playoutTracker.wrap(musicAudioProcessorChain(equalizer, *extraProcessors, detector)),
-                    outputProvider = {
-                        playoutTracker.wrap(
-                            audioPositionDiagnostics.wrap(
-                                AudioTrackAudioOutputProvider.Builder(context).build(),
-                                onOutputSignal = onOutputSignal,
-                                onOutputEvent =
-                                    onAudioOutputEvent?.let { callback ->
-                                        { event, details ->
-                                            audioOutputDetails = details
-                                            if (event != "sample") callback(event, details)
-                                        }
-                                    },
-                            ),
-                        )
-                    },
+                return playoutTracker.wrap(
+                    pitchSafeAudioSink(
+                        context,
+                        enableAudioOutputPlaybackParams,
+                        playoutTracker.wrap(musicAudioProcessorChain(equalizer, *extraProcessors, detector)),
+                        outputProvider = {
+                            playoutTracker.wrap(
+                                audioPositionDiagnostics.wrap(
+                                    AudioTrackAudioOutputProvider.Builder(context).build(),
+                                    onOutputSignal = onOutputSignal,
+                                    onOutputEvent =
+                                        onAudioOutputEvent?.let { callback ->
+                                            { event, details ->
+                                                audioOutputDetails = details
+                                                if (event != "sample") callback(event, details)
+                                            }
+                                        },
+                                ),
+                            )
+                        },
+                    ),
                 )
             }
 
