@@ -142,7 +142,8 @@ class DjVoiceActivity(
     voice: DjStem,
     mixLevel: Float,
 ) {
-    private val startMs = voice.startMs
+    val startMs: Double = voice.startMs
+    val endMs: Double = voice.startMs + voice.frames * 1_000.0 / voice.sampleRate
     private val sung: BooleanArray
 
     /** Whether the track has a voice at all. */

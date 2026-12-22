@@ -185,13 +185,8 @@ class DjAiSetOracle(
                             "to hear at once.\n"
                     }
 
-                    DjMixMode.ACAPELLA -> {
-                        "  \"${mode.id}\": the outgoing singer goes on alone over the music of the incoming song for a whole " +
-                            "phrase, and then the incoming song drops with its own voice. The most striking one, for two " +
-                            "well-known songs whose voice and beat would surprise together.\n"
-                    }
-
-                    DjMixMode.BLEND -> {
+                    // Acapellas are planned songs ahead, by their lyrics.
+                    DjMixMode.ACAPELLA, DjMixMode.BLEND -> {
                         ""
                     }
                 }
@@ -265,6 +260,33 @@ class DjAiSetOracle(
                     ?.contentOrNull
             }.getOrNull()
         return chosen?.takeIf { id -> candidates.any { it.id == id } }
+    }
+
+    /**
+     * Acapella mixes: read the lyrics of the upcoming [tracks] and choose which phrase of one to sing over which other,
+     * among the pairs in [fits] that can be mixed at all. Null when the AI did not answer.
+     */
+    suspend fun chooseAcapellas(
+        tracks: List<DjSungTrack>,
+        fits: List<DjAcapellaFit>,
+        credentials: DjAiCredentials,
+    ): List<DjAcapellaIdea>? {
+        val userPrompt = djAcapellaUserPrompt(tracks, fits)
+        val content =
+            ask("acapella (${userPrompt.length} chars)", credentials) {
+                client.askStructured(
+                    provider = credentials.provider,
+                    apiKey = credentials.apiKey,
+                    baseUrl = credentials.baseUrl,
+                    model = credentials.model,
+                    systemPrompt = DJ_ACAPELLA_SYSTEM_PROMPT,
+                    userPrompt = userPrompt,
+                    schemaName = "dj_acapella_mixes",
+                    schema = djAcapellaSchema(),
+                    maxTokens = ACAPELLA_MAX_TOKENS,
+                )
+            } ?: return null
+        return parseDjAcapellaIdeas(content, tracks, fits)
     }
 
     /**
@@ -523,5 +545,8 @@ class DjAiSetOracle(
 
         // A spoken line of up to about 40 words plus the voice choice, with headroom for thinking models.
         private const val NARRATION_MAX_TOKENS = 400
+
+        // Up to three short mixes, with headroom for thinking models.
+        private const val ACAPELLA_MAX_TOKENS = 1_500
     }
 }
