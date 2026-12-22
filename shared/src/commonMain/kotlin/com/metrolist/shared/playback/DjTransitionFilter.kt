@@ -74,7 +74,7 @@ class DjTransitionFilter(
  * formulas match the validated desktop transition filters; the processing runs on PCM16 shorts so
  * Android's [androidx.media3.common.audio.AudioProcessor] chain and the shared analyzers reuse it.
  */
-private class Biquad(
+internal class Biquad(
     channelCount: Int,
 ) {
     var bypassed = true
@@ -133,6 +133,45 @@ private class Biquad(
         a1 = (-2 * cosW) / a0
         a2 = (1 - alpha) / a0
         bypassed = false
+    }
+
+    fun setPeaking(
+        sampleRate: Int,
+        freqHz: Double,
+        gainDb: Double,
+        q: Double,
+    ) {
+        val a = 10.0.pow(gainDb / 40.0)
+        val w = 2.0 * PI * freqHz / sampleRate
+        val alpha = sin(w) / (2.0 * q)
+        val a0 = 1 + alpha / a
+        b0 = (1 + alpha * a) / a0
+        b1 = -2 * cos(w) / a0
+        b2 = (1 - alpha * a) / a0
+        a1 = b1
+        a2 = (1 - alpha / a) / a0
+        bypassed = false
+    }
+
+    fun process(
+        samples: FloatArray,
+        count: Int,
+        channelCount: Int,
+    ) {
+        for (ch in 0 until channelCount) {
+            val o = ch * 4
+            var i = ch
+            while (i < count) {
+                val x = samples[i].toDouble()
+                val y = b0 * x + b1 * state[o] + b2 * state[o + 1] - a1 * state[o + 2] - a2 * state[o + 3]
+                state[o + 1] = state[o]
+                state[o] = x
+                state[o + 3] = state[o + 2]
+                state[o + 2] = y
+                samples[i] = y.toFloat()
+                i += channelCount
+            }
+        }
     }
 
     fun process(

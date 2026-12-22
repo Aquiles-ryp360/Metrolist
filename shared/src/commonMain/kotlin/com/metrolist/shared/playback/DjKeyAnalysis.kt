@@ -195,7 +195,7 @@ private fun camelotNumber(
 ): Int = if (major) MAJOR_CAMELOT[pitchClass] else MINOR_CAMELOT[pitchClass]
 
 // Iterative radix-2 Cooley-Tukey FFT in place; [re].size must be a power of two.
-private fun fftInPlace(
+internal fun fftInPlace(
     re: DoubleArray,
     im: DoubleArray,
 ) {
