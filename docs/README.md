@@ -26,6 +26,7 @@ Read these when working on the corresponding feature. They are not prerequisites
 | Shared rooms, codecs and invitation links | [Listen Together](listen-together.md) |
 | Playback failures and automatic error skipping | [Playback errors](playback.md) |
 | Audio processing and equalizer profiles | [Audio processing](audio-processing.md) |
+| Voice separation server for DJ mixes | [DJ stems](dj-stems.md) |
 | iOS casting and LAN streaming | [iOS casting](ios-casting.md) |
 | iOS Opus playback | [iOS Opus](ios-opus.md) |
 

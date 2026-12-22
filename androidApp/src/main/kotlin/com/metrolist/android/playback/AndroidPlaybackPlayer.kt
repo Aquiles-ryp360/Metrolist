@@ -4,6 +4,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import com.metrolist.shared.deviceconnect.DcLocalPlaybackState
 import com.metrolist.shared.model.SongItem
+import com.metrolist.shared.playback.DjStemSwap
 import com.metrolist.shared.playback.DjTimedMix
 import com.metrolist.shared.playback.MusicQueueSnapshot
 import com.metrolist.shared.playback.MusicQueueState
@@ -181,6 +182,15 @@ interface AndroidPlaybackPlayer {
      * of the mix to follow the players' clocks; null hands the levels back. Returns false when either output is not PCM.
      */
     fun setDjTimedMix(mix: DjTimedMix?): Boolean = false
+
+    /**
+     * Plays a separated part of the current track in its place, see [DjStemSwap]. False when it is too late for it or the
+     * track's audio does not match. Ends with [setDjTimedMix] null or [clearDjTransition].
+     */
+    fun playDjOutgoingStem(swap: DjStemSwap): Boolean = false
+
+    /** The same for the prepared next track, before it is moved to its place. */
+    fun playDjIncomingStem(swap: DjStemSwap): Boolean = false
 
     /** Moves the prepared next track to another starting point while it is not audible. */
     fun seekNextPlayback(positionMs: Long) {}

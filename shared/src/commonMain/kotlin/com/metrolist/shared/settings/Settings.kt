@@ -556,6 +556,11 @@ class Settings(
     var djTestModeEnabled by preference(false)
     var djSurpriseMixesEnabled by preference(true)
     var djMixStyle by preference("")
+
+    // The user's own server that separates voices for DJ mixes. The address and its key are kept in secure settings.
+    var djStemsEnabled by preference(false)
+    var djStemsServerUrl by preference("")
+    var djStemsServerKey by preference("")
     var djAiEnabled by preference(false)
     var djAiProvider by preference("")
     var djAiApiKey by preference("")

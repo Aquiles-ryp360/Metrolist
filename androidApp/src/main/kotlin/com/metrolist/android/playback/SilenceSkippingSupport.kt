@@ -61,6 +61,7 @@ internal class SilenceSkippingSupport(
     private val detector = SilenceDetectorAudioProcessor()
     private val audioPositionDiagnostics = AudioPositionDiagnostics()
     val playoutTracker = AudioPlayoutTracker()
+    val djStems = DjStemAudioProcessor { playoutTracker.inputMediaUs }
     val positionDiagnostics: Map<String, String> get() = audioPositionDiagnostics.details
     val playbackHeadPosition: Long? get() = audioPositionDiagnostics.playbackHeadPosition()
     val lastOutputOffloaded: Boolean get() = audioPositionDiagnostics.lastOutputOffloaded
@@ -85,7 +86,7 @@ internal class SilenceSkippingSupport(
                     pitchSafeAudioSink(
                         context,
                         enableAudioOutputPlaybackParams,
-                        playoutTracker.wrap(musicAudioProcessorChain(equalizer, *extraProcessors, detector)),
+                        playoutTracker.wrap(musicAudioProcessorChain(djStems, equalizer, *extraProcessors, detector)),
                         outputProvider = {
                             playoutTracker.wrap(
                                 audioPositionDiagnostics.wrap(

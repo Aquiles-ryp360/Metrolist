@@ -53,6 +53,10 @@ internal class AudioPlayoutTracker {
     @Volatile private var output: OutputProgress? = null
 
     @Volatile private var sinkPositionUs = C.TIME_UNSET
+
+    /** Media time, on the sink's clock, of the buffer the player is handing to the sink. Read on the playback thread. */
+    var inputMediaUs = C.TIME_UNSET
+        private set
     private var processingParameters = PlaybackParameters.DEFAULT
     private var pendingCheckpoint: Checkpoint? = null
 
@@ -100,6 +104,15 @@ internal class AudioPlayoutTracker {
                         it.anchorPositionUs = it.positionUs.coerceAtLeast(0L)
                     }
                 }
+
+            override fun handleBuffer(
+                buffer: ByteBuffer,
+                presentationTimeUs: Long,
+                encodedAccessUnitCount: Int,
+            ): Boolean {
+                inputMediaUs = presentationTimeUs
+                return super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
+            }
 
             override fun flush() {
                 sinkPositionUs = C.TIME_UNSET

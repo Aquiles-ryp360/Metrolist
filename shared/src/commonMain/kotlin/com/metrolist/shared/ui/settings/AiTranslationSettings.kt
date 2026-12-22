@@ -55,6 +55,8 @@ import com.metrolist.shared.api.lyrics.AiProviderPreset
 import com.metrolist.shared.api.lyrics.AiProviderPresets
 import com.metrolist.shared.api.lyrics.LyricsTranslationClient
 import com.metrolist.shared.api.lyrics.LyricsTranslationFailure
+import com.metrolist.shared.api.stems.DjStemServer
+import com.metrolist.shared.api.stems.DjStemServerStatus
 import com.metrolist.shared.api.voice.DjVoiceAnnouncer
 import com.metrolist.shared.api.voice.DjVoiceTestResult
 import com.metrolist.shared.generated.resources.*
@@ -318,6 +320,66 @@ private fun djVoiceStatusText(status: DjVoiceStatus): Pair<String, Boolean>? =
         DjVoiceStatus.NO_VOICES -> stringResource(Res.string.dj_voice_test_no_voices) to true
         DjVoiceStatus.SYNTH -> stringResource(Res.string.dj_voice_test_synth) to true
         DjVoiceStatus.PLAYBACK -> stringResource(Res.string.dj_voice_test_playback) to true
+    }
+
+@Composable
+internal fun DjStemsTestRow(
+    title: String,
+    description: String?,
+    enabled: Boolean,
+) {
+    val scope = rememberCoroutineScope()
+    val server = remember { KoinPlatform.getKoin().getOrNull<DjStemServer>() }
+    var status by remember { mutableStateOf<DjStemServerStatus?>(null) }
+    var running by remember { mutableStateOf(false) }
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 72.dp)
+                .alpha(if (enabled) 1f else 0.38f)
+                .padding(horizontal = 16.dp, vertical = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            description?.let {
+                Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            val ready = status as? DjStemServerStatus.Ready
+            val text = if (running) stringResource(Res.string.dj_ai_test_running) else status?.let { djStemsStatusText(it) }
+            text?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (running || ready != null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+                )
+            }
+        }
+        TextButton(
+            onClick = {
+                running = true
+                scope.launch {
+                    status = server?.check()
+                    running = false
+                }
+            },
+            enabled = enabled && !running && server != null,
+            shapes = ButtonDefaults.shapes(),
+        ) { Text(stringResource(Res.string.dj_ai_test_run)) }
+    }
+}
+
+@Composable
+private fun djStemsStatusText(status: DjStemServerStatus): String =
+    when (status) {
+        is DjStemServerStatus.Ready -> stringResource(Res.string.dj_stems_test_ok, status.model, status.device)
+        DjStemServerStatus.InvalidAddress -> stringResource(Res.string.dj_stems_test_address)
+        DjStemServerStatus.NeedsHttps -> stringResource(Res.string.dj_stems_test_https)
+        DjStemServerStatus.KeyRejected -> stringResource(Res.string.dj_stems_test_key)
+        DjStemServerStatus.Unreachable -> stringResource(Res.string.dj_stems_test_unreachable)
+        DjStemServerStatus.NotAStemServer -> stringResource(Res.string.dj_stems_test_other)
     }
 
 @Composable

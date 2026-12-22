@@ -3282,6 +3282,44 @@
     <string name="dj_mix_style_drop">Drop</string>
     <!-- Translators: Mix style in the DJ settings: two songs play at the same time, one with the rhythm and the other with the melody. -->
     <string name="dj_mix_style_mashup">Mashup</string>
+    <!-- Translators: Name in the DJ settings of the mix where the voice of one song is heard over the music of the next. -->
+    <string name="dj_mix_style_acapella">Acapella</string>
+    <!-- Translators: Section label in the DJ settings for separating the voice of a song from its music. -->
+    <string name="dj_section_stems">Voice separation</string>
+    <!-- Translators: Note under the voice separation section in the DJ settings. -->
+    <string name="dj_stems_footer">While a song plays, about 45 seconds of it and of the next song are sent to this server as audio, without their titles. Each mix uses about 30 MB. Use only a server you trust.</string>
+    <!-- Translators: Toggle label in the DJ settings. It lets the DJ use a server that separates voices. -->
+    <string name="dj_stems">Separate voices</string>
+    <!-- Translators: Supporting text beneath the separate voices toggle in the DJ settings. -->
+    <string name="dj_stems_desc">Now and then, let the voice of one song sing over the music of the next. Needs your own separation server.</string>
+    <!-- Translators: Label in the DJ settings for the network address of the voice separation server. -->
+    <string name="dj_stems_server">Server address</string>
+    <!-- Translators: Supporting text for the voice separation server address in the DJ settings. -->
+    <string name="dj_stems_server_desc">A computer on your network, or an https address</string>
+    <!-- Translators: Example of a server address with a port. Keep the format. -->
+    <string name="dj_stems_server_placeholder">http://computer:port</string>
+    <!-- Translators: Label in the DJ settings for the password-like key of the voice separation server. -->
+    <string name="dj_stems_key">Server key</string>
+    <!-- Translators: Supporting text for the voice separation server key in the DJ settings. -->
+    <string name="dj_stems_key_desc">The key you set on the server. Stored encrypted on this device.</string>
+    <!-- Translators: Placeholder of the voice separation server key field. -->
+    <string name="dj_stems_key_placeholder">Paste server key</string>
+    <!-- Translators: Label in the DJ settings of the row that checks the voice separation server. -->
+    <string name="dj_stems_test">Test connection</string>
+    <!-- Translators: Supporting text beneath the voice separation connection test. -->
+    <string name="dj_stems_test_desc">Ask the server whether it is ready. No audio is sent.</string>
+    <!-- Translators: Result of the connection test. %1$s is the name of the separation model, %2$s the hardware it runs on, such as cpu or cuda. -->
+    <string name="dj_stems_test_ok">Connected. Model: %1$s, running on: %2$s</string>
+    <!-- Translators: Error of the voice separation connection test. -->
+    <string name="dj_stems_test_address">Enter a valid server address.</string>
+    <!-- Translators: Error of the voice separation connection test, for an unencrypted address on the internet. -->
+    <string name="dj_stems_test_https">This address is outside your network, so it must start with https.</string>
+    <!-- Translators: Error of the voice separation connection test. -->
+    <string name="dj_stems_test_key">The server rejected the key.</string>
+    <!-- Translators: Error of the voice separation connection test. -->
+    <string name="dj_stems_test_unreachable">The server did not answer. Check that it is on and that both devices are on the same network.</string>
+    <!-- Translators: Error of the voice separation connection test, when something else answers at that address. -->
+    <string name="dj_stems_test_other">Something answered, but it is not a voice separation server.</string>
     <!-- Translators: Toggle label for the DJ mode AI second opinion in the settings. -->
     <string name="dj_ai">AI assist</string>
     <!-- Translators: Supporting text beneath the DJ mode AI assist option in the settings. -->

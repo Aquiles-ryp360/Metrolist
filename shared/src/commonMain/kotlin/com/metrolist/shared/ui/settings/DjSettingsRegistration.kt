@@ -15,6 +15,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.runtime.Composable
 import com.metrolist.shared.api.lyrics.AiProviderPresets
+import com.metrolist.shared.api.stems.DjStemServer
 import com.metrolist.shared.generated.resources.*
 import com.metrolist.shared.playback.DjDiagnostics
 import com.metrolist.shared.playback.DjMixMode
@@ -22,6 +23,7 @@ import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
+import org.koin.mp.KoinPlatform
 import kotlin.math.roundToInt
 
 /**
@@ -93,6 +95,7 @@ internal fun SettingsUiRegistryBuilder.registerDjSettings(host: SharedSettingsHo
                         SettingsChoice(DjMixMode.BLEND.id, stringResource(Res.string.dj_mix_style_blend)),
                         SettingsChoice(DjMixMode.DROP.id, stringResource(Res.string.dj_mix_style_drop)),
                         SettingsChoice(DjMixMode.MASHUP.id, stringResource(Res.string.dj_mix_style_mashup)),
+                        SettingsChoice(DjMixMode.ACAPELLA.id, stringResource(Res.string.dj_mix_style_acapella)),
                     )
                 choice(
                     id = "djMixStyle",
@@ -104,6 +107,51 @@ internal fun SettingsUiRegistryBuilder.registerDjSettings(host: SharedSettingsHo
                     enabled = settings.djModeEnabled,
                 ) {
                     settings.djMixStyle = it
+                }
+            }
+        }
+        if (KoinPlatform.getKoin().getOrNull<DjStemServer>() != null) {
+            group("djStems", stringResource(Res.string.dj_section_stems), footer = stringResource(Res.string.dj_stems_footer)) {
+                switch(
+                    id = "djStemsEnabled",
+                    title = stringResource(Res.string.dj_stems),
+                    description = stringResource(Res.string.dj_stems_desc),
+                    checked = settings.djStemsEnabled,
+                    enabled = settings.djModeEnabled,
+                ) { enabled ->
+                    settings.djStemsEnabled = enabled
+                    // A server on the internet works without it, so the answer does not decide the switch.
+                    if (enabled) host.onRequestLocalNetworkAccess?.invoke {}
+                }
+                val stemsOn = settings.djModeEnabled && settings.djStemsEnabled
+                text(
+                    id = "djStemsServerUrl",
+                    title = stringResource(Res.string.dj_stems_server),
+                    description = settings.djStemsServerUrl.ifBlank { stringResource(Res.string.dj_stems_server_desc) },
+                    value = settings.djStemsServerUrl,
+                    placeholder = stringResource(Res.string.dj_stems_server_placeholder),
+                    enabled = stemsOn,
+                ) { settings.djStemsServerUrl = it.trim() }
+                text(
+                    id = "djStemsServerKey",
+                    title = stringResource(Res.string.dj_stems_key),
+                    description = stringResource(Res.string.dj_stems_key_desc),
+                    value = settings.djStemsServerKey,
+                    placeholder = stringResource(Res.string.dj_stems_key_placeholder),
+                    secret = true,
+                    enabled = stemsOn,
+                ) { settings.djStemsServerKey = it.trim() }
+                custom(
+                    id = "djStemsTest",
+                    title = stringResource(Res.string.dj_stems_test),
+                    description = stringResource(Res.string.dj_stems_test_desc),
+                    enabled = stemsOn,
+                ) {
+                    DjStemsTestRow(
+                        title = stringResource(Res.string.dj_stems_test),
+                        description = stringResource(Res.string.dj_stems_test_desc),
+                        enabled = stemsOn,
+                    )
                 }
             }
         }

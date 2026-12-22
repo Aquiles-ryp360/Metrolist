@@ -15,6 +15,7 @@ import com.metrolist.shared.playback.ffmpeg.SabrInputStream
 import com.metrolist.shared.youtube.playback.PlaybackResource
 import com.metrolist.shared.youtube.playback.sabrAudioPlaybackChunks
 import io.ktor.client.HttpClient
+import java.io.File
 import java.io.IOException
 import kotlin.math.abs
 
@@ -153,15 +154,28 @@ internal class MediaCodecPcmProbe private constructor(
                     return null
                 }
             val dataSource = source?.let(::SeekableSourceMediaDataSource)
-            val extractor = MediaExtractor()
-            try {
+            return open(source, dataSource, resource.durationSeconds?.times(1_000L) ?: 0L, onFailure) { extractor ->
                 if (dataSource != null) {
                     extractor.setDataSource(dataSource)
                 } else {
                     // No reusable seekable source (plain direct file): let the extractor open the URL itself.
-                    val uri = resource.url.takeIf { it.isNotBlank() }?.toUri() ?: return failOpen(extractor, dataSource, source)
-                    extractor.setDataSource(context, uri, resource.headers)
+                    extractor.setDataSource(context, resource.url.ifBlank { throw IOException("no url") }.toUri(), resource.headers)
                 }
+            }
+        }
+
+        fun open(file: File): MediaCodecPcmProbe? = open(null, null, 0L, {}) { it.setDataSource(file.path) }
+
+        private fun open(
+            source: SeekableMediaSource?,
+            dataSource: SeekableSourceMediaDataSource?,
+            fallbackDurationMs: Long,
+            onFailure: (Throwable) -> Unit,
+            setSource: (MediaExtractor) -> Unit,
+        ): MediaCodecPcmProbe? {
+            val extractor = MediaExtractor()
+            try {
+                setSource(extractor)
                 val trackIndex =
                     (0 until extractor.trackCount).firstOrNull {
                         extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
@@ -175,7 +189,7 @@ internal class MediaCodecPcmProbe private constructor(
                     if (format.containsKey(MediaFormat.KEY_DURATION)) {
                         format.getLong(MediaFormat.KEY_DURATION) / 1_000L
                     } else {
-                        resource.durationSeconds?.times(1_000L) ?: 0L
+                        fallbackDurationMs
                     }
                 val codec = MediaCodec.createDecoderByType(mime)
                 codec.configure(format, null, null, 0)

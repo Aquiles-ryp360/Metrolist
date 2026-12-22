@@ -65,6 +65,7 @@ import com.metrolist.shared.equalizer.EqualizerProfiles
 import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.model.isLive
 import com.metrolist.shared.model.isPodcast
+import com.metrolist.shared.playback.DjStemSwap
 import com.metrolist.shared.playback.DjTimedMix
 import com.metrolist.shared.playback.MusicQueue
 import com.metrolist.shared.playback.MusicQueueSnapshot
@@ -1637,6 +1638,7 @@ class ExoPlaybackPlayer(
     }
 
     override fun setDjTimedMix(mix: DjTimedMix?): Boolean {
+        if (mix == null) stopDjStems()
         val next = nextPlayer ?: return false
         val outgoing = silenceSupport.getValue(exo).playoutTracker
         val incoming = silenceSupport.getValue(next).playoutTracker
@@ -1672,6 +1674,26 @@ class ExoPlaybackPlayer(
         deck = PcmCrossfade.Deck(mix, tracker.mediaClockOffsetUs(player.currentPosition * 1_000L)),
     )
 
+    override fun playDjOutgoingStem(swap: DjStemSwap): Boolean {
+        val support = silenceSupport.getValue(exo)
+        val offsetUs = support.playoutTracker.mediaClockOffsetUs(exo.currentPosition * 1_000L)
+        if (!support.djStems.accepts(swap.stem) || !support.djStems.isAhead(swap, offsetUs)) return false
+        support.djStems.play(swap, offsetUs)
+        return true
+    }
+
+    override fun playDjIncomingStem(swap: DjStemSwap): Boolean {
+        val next = nextPlayer ?: return false
+        val support = silenceSupport.getValue(next)
+        if (!support.djStems.accepts(swap.stem)) return false
+        support.djStems.play(swap, support.playoutTracker.mediaClockOffsetUs(next.currentPosition * 1_000L))
+        return true
+    }
+
+    private fun stopDjStems() {
+        silenceSupport.values.forEach { it.djStems.stop() }
+    }
+
     override fun seekNextPlayback(positionMs: Long) {
         val next = nextPlayer ?: return
         if (nextStarted) return
@@ -1688,6 +1710,7 @@ class ExoPlaybackPlayer(
         get() = nextPlayer != null && nextPlaylistIndex == C.INDEX_UNSET
 
     override fun clearDjTransition() {
+        stopDjStems()
         djTransitionProcessors.values.forEach { processor ->
             processor.lowShelfGainDb = 0f
             processor.highPassCutoffHz = 0f

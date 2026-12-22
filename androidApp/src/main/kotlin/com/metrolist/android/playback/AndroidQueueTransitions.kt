@@ -10,12 +10,14 @@ import com.metrolist.innertubex.extraction.AudioQuality
 import com.metrolist.innertubex.extraction.strategy.PlaybackClientCatalog
 import com.metrolist.shared.api.lyrics.LyricsTranslationClient
 import com.metrolist.shared.api.musicvideo.MusicVideoResolver
+import com.metrolist.shared.api.stems.DjStemKind
 import com.metrolist.shared.api.voice.DjVoice
 import com.metrolist.shared.api.voice.DjVoiceAnnouncer
 import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.model.canSwitchToAudioTrack
 import com.metrolist.shared.model.isPodcast
 import com.metrolist.shared.model.isVideoSong
+import com.metrolist.shared.playback.ACAPELLA_PREROLL_MS
 import com.metrolist.shared.playback.DJ_PREROLL_MS
 import com.metrolist.shared.playback.DjAiCredentials
 import com.metrolist.shared.playback.DjAiSetOracle
@@ -26,9 +28,11 @@ import com.metrolist.shared.playback.DjMixMode
 import com.metrolist.shared.playback.DjMixOptions
 import com.metrolist.shared.playback.DjMixPlan
 import com.metrolist.shared.playback.DjNarration
+import com.metrolist.shared.playback.DjStem
 import com.metrolist.shared.playback.DjTimedMix
 import com.metrolist.shared.playback.DjTrackAnalysis
 import com.metrolist.shared.playback.DjTrackHands
+import com.metrolist.shared.playback.DjVoiceActivity
 import com.metrolist.shared.playback.KeyEstimate
 import com.metrolist.shared.playback.PLAYBACK_FORWARD_PRE_CACHE_COUNT
 import com.metrolist.shared.playback.PLAYBACK_PRE_CACHE_DELAY_MS
@@ -45,7 +49,11 @@ import com.metrolist.shared.playback.djMixOptions
 import com.metrolist.shared.playback.djOutgoingHighPassHz
 import com.metrolist.shared.playback.djSyncNudge
 import com.metrolist.shared.playback.ffmpeg.DirectPlaybackCache
+import com.metrolist.shared.playback.incomingSwap
 import com.metrolist.shared.playback.mixCompatibility
+import com.metrolist.shared.playback.outgoingSwap
+import com.metrolist.shared.playback.pitchShifted
+import com.metrolist.shared.playback.placeAcapella
 import com.metrolist.shared.playback.playbackCrossfadeDurationMs
 import com.metrolist.shared.playback.playbackCrossfadeGains
 import com.metrolist.shared.playback.playbackCrossfadeProgress
@@ -127,6 +135,12 @@ internal class AndroidQueueTransitions(
         private const val DJ_OUTPUT_SETTLE_MS = 600L
         private const val DJ_SYNC_SAMPLES = 15
         private const val DJ_MAX_START_LATENCY_MS = 900.0
+
+        // An acapella: how long before its first word the voice must be in place, how far off the beat it may be, and the
+        // shortest phrase worth waiting for the server for.
+        private const val DJ_STEM_LEAD_MS = 1_200.0
+        private const val DJ_MAX_VOICE_ERROR_MS = 60.0
+        private const val DJ_MIN_PHRASE_MS = 9_000.0
 
         // Who picks a timed mix: the AI, or without its answer a one-in-three chance on pairs that surely fit. Never two
         // transitions in a row, so they stay a surprise.
@@ -221,6 +235,9 @@ internal class AndroidQueueTransitions(
     private var djPhaseJob: Job? = null
     private var djOutgoingAnalysis: DjTrackAnalysis? = null
     private var djIncomingAnalysis: DjTrackAnalysis? = null
+
+    // Start and length of the stretch the outgoing analysis covers.
+    private var djOutgoingWindow = 0L to 0L
     private val djOutgoingEndPhase: TempoEstimate? get() = djOutgoingAnalysis?.tempo
     private val djIncomingStartPhase: TempoEstimate? get() = djIncomingAnalysis?.tempo
 
@@ -232,6 +249,15 @@ internal class AndroidQueueTransitions(
     // The timed mix planned for the next transition, and the job that waits for its moment. The start latency is what
     // the last mixes measured between starting the next track and hearing it, so each one starts closer to the beat.
     private var djTimedMix: DjTimedMix? = null
+
+    // An acapella needs both songs separated by the user's server. The stems belong to [djTimedMix] or the mix that runs.
+    private class DjMixStems(
+        val voice: DjStem,
+        val music: DjStem?,
+    )
+
+    private var djMixStems: DjMixStems? = null
+    private var djSeparating = false
     private var djTimedMixJob: Job? = null
     private val djRecentModes = ArrayDeque<DjMixMode>()
     private var djStartLatencyMs = 150.0
@@ -246,6 +272,7 @@ internal class AndroidQueueTransitions(
     // stall the audio path (and, through binder, the UI). Serializing them keeps the probing off the hot path.
     private val djProbeMutex = Mutex()
     private var djTransitionPlan: DjMixPlan? = null
+    private val djStemSeparator by lazy { DjStemSeparator(context, GlobalContext.get().get(), djProbeMutex) }
 
     // DJ mode (Phase Voz): the announcer (null when the platform has none), the account's voices cached once,
     // the line planned for the next transition, and a short memory of the last voice and lines so the brain
@@ -885,6 +912,7 @@ internal class AndroidQueueTransitions(
         val windowMs = if (testMode) DJ_TEST_WINDOW_MS else DJ_ANALYSIS_WINDOW_MS
         val windowStart =
             if (testMode) DJ_TEST_WINDOW_START_MS else (durationMs - DJ_ANALYSIS_WINDOW_MS).coerceAtLeast(0L)
+        djOutgoingWindow = windowStart to windowMs
         djPhaseJob =
             scope.launch {
                 val startedAt = SystemClock.elapsedRealtime()
@@ -920,6 +948,8 @@ internal class AndroidQueueTransitions(
         djTimedMixJob?.cancel()
         djTimedMixJob = null
         djTimedMix = null
+        djMixStems = null
+        djSeparating = false
     }
 
     // The measurements say which mixes this pair allows, the AI picks among them, and the measurements again say where
@@ -930,6 +960,13 @@ internal class AndroidQueueTransitions(
             Settings.shared.djMixStyle
                 .takeIf { DjDiagnostics.sink != null }
                 ?.let { style -> DjMixMode.entries.firstOrNull { it.id == style } }
+        if (forced == DjMixMode.ACAPELLA) {
+            val options = timedMixOptions(unchecked = true)
+            computeDjTransitionPlan(emptyList())
+            val ready = options.acapellaShift != null && djStemSeparator.isAvailable()
+            scheduleTimedMix(if (ready) prepareAcapella(options, unchecked = true) else null, "forced for testing ($forced)", options)
+            return
+        }
         if (forced != null) {
             val options = timedMixOptions(unchecked = true)
             scheduleTimedMix(options.mixes.firstOrNull { it.mode == forced }, "forced for testing ($forced)", options)
@@ -937,8 +974,12 @@ internal class AndroidQueueTransitions(
             return
         }
         val options = timedMixOptions()
-        val possible = options.mixes.map { it.mode }
-        DjDiagnostics.log { "mix modes possible: ${possible.ifEmpty { "only BLEND" }}, ${options.reason}" }
+        val acapella = options.acapellaShift != null && djStemSeparator.isAvailable()
+        val possible = options.mixes.map { it.mode } + listOfNotNull(DjMixMode.ACAPELLA.takeIf { acapella })
+        DjDiagnostics.log {
+            "mix modes possible: ${possible.ifEmpty { "only BLEND" }}, ${options.reason}, " +
+                "voice ${options.acapellaShift?.let { "fits moved $it semitones" } ?: "does not fit"}"
+        }
         computeDjTransitionPlan(possible)
         val plan = djTransitionPlan
         val last = djRecentModes.lastOrNull { it != DjMixMode.BLEND }
@@ -951,8 +992,91 @@ internal class AndroidQueueTransitions(
                 Random.nextFloat() >= DJ_SURPRISE_CHANCE -> DjMixMode.BLEND to "no AI answer, chance said no"
                 else -> (possible.filter { it != last }.ifEmpty { possible }).random() to "no AI answer, chance said yes"
             }
+        if (mode == DjMixMode.ACAPELLA) {
+            scheduleTimedMix(prepareAcapella(options, unchecked = false), "$mode chosen by $chooser", options)
+            return
+        }
         val placed = if (mode == DjMixMode.BLEND) options else timedMixOptions()
         scheduleTimedMix(placed.mixes.firstOrNull { it.mode == mode }, "$mode chosen by $chooser", placed)
+    }
+
+    // Has both songs separated while the current one plays, and only then looks for the phrase, because where the voice is
+    // decides where the mix goes. Null leaves the plain blend, for any reason: a server that is slow, off or fails, no
+    // voice, or no phrase left to sing.
+    private suspend fun prepareAcapella(
+        options: DjMixOptions,
+        unchecked: Boolean,
+    ): DjTimedMix? {
+        val outgoing = djOutgoingAnalysis ?: return null
+        val incoming = djIncomingAnalysis ?: return null
+        val outgoingResource = player.currentPlaybackResource.value ?: return null
+        val incomingResource = nextTrackPreloadResource ?: return null
+        val (outgoingStartMs, outgoingWindowMs) = djOutgoingWindow
+        val leadMs = ACAPELLA_PREROLL_MS + DJ_MIX_SETUP_MS + 1_000.0
+        djSeparating = true
+        try {
+            val clips =
+                djStemSeparator.separate(
+                    listOf(
+                        clipRequest(outgoingResource, outgoingStartMs, outgoingWindowMs, DjStemKind.VOCALS),
+                        clipRequest(incomingResource, 0L, DJ_ANALYSIS_WINDOW_MS, DjStemKind.VOCALS, DjStemKind.INSTRUMENTAL),
+                    ),
+                    keepWaiting = {
+                        withContext(Dispatchers.Main.immediate) {
+                            player.getRealtimePositionMs() + leadMs + DJ_MIN_PHRASE_MS < outgoing.endMs
+                        }
+                    },
+                ) ?: return null
+            val voice = clips[0].load(DjStemKind.VOCALS)
+            val incomingVoice = clips[1].load(DjStemKind.VOCALS)
+            if (voice == null || incomingVoice == null) {
+                DjDiagnostics.log { "stems: the server's audio could not be read, it must be 16-bit FLAC" }
+                return null
+            }
+            val earliestStartMs = player.getRealtimePositionMs() + leadMs
+            return withContext(Dispatchers.Default) {
+                val sung = DjVoiceActivity(voice, outgoing.harmony.peakLevel)
+                if (!sung.hasVoice) {
+                    DjDiagnostics.log { "acapella given up: nobody sings in this part of the song" }
+                    return@withContext null
+                }
+                val place =
+                    placeAcapella(
+                        outgoing = outgoing,
+                        incoming = incoming,
+                        outgoingVoice = sung,
+                        incomingVoice = DjVoiceActivity(incomingVoice, incoming.harmony.peakLevel),
+                        earliestStartMs = earliestStartMs,
+                        unchecked = unchecked,
+                    )
+                if (place == null) {
+                    DjDiagnostics.log { "acapella given up: no sung phrase left to use" }
+                    return@withContext null
+                }
+                val shift = options.acapellaShift ?: 0
+                val music = if (place.incomingSings) clips[1].load(DjStemKind.INSTRUMENTAL) ?: return@withContext null else null
+                val stems = DjMixStems(voice.pitchShifted(shift), music)
+                DjDiagnostics.log {
+                    "acapella ready: voice moved $shift semitones, " +
+                        "next song ${if (music == null) "has no voice there, plays as it is" else "plays without its voice"}"
+                }
+                place.mix to stems
+            }?.let { (mix, stems) ->
+                djMixStems = stems
+                mix
+            }
+        } finally {
+            djSeparating = false
+        }
+    }
+
+    private fun clipRequest(
+        resource: PlaybackResource,
+        startMs: Long,
+        windowMs: Long,
+        vararg kinds: DjStemKind,
+    ) = DjClipRequest(resource.videoId, startMs, windowMs, kinds.toSet()) {
+        MediaCodecPcmProbe.open(context, resource, GlobalYouTube.client)
     }
 
     private fun timedMixOptions(unchecked: Boolean = false): DjMixOptions {
@@ -1026,17 +1150,26 @@ internal class AndroidQueueTransitions(
     }
 
     /** Mix time at which the incoming track starts playing, muted. */
-    private fun mixRunUpStartMs(mix: DjTimedMix): Double = -mix.layerBeats * mix.beatMs - DJ_PREROLL_MS
+    private fun mixRunUpStartMs(mix: DjTimedMix): Double = -mix.layerBeats * mix.beatMs - mix.prerollMs
 
     // Moves the next track to its place, starts it muted and brings it onto the beat before anyone hears it. Returns the
     // mix to play, without its overlap if the two tracks could not be brought close enough, or null to give up.
     private suspend fun runUpTimedMix(mix: DjTimedMix): DjTimedMix? {
         val runUpMs = mixRunUpStartMs(mix)
+        val stems = djMixStems
+        djMixStems = null
 
         fun outgoingMixMs() = player.getRealtimePositionMs() - mix.outDropMs
         if (!player.setDjTimedMix(mix)) {
             DjDiagnostics.log { "${mix.mode} given up: the audio output cannot be shaped" }
             return null
+        }
+        if (mix.mode == DjMixMode.ACAPELLA) {
+            val music = stems?.music
+            if (stems == null || (music != null && !player.playDjIncomingStem(mix.incomingSwap(music)))) {
+                DjDiagnostics.log { "ACAPELLA given up: the separated music does not match the next track's audio" }
+                return null
+            }
         }
         djNextTrackMoved = true
         player.setNextPlaybackBeatmatch(mix.speed)
@@ -1048,7 +1181,7 @@ internal class AndroidQueueTransitions(
                 while (!player.isNextPlaybackReady) delay(20)
                 true
             } == true
-        if (!ready || outgoingMixMs() > runUpMs + DJ_PREROLL_MS / 4) {
+        if (!ready || outgoingMixMs() > runUpMs + mix.prerollMs / 4) {
             DjDiagnostics.log { "${mix.mode} given up: the next track was not ready in time" }
             return null
         }
@@ -1063,7 +1196,9 @@ internal class AndroidQueueTransitions(
         if (!rendering) return null
         djAppliedBeatmatchSpeed = mix.speed
 
-        val heardAtMs = -mix.layerBeats * mix.beatMs
+        // The voice has to be swapped in before the output takes the samples it starts with.
+        val stemLeadMs = if (mix.mode == DjMixMode.ACAPELLA) DJ_STEM_LEAD_MS else 0.0
+        val heardAtMs = -mix.layerBeats * mix.beatMs - stemLeadMs
         var errorMs = Double.POSITIVE_INFINITY
         var firstMeasure = true
         while (outgoingMixMs() < heardAtMs - DJ_OUTPUT_SETTLE_MS - DJ_SYNC_SAMPLES * CROSSFADE_UPDATE_INTERVAL_MS) {
@@ -1080,6 +1215,23 @@ internal class AndroidQueueTransitions(
             player.setNextPlaybackBeatmatch(mix.speed * nudge.speedFactor)
             delay(nudge.durationMs)
             player.setNextPlaybackBeatmatch(mix.speed)
+        }
+        if (mix.mode == DjMixMode.ACAPELLA) {
+            // Singing is looser than a drum, so it bears a larger error than two beats on top of each other.
+            val problem =
+                when {
+                    stems == null -> "no voice"
+
+                    abs(errorMs) > DJ_MAX_VOICE_ERROR_MS -> "$errorMs ms off the beat"
+
+                    !player.playDjOutgoingStem(
+                        mix.outgoingSwap(stems.voice),
+                    ) -> "the voice came too late or does not match the track's audio"
+
+                    else -> return mix
+                }
+            DjDiagnostics.log { "ACAPELLA reduced to DROP: $problem" }
+            return mix.withoutLayer()
         }
         if (mix.layerBeats > 0 && abs(errorMs) > DJ_MAX_FLAM_MS) {
             DjDiagnostics.log { "MASHUP reduced to DROP: ${errorMs.roundToInt()}ms apart would sound like two drummers" }
@@ -1157,7 +1309,7 @@ internal class AndroidQueueTransitions(
         stopAfterCurrentSong: Boolean,
     ) {
         val plan = djTransitionPlan ?: return
-        if (!plan.cutEarly || duration <= 0L) return
+        if (!plan.cutEarly || duration <= 0L || djSeparating) return
         if (nextTrackPreloadToken == null || !isPlaying || isGapless || stopAfterCurrentSong) return
         if (queue.repeatMode.value == Player.REPEAT_MODE_ONE) return
         // Test mode pulls the brain's cut into a short early window so it is quick and obvious to hear; real
