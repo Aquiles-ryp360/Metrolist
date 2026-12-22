@@ -3,6 +3,7 @@ package com.metrolist.android.playback
 import com.metrolist.shared.api.lyrics.LyricsUtils
 import com.metrolist.shared.api.stems.DjStemKind
 import com.metrolist.shared.model.SongItem
+import com.metrolist.shared.model.isLive
 import com.metrolist.shared.model.isPodcast
 import com.metrolist.shared.playback.DjAcapellaFit
 import com.metrolist.shared.playback.DjAcapellaIdea
