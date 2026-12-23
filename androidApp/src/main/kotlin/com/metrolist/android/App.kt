@@ -52,6 +52,7 @@ import com.metrolist.android.scrobble.LastFmSessionNotification
 import com.metrolist.android.ui.GlobalPlaybackNetworkMonitor
 import com.metrolist.android.update.AppUpdateManager
 import com.metrolist.android.utils.CrashHandler
+import com.metrolist.android.utils.DjLogFile
 import com.metrolist.android.utils.IconUtils
 import com.metrolist.android.utils.SentryManager
 import com.metrolist.android.utils.createAppImageLoader
@@ -316,7 +317,11 @@ class App :
 
         if (BuildConfig.DEBUG) {
             Timber.plant(Timber.DebugTree())
-            DjDiagnostics.sink = { message -> Log.d(DjDiagnostics.TAG, message) }
+            val djLog = DjLogFile(noBackupFilesDir).apply { recordCrashes() }
+            DjDiagnostics.sink = { message ->
+                Log.d(DjDiagnostics.TAG, message)
+                djLog.write(message)
+            }
             logLastExits()
         }
 
