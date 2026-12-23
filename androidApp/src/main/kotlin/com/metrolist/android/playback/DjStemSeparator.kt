@@ -40,6 +40,10 @@ internal class DjSeparatedClip(
             try {
                 val pcm = readAll(probe) ?: return@withContext null
                 DjStem(startMs, probe.sampleRate, probe.channels, pcm).resampled(sampleRate)
+            } catch (error: IllegalStateException) {
+                // What a broken or reclaimed MediaCodec throws.
+                DjDiagnostics.log { "stems: $name could not be decoded, ${DjDiagnostics.describeError(error)}" }
+                null
             } finally {
                 probe.close()
             }
@@ -86,8 +90,8 @@ internal class DjStemSeparator(
     private val root = File(context.cacheDir, "dj-stems")
     private val failed = HashSet<String>()
 
-    /** Whether asking for a separation has a chance now. */
-    suspend fun isAvailable(): Boolean {
+    /** Whether asking for a separation has a chance now. Jobs for the [plannedSongs] are never too old to be asked for. */
+    suspend fun isAvailable(plannedSongs: Set<String>): Boolean {
         val settings = Settings.shared
         if (!settings.djStemsEnabled || settings.djStemsServerUrl.isBlank()) return false
         val status = client.check()
@@ -98,7 +102,7 @@ internal class DjStemSeparator(
         DjDiagnostics.log { "stems: server ready, model=${status.model} device=${status.device}" }
         withContext(Dispatchers.IO) {
             keepOnlyFrom(status.model)
-            deleteForgottenJobs()
+            deleteForgottenJobs(plannedSongs)
         }
         return true
     }
@@ -283,11 +287,11 @@ internal class DjStemSeparator(
     }
 
     // Jobs of mixes that were dropped while the server could not be told.
-    private suspend fun deleteForgottenJobs() {
+    private suspend fun deleteForgottenJobs(plannedSongs: Set<String>) {
         val before = System.currentTimeMillis() - JOB_KEPT_MS
         for (directory in root.listFiles { file -> file.isDirectory }.orEmpty()) {
             val job = File(directory, JOB_FILE)
-            if (!job.isFile || job.lastModified() > before) continue
+            if (!job.isFile || job.lastModified() > before || directory.name.substringBefore('@') in plannedSongs) continue
             val id = runCatching { job.readText() }.getOrNull()
             if (!id.isNullOrBlank()) runCatching { client.delete(id) }.onFailure { if (it is CancellationException) throw it }
             job.delete()

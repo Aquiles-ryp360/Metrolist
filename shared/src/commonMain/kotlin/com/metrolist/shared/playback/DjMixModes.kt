@@ -29,6 +29,18 @@ enum class DjMixMode(
     ACAPELLA("acapella"),
 }
 
+/** The style that a test build can force to hear a separated voice by itself: see [DjTimedMix.voiceAlone]. */
+const val DJ_VOICE_ALONE_STYLE = "acapella-voice"
+
+/** How a test build looks for acapellas, if it does not leave them to the AI. */
+enum class DjAcapellaTest {
+    /** Any songs that fit, picked by the measurements. */
+    FITTING,
+
+    /** Any song that has a voice. See [DjTimedMix.voiceAlone]. */
+    VOICE_ALONE,
+}
+
 /**
  * A mix that is timed in beats. Everything is laid out around the drop: [outDropMs] of the outgoing track and
  * [inDropMs] of the incoming one, both a beat 1, are heard at the same instant. Mix time is the outgoing track's
@@ -54,6 +66,8 @@ data class DjTimedMix(
     /** How much louder the separated voice of an acapella plays, and at what level the music under it. See [balanced]. */
     val voiceGain: Float = 1f,
     val musicGain: Float = MUSIC_LEVEL,
+    /** Keeps the incoming track of an acapella silent until the drop, to judge the separated voice by itself. */
+    val voiceAlone: Boolean = false,
 ) {
     /** When the two tracks are first layered, or the rise begins. */
     val layerStartMs: Double get() = -maxOf(layerBeats, buildBeats) * beatMs
@@ -80,7 +94,14 @@ data class DjTimedMix(
     ): Double = (outPositionMs - outDropMs) - (inPositionMs - inDropMs) / speed
 
     /** The same drop without the stretch where both tracks overlap, for when they could not be brought in step. */
-    fun withoutLayer(): DjTimedMix = copy(mode = DjMixMode.DROP, layerBeats = 0, buildBeats = DROP_BUILD_BEATS, tailBeats = DROP_TAIL_BEATS)
+    fun withoutLayer(): DjTimedMix =
+        copy(
+            mode = DjMixMode.DROP,
+            layerBeats = 0,
+            buildBeats = DROP_BUILD_BEATS,
+            tailBeats = DROP_TAIL_BEATS,
+            voiceAlone = false,
+        )
 }
 
 /**
@@ -202,7 +223,9 @@ class DjAcapella(
  * Finds the phrase of [outgoing] to keep singing and the bar of [incoming] to land on. The phrase should be sung through,
  * end within the last beat before the drop, and leave the drop to a new phrase of the incoming voice. Null when there is
  * no such phrase left. The voices may cover less than the analyses; the mix stays inside them. [phraseEndMs] and [dropMs]
- * are where somebody would like the phrase to end and the incoming track to drop. The rest is as in [djMixOptions].
+ * are where somebody would like the phrase to end and the incoming track to drop. With [voiceAlone] nothing plays under
+ * the voice, so the tempos need not match. [unchecked] accepts a phrase that seems hardly sung, for when only the lyrics
+ * are known. The rest is as in [djMixOptions].
  */
 fun placeAcapella(
     outgoing: DjTrackAnalysis,
@@ -213,10 +236,11 @@ fun placeAcapella(
     unchecked: Boolean = false,
     phraseEndMs: Double? = null,
     dropMs: Double? = null,
+    voiceAlone: Boolean = false,
 ): DjAcapella? {
     val out = outgoing.grid ?: return null
     val inc = incoming.grid ?: return null
-    val speed = beatmatchSpeed(out.bpm, inc.bpm) ?: 1f.takeIf { unchecked } ?: return null
+    val speed = if (voiceAlone) 1f else beatmatchSpeed(out.bpm, inc.bpm) ?: return null
     val beat = out.beatMs
     val lengthMs = outgoing.endMs - outgoing.startMs
     val candidates =
@@ -239,7 +263,7 @@ fun placeAcapella(
                     val sungToTheEnd = outgoingVoice.between(outDrop - 5 * beat, outDrop - beat)
                     val finished = 1.0 - outgoingVoice.between(outDrop - 0.9 * beat, outDrop)
                     if (sung < if (unchecked) 0.1 else MIN_SUNG) return@mapNotNull null
-                    if (!unchecked && finished < MIN_FINISHED) return@mapNotNull null
+                    if (!unchecked && !voiceAlone && finished < MIN_FINISHED) return@mapNotNull null
                     val late = (outDrop - outgoing.startMs) / lengthMs
                     val score =
                         1.5 * sung + finished + 0.5 * sungToTheEnd + 0.4 * late + (if (layerBeats >= 32) 0.3 else 0.0) -
@@ -254,13 +278,14 @@ fun placeAcapella(
                             layerBeats = layerBeats,
                             buildBeats = ACAPELLA_BUILD_BEATS,
                             tailBeats = ACAPELLA_TAIL_BEATS,
+                            voiceAlone = voiceAlone,
                         )
                     score to mix
                 }
         }
     val mix = candidates.maxByOrNull { it.first }?.second ?: return null
     val sings = incomingVoice.between(mix.incomingPositionMs(mix.startMs), mix.inDropMs)
-    return DjAcapella(mix, incomingSings = sings > SINGS_UNDER)
+    return DjAcapella(mix, incomingSings = !voiceAlone && sings > SINGS_UNDER)
 }
 
 // A voice needs music to sing over. How full it is in the stretch from [fromMs] to the drop, and above all how it enters.

@@ -28,6 +28,7 @@ internal class SavedAcapellas(
         val reason: String,
         val tries: Int,
         val mix: Mix?,
+        val voiceAlone: Boolean = false,
     )
 
     /** When a line is sung. Its words are not needed any more. */
@@ -53,7 +54,7 @@ internal class SavedAcapellas(
     )
 }
 
-/** Keeps the planned acapellas in one small file of the app cache, for half a day at most. */
+/** Keeps the planned acapellas in one small file of the app cache, for a few days at most. */
 internal class DjAcapellaStore(
     context: Context,
 ) {
@@ -88,6 +89,7 @@ internal class DjAcapellaStore(
     }
 
     private companion object {
-        const val MAX_AGE_MS = 12 * 60 * 60 * 1_000L
+        // A mix is only used while both of its songs are still to come, so an old one does no harm.
+        const val MAX_AGE_MS = 3 * 24 * 60 * 60 * 1_000L
     }
 }

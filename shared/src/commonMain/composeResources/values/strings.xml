@@ -3275,7 +3275,7 @@
     <!-- Translators: Label in the DJ settings of test builds for the option that forces one way of mixing songs. -->
     <string name="dj_mix_style">Force a mix style</string>
     <!-- Translators: Supporting text beneath the option that forces one way of mixing songs. -->
-    <string name="dj_mix_style_desc">Only for testing: use it in every transition, even if the songs don\u0027t fit</string>
+    <string name="dj_mix_style_desc">Only for testing: use it whenever it can be played, without waiting for the AI</string>
     <!-- Translators: Mix style in the DJ settings: one song fades out while the next fades in. -->
     <string name="dj_mix_style_blend">Blend</string>
     <!-- Translators: Mix style in the DJ settings: the current song is cut with an echo and the next one starts at full power on the beat. -->
@@ -3284,6 +3284,8 @@
     <string name="dj_mix_style_mashup">Mashup</string>
     <!-- Translators: Name in the DJ settings of the mix where the voice of one song is heard over the music of the next. -->
     <string name="dj_mix_style_acapella">Acapella</string>
+    <!-- Translators: Test option in the DJ settings: the separated voice of a song is heard with no music at all, to judge how clean it is. -->
+    <string name="dj_mix_style_voice_alone">Voice alone</string>
     <!-- Translators: Section label in the DJ settings for separating the voice of a song from its music. -->
     <string name="dj_section_stems">Voice separation</string>
     <!-- Translators: Note under the voice separation section in the DJ settings. -->

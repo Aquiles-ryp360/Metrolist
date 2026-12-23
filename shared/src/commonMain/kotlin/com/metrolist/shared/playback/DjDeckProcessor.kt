@@ -62,6 +62,9 @@ fun outgoingDeckState(
     val rise = ramp(beat, -mix.buildBeats.toDouble(), mix.buildBeats - 1.0)
     state.highPassHz =
         when {
+            // Whoever listens to the voice alone wants to hear what the separation left in it.
+            mix.voiceAlone -> 0f
+
             // Below the voice there are only leftovers of the kick and the bass it was separated from.
             acapella && mixMs >= mix.layerStartMs - DECK_LEAD_MS -> VOICE_LOW_HZ
 
@@ -88,7 +91,7 @@ fun incomingDeckState(
     state.echoReturn = 0f
     // The beat is measured where the hit rises, so opening a little earlier keeps its attack.
     val dropped = ramp(mixMs, -DECK_LEAD_MS, OPEN_MS)
-    if (mix.layerBeats == 0) {
+    if (mix.layerBeats == 0 || mix.voiceAlone) {
         state.gain = dropped
         state.highPassHz = 0f
         return

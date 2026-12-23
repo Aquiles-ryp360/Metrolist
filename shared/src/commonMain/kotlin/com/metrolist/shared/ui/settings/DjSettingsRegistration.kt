@@ -17,6 +17,7 @@ import androidx.compose.runtime.Composable
 import com.metrolist.shared.api.lyrics.AiProviderPresets
 import com.metrolist.shared.api.stems.DjStemServer
 import com.metrolist.shared.generated.resources.*
+import com.metrolist.shared.playback.DJ_VOICE_ALONE_STYLE
 import com.metrolist.shared.playback.DjDiagnostics
 import com.metrolist.shared.playback.DjMixMode
 import com.metrolist.shared.settings.Settings
@@ -96,6 +97,7 @@ internal fun SettingsUiRegistryBuilder.registerDjSettings(host: SharedSettingsHo
                         SettingsChoice(DjMixMode.DROP.id, stringResource(Res.string.dj_mix_style_drop)),
                         SettingsChoice(DjMixMode.MASHUP.id, stringResource(Res.string.dj_mix_style_mashup)),
                         SettingsChoice(DjMixMode.ACAPELLA.id, stringResource(Res.string.dj_mix_style_acapella)),
+                        SettingsChoice(DJ_VOICE_ALONE_STYLE, stringResource(Res.string.dj_mix_style_voice_alone)),
                     )
                 choice(
                     id = "djMixStyle",

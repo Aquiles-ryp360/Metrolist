@@ -18,6 +18,8 @@ import com.metrolist.shared.model.isPodcast
 import com.metrolist.shared.model.isVideoSong
 import com.metrolist.shared.playback.ACAPELLA_PREROLL_MS
 import com.metrolist.shared.playback.DJ_PREROLL_MS
+import com.metrolist.shared.playback.DJ_VOICE_ALONE_STYLE
+import com.metrolist.shared.playback.DjAcapellaTest
 import com.metrolist.shared.playback.DjAiCredentials
 import com.metrolist.shared.playback.DjAiSetOracle
 import com.metrolist.shared.playback.DjCandidate
@@ -353,7 +355,7 @@ internal class AndroidQueueTransitions(
                     if (!Settings.shared.djModeEnabled || resource == null) return@collectLatest
                     if (Settings.shared.djStemsEnabled) {
                         djAcapellaPlanner.restore()
-                        djAcapellaPlanner.songStarted(queue.queueSessionId, test = forcedMixMode() == DjMixMode.ACAPELLA)
+                        djAcapellaPlanner.songStarted(queue.queueSessionId, test = forcedAcapella())
                         if (placePlannedSongs()) return@collectLatest
                     }
                     orderUpcomingSet(resource, song)
@@ -930,7 +932,7 @@ internal class AndroidQueueTransitions(
                 val isPlanned =
                     (forced == null || forced == DjMixMode.ACAPELLA) &&
                         djAcapellaPlanner.planFor(player.currentSong.value?.id)?.prepared != null &&
-                        playPlannedAcapella(unchecked = forced != null)
+                        playPlannedAcapella()
                 val startedAt = SystemClock.elapsedRealtime()
                 djOutgoingAnalysis = analyzeTrack(outgoingResource, windowStart, windowMs) { djOutgoingNote = it }
                 djIncomingAnalysis = analyzeTrack(incomingResource, 0L, DJ_ANALYSIS_WINDOW_MS) { djIncomingNote = it }
@@ -973,7 +975,7 @@ internal class AndroidQueueTransitions(
     // the picked one goes, because the answer can take seconds and the song has moved on by then.
     private suspend fun planNextTransition() {
         val forced = forcedMixMode()
-        if ((forced == null || forced == DjMixMode.ACAPELLA) && playPlannedAcapella(unchecked = forced != null)) return
+        if ((forced == null || forced == DjMixMode.ACAPELLA) && playPlannedAcapella()) return
         if (forced == DjMixMode.ACAPELLA) {
             scheduleTimedMix(null, "forced for testing ($forced), none is ready for these songs", timedMixOptions(unchecked = true))
             computeDjTransitionPlan(emptyList())
@@ -1006,13 +1008,20 @@ internal class AndroidQueueTransitions(
 
     // Only the debug build can choose a style; anywhere else a leftover value must not force one.
     private fun forcedMixMode(): DjMixMode? =
-        Settings.shared.djMixStyle
-            .takeIf { DjDiagnostics.sink != null }
-            ?.let { style -> DjMixMode.entries.firstOrNull { it.id == style } }
+        if (forcedAcapella() != null) DjMixMode.ACAPELLA else DjMixMode.entries.firstOrNull { it.id == forcedMixStyle() }
+
+    private fun forcedAcapella(): DjAcapellaTest? =
+        when (forcedMixStyle()) {
+            DjMixMode.ACAPELLA.id -> DjAcapellaTest.FITTING
+            DJ_VOICE_ALONE_STYLE -> DjAcapellaTest.VOICE_ALONE
+            else -> null
+        }
+
+    private fun forcedMixStyle(): String? = Settings.shared.djMixStyle.takeIf { DjDiagnostics.sink != null }
 
     // The acapella that was planned songs ago for this very pair. False when there is none or it cannot be played, which
     // leaves the transition to the usual choice.
-    private suspend fun playPlannedAcapella(unchecked: Boolean): Boolean {
+    private suspend fun playPlannedAcapella(): Boolean {
         if (!Settings.shared.djStemsEnabled) return false
         val plan = djAcapellaPlanner.planFor(player.currentSong.value?.id) ?: return false
 
@@ -1041,10 +1050,14 @@ internal class AndroidQueueTransitions(
             }
             val positionMs = player.getRealtimePositionMs()
             val (mix, stems) =
-                prepared.place(positionMs + ACAPELLA_LEAD_MS, unchecked) { notPlayed("$it at ${positionMs}ms") } ?: return false
+                prepared.place(positionMs + ACAPELLA_LEAD_MS) { notPlayed("$it at ${positionMs}ms") } ?: return false
             DjDiagnostics.log {
                 "acapella ready: voice moved ${prepared.shift} semitones and played at x${mix.voiceGain}, music at x${mix.musicGain}, " +
-                    "next song ${if (stems.music == null) "has no voice there, plays as it is" else "plays without its voice"}"
+                    when {
+                        mix.voiceAlone -> "nothing plays under it"
+                        stems.music == null -> "next song has no voice there, plays as it is"
+                        else -> "next song plays without its voice"
+                    }
             }
             djMixStems = stems
             plan.obstacle = null
@@ -1072,15 +1085,13 @@ internal class AndroidQueueTransitions(
         }
     }
 
-    private fun timedMixOptions(unchecked: Boolean = false): DjMixOptions {
+    private suspend fun timedMixOptions(unchecked: Boolean = false): DjMixOptions {
         val obstacle = timedMixObstacle(allowRepeat = unchecked)
         if (obstacle != null) return DjMixOptions(emptyList(), sure = false, obstacle)
-        return djMixOptions(
-            outgoing = djOutgoingAnalysis,
-            incoming = djIncomingAnalysis,
-            earliestStartMs = player.getRealtimePositionMs() + DJ_PREROLL_MS + DJ_MIX_SETUP_MS + 1_000.0,
-            unchecked = unchecked,
-        )
+        val outgoing = djOutgoingAnalysis
+        val incoming = djIncomingAnalysis
+        val earliestStartMs = player.getRealtimePositionMs() + DJ_PREROLL_MS + DJ_MIX_SETUP_MS + 1_000.0
+        return withContext(Dispatchers.Default) { djMixOptions(outgoing, incoming, earliestStartMs, unchecked) }
     }
 
     private fun scheduleTimedMix(
@@ -1203,7 +1214,7 @@ internal class AndroidQueueTransitions(
                 when {
                     stems == null -> "no voice"
 
-                    abs(errorMs) > DJ_MAX_VOICE_ERROR_MS -> "$errorMs ms off the beat"
+                    !mix.voiceAlone && abs(errorMs) > DJ_MAX_VOICE_ERROR_MS -> "$errorMs ms off the beat"
 
                     !player.playDjOutgoingStem(
                         mix.outgoingSwap(stems.voice),
