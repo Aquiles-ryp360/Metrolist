@@ -94,7 +94,8 @@ class LyricsTranslationClient(
     /**
      * Exposes the shared structured-completion engine so other features (e.g. DJ mode's BPM second
      * opinion) can reuse the configured AI provider, key and protocol without duplicating transport.
-     * The returned string is the model's raw JSON content matching [schema].
+     * The returned string is the model's raw JSON content matching [schema]. A lost connection is a
+     * failed result like any other, never an exception.
      */
     suspend fun askStructured(
         provider: String,
@@ -108,18 +109,20 @@ class LyricsTranslationClient(
         maxTokens: Int,
         temperature: Double = 0.0,
     ): Result<String> =
-        requestStructuredAi(
-            provider = provider,
-            apiKey = apiKey,
-            baseUrl = baseUrl,
-            model = model,
-            systemPrompt = systemPrompt,
-            userPrompt = userPrompt,
-            schemaName = schemaName,
-            schema = schema,
-            maxTokens = maxTokens,
-            temperature = temperature,
-        )
+        runCatchingCancellable {
+            requestStructuredAi(
+                provider = provider,
+                apiKey = apiKey,
+                baseUrl = baseUrl,
+                model = model,
+                systemPrompt = systemPrompt,
+                userPrompt = userPrompt,
+                schemaName = schemaName,
+                schema = schema,
+                maxTokens = maxTokens,
+                temperature = temperature,
+            ).getOrThrow()
+        }
 
     /**
      * Like [askStructured], but lets the model look the answer up on the web when the provider
@@ -141,37 +144,39 @@ class LyricsTranslationClient(
         temperature: Double = 0.0,
     ): Result<String> {
         validateAiCredentials(provider, apiKey, model, baseUrl)?.let { return Result.failure(it) }
-        return when (AiProviderPresets.protocolFor(provider, baseUrl, model)) {
-            AiProtocol.GEMINI -> {
-                requestGeminiCompatible(
-                    provider,
-                    apiKey,
-                    baseUrl,
-                    model,
-                    systemPrompt,
-                    userPrompt,
-                    schema,
-                    maxTokens,
-                    temperature,
-                    grounded = true,
-                )
-            }
+        return runCatchingCancellable {
+            when (AiProviderPresets.protocolFor(provider, baseUrl, model)) {
+                AiProtocol.GEMINI -> {
+                    requestGeminiCompatible(
+                        provider,
+                        apiKey,
+                        baseUrl,
+                        model,
+                        systemPrompt,
+                        userPrompt,
+                        schema,
+                        maxTokens,
+                        temperature,
+                        grounded = true,
+                    )
+                }
 
-            else -> {
-                requestStructuredAi(
-                    provider = provider,
-                    apiKey = apiKey,
-                    baseUrl = baseUrl,
-                    model = model,
-                    systemPrompt = systemPrompt,
-                    userPrompt = userPrompt,
-                    schemaName = schemaName,
-                    schema = schema,
-                    maxTokens = maxTokens,
-                    temperature = temperature,
-                    grounded = true,
-                )
-            }
+                else -> {
+                    requestStructuredAi(
+                        provider = provider,
+                        apiKey = apiKey,
+                        baseUrl = baseUrl,
+                        model = model,
+                        systemPrompt = systemPrompt,
+                        userPrompt = userPrompt,
+                        schemaName = schemaName,
+                        schema = schema,
+                        maxTokens = maxTokens,
+                        temperature = temperature,
+                        grounded = true,
+                    )
+                }
+            }.getOrThrow()
         }
     }
 
