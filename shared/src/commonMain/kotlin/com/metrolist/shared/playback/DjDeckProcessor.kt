@@ -17,8 +17,9 @@ class DjDeckState {
     /** Low cut in Hz; 0 leaves the sound whole. */
     var highPassHz = 0f
 
-    /** Gain of the voice range in dB, to make room for the other track's melody. */
+    /** Gain in dB of the range around [midHz], to make room for the other track's melody. */
     var midDb = 0f
+    var midHz = VOICE_HZ
 
     /** How much of the deck goes into the echo. */
     var echoSend = 0f
@@ -57,24 +58,17 @@ fun outgoingDeckState(
             layered -> 1f - 0.15f * ramp(beat, -mix.layerBeats.toDouble(), 4.0)
             else -> 1f
         }
-    if (acapella) state.gain *= 1f + (mix.voiceGain - 1f) * ramp(mixMs, mix.layerStartMs - DECK_LEAD_MS, OPEN_MS)
-    state.midDb = if (layered) -9f * ramp(beat, -mix.layerBeats.toDouble(), 4.0) else 0f
     val rise = ramp(beat, -mix.buildBeats.toDouble(), mix.buildBeats - 1.0)
-    state.highPassHz =
-        when {
-            // Whoever listens to the voice alone wants to hear what the separation left in it.
-            mix.voiceAlone -> 0f
-
-            // Below the voice there are only leftovers of the kick and the bass it was separated from.
-            acapella && mixMs >= mix.layerStartMs - DECK_LEAD_MS -> VOICE_LOW_HZ
-
-            // The own kick and bass step back in the last two beats, so that those of the next track are heard to come in.
-            acapella -> ramp(beat, -mix.layerBeats - 2.0, 1.5).let { if (it <= 0f) 0f else sweep(OUTGOING_LOW_HZ, BODY_HZ, it) }
-
-            rise <= 0f -> 0f
-
-            else -> sweep(OUTGOING_LOW_HZ, OUTGOING_HIGH_HZ, rise)
-        }
+    state.midDb = if (layered) -9f * ramp(beat, -mix.layerBeats.toDouble(), 4.0) else 0f
+    state.highPassHz = if (rise <= 0f) 0f else sweep(OUTGOING_LOW_HZ, OUTGOING_HIGH_HZ, rise)
+    if (acapella) {
+        // The voice gets louder and loses what is below it while its music fades away, so that no moment gives the change away.
+        val fadeMs = maxOf(mix.fadeBeats * mix.beatMs, OPEN_MS)
+        val alone = ramp(mixMs, mix.layerStartMs - DECK_LEAD_MS - (if (mix.fadeBeats > 0) fadeMs else 0.0), fadeMs)
+        state.gain *= 1f + (mix.voiceGain - 1f) * alone
+        // Whoever listens to the voice alone wants to hear what the separation left in it.
+        state.highPassHz = if (mix.voiceAlone || alone <= 0f) 0f else sweep(OUTGOING_LOW_HZ, VOICE_LOW_HZ, alone)
+    }
     state.echoSend = if (beat >= cut - 1.0) 1f else 0f
     // The echo builds up unheard during the last beat and appears as the track is cut, then dies out by the end.
     state.echoReturn = ECHO_LEVEL * ramp(mixMs, cut * mix.beatMs - CUT_MS, CUT_MS) * (1f - ramp(beat, mix.tailBeats - 2.0, 2.0))
@@ -125,6 +119,10 @@ fun incomingDeckState(
         state.gain =
             (mix.musicGain + (1f - mix.musicGain) * dropped) *
             ramp(mixMs, mix.layerStartMs - DECK_LEAD_MS, OPEN_MS).coerceAtLeast(if (mix.introBeats > 0) HATS_LEVEL else 0f)
+        if (mix.rhythmOnly && dropped <= 0f) {
+            state.midDb = RHYTHM_MID_DB
+            state.midHz = CHORDS_HZ
+        }
         val thin = ramp(beat, -mix.buildBeats.toDouble(), mix.buildBeats.toDouble())
         state.highPassHz = if (dropped >= 1f || thin <= 0f) 0f else sweep(OUTGOING_LOW_HZ, MUSIC_HIGH_HZ, thin)
         return
@@ -229,8 +227,14 @@ class DjDeckProcessor(
             }
             if (state.highPassHz > 0f) {
                 highPass.forEachIndexed { i, filter -> filter.setHighPass(sampleRate, state.highPassHz.toDouble(), HIGH_PASS_QS[i]) }
+            } else if (state.midDb != 0f) {
+                highPass.forEach { it.bypass() }
             }
-            if (state.midDb != 0f) voice.setPeaking(sampleRate, VOICE_HZ, state.midDb.toDouble(), VOICE_Q)
+            if (state.midDb != 0f) {
+                voice.setPeaking(sampleRate, state.midHz, state.midDb.toDouble(), VOICE_Q)
+            } else if (state.highPassHz > 0f) {
+                voice.bypass()
+            }
             if (!voice.bypassed) voice.process(wet, size, channels)
             for (filter in highPass) if (!filter.bypassed) filter.process(wet, size, channels)
         }
@@ -324,8 +328,14 @@ private const val HATS_LEVEL = 0.7f
 // Both tracks while they share the range of the voices.
 private const val SHARED_LEVEL = 0.8f
 private const val SHARED_MID_DB = -4f
-private const val VOICE_LOW_HZ = 110f
+
+// Below the lowest notes of a voice there are only leftovers of the kick and the bass it was separated from.
+private const val VOICE_LOW_HZ = 80f
 internal const val MUSIC_LEVEL = 0.85f
+
+// Where most of the chords and melodies are, between the kick and the crack of the snare.
+private const val CHORDS_HZ = 450.0
+private const val RHYTHM_MID_DB = -20f
 private const val MUSIC_HIGH_HZ = 400f
 private const val ECHO_BEATS = 0.5
 private const val ECHO_LEVEL = 0.8f

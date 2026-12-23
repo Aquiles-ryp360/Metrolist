@@ -67,8 +67,12 @@ data class DjTimedMix(
     /** How much louder the separated voice of an acapella plays, and at what level the music under it. See [balanced]. */
     val voiceGain: Float = 1f,
     val musicGain: Float = MUSIC_LEVEL,
+    /** How long the music of the outgoing track takes to fade away under its voice before an acapella begins. */
+    val fadeBeats: Int = 0,
     /** Keeps the incoming track of an acapella silent until the drop, to judge the separated voice by itself. */
     val voiceAlone: Boolean = false,
+    /** Leaves little more than the drums of the music under an acapella, whose melody would clash with the voice. */
+    val rhythmOnly: Boolean = false,
     /** How much longer the voice of an acapella takes than in its own track, to meet the incoming tempo halfway. */
     val voiceStretch: Double = 1.0,
 ) {
@@ -76,8 +80,11 @@ data class DjTimedMix(
     val layerStartMs: Double get() = -maxOf(layerBeats, buildBeats) * beatMs
 
     /** When the mix first changes what is heard. */
-    val startMs: Double get() = layerStartMs - introBeats * beatMs
+    val startMs: Double get() = layerStartMs - maxOf(introBeats, fadeBeats) * beatMs
     val endMs: Double get() = tailBeats * beatMs
+
+    /** How long before the drop the first of the two decks starts to play its part of the mix, without the rise. */
+    val leadBeats: Int get() = layerBeats + maxOf(introBeats, fadeBeats)
     val outStartMs: Double get() = outDropMs + startMs
     val outEndMs: Double get() = outDropMs + endMs
 
@@ -103,6 +110,7 @@ data class DjTimedMix(
             layerBeats = 0,
             buildBeats = DROP_BUILD_BEATS,
             tailBeats = DROP_TAIL_BEATS,
+            fadeBeats = 0,
             voiceAlone = false,
         )
 }
@@ -115,11 +123,8 @@ class DjMixOptions(
     val mixes: List<DjTimedMix>,
     val sure: Boolean,
     val reason: String,
-    /**
-     * How many semitones the outgoing voice has to move to sit in the key of the incoming track, null when this pair is
-     * no good for a [DjMixMode.ACAPELLA]. Where it goes is only known once the voices are: see [placeAcapella].
-     */
-    val acapellaShift: Int? = null,
+    /** Whether this pair is good for a [DjMixMode.ACAPELLA]. Where it goes is only known once the voices are: see [placeAcapella]. */
+    val acapella: Boolean = false,
 )
 
 /** How long the incoming track plays muted before it is first heard, so that its start delay can be measured and corrected. */
@@ -134,13 +139,14 @@ const val ACAPELLA_PREROLL_MS = 5_000.0
  * also needs keys that share their notes, while a drop only has an echo over the new track and just avoids a plain clash.
  *
  * [earliestStartMs] is the first position of the outgoing track that can still be prepared for. [unchecked] skips the
- * certainty checks, for listening tests.
+ * certainty checks, for listening tests. [barsKnown] says that the bar starts were confirmed in some other way.
  */
 fun djMixOptions(
     outgoing: DjTrackAnalysis?,
     incoming: DjTrackAnalysis?,
     earliestStartMs: Double,
     unchecked: Boolean = false,
+    barsKnown: Boolean = false,
 ): DjMixOptions {
     fun none(reason: String) = DjMixOptions(emptyList(), sure = false, reason)
     if (outgoing == null || incoming == null) return none("not analysed: out=${outgoing != null} in=${incoming != null}")
@@ -161,20 +167,19 @@ fun djMixOptions(
         val doubt =
             when {
                 beat < SURE_BEAT -> "beat not certain"
-                bar < SURE_DOWNBEAT -> "bar start not certain"
+                bar < DJ_SURE_DOWNBEAT && !barsKnown -> "bar start not certain"
                 else -> null
             }
         if (doubt != null) return none("$doubt ($measured)")
         if (matchedSpeed == null) {
-            val shift = voiceShift(outgoing, incoming).takeIf { voiceMeeting(out.bpm, inc.bpm) != null }
-            val verdict = if (shift == null) "tempos too far apart" else "tempos only a voice can bridge"
-            return DjMixOptions(emptyList(), sure = false, "$verdict ($measured)", shift)
+            val acapella = voiceMeeting(out.bpm, inc.bpm) != null
+            val verdict = if (acapella) "tempos only a voice can bridge" else "tempos too far apart"
+            return DjMixOptions(emptyList(), sure = false, "$verdict ($measured)", acapella)
         }
     }
     val sure = beat >= VERY_SURE_BEAT && bar >= VERY_SURE_DOWNBEAT
-    val voiceShift = voiceShift(outgoing, incoming) ?: 0.takeIf { unchecked }
     if (!unchecked && notes < CLASHING_NOTES) {
-        return DjMixOptions(emptyList(), sure, "keys clash ($measured)", voiceShift)
+        return DjMixOptions(emptyList(), sure, "keys clash ($measured)", acapella = matchedSpeed != null)
     }
     val speed = matchedSpeed ?: 1f
     val inKey = unchecked || (sameCamelot && notes >= COMPATIBLE_NOTES) || notes >= MATCHING_NOTES
@@ -192,17 +197,17 @@ fun djMixOptions(
             inKey -> "keys match"
             else -> "keys only allow a drop"
         }
-    return DjMixOptions(mixes, sure, "$verdict ($measured)", voiceShift)
+    return DjMixOptions(mixes, sure, "$verdict ($measured)", acapella = matchedSpeed != null)
 }
 
-/** Whether one track could sing over the other, from their tempo and key alone, for choosing pairs ahead of time. */
+/** Whether one track could sing over the other, from their tempo alone, for choosing pairs ahead of time. See [singsInKey]. */
 fun canSingOver(
     voice: DjTrackAnalysis,
     base: DjTrackAnalysis,
 ): Boolean {
     val over = voice.grid?.takeIf { it.confidence >= SURE_BEAT } ?: return false
     val under = base.grid?.takeIf { it.confidence >= SURE_BEAT } ?: return false
-    return voiceMeeting(over.bpm, under.bpm) != null && voiceShift(voice, base) != null
+    return voiceMeeting(over.bpm, under.bpm) != null
 }
 
 /** How a voice and the music under it reach one tempo: the music plays at [speed] and the voice takes [stretch] times as long. */
@@ -225,19 +230,17 @@ private fun voiceMeeting(
     return VoiceMeeting(half.toFloat(), half)
 }
 
-/** The smallest move that puts the outgoing notes in the key of the incoming track, if one of a semitone at most does. */
-private fun voiceShift(
-    outgoing: DjTrackAnalysis,
-    incoming: DjTrackAnalysis,
-): Int? {
-    fun fit(shift: Int): Double? {
-        val notes = similarity(FloatArray(12) { outgoing.harmony.average[(it - shift + 12) % 12] }, incoming.harmony.average)
-        val moved = outgoing.key?.let { it.copy(pitchClass = (it.pitchClass + shift + 12) % 12) }
-        val sameCamelot = moved != null && incoming.key != null && camelotCompatible(moved, incoming.key)
-        return notes.takeIf { (sameCamelot && it >= COMPATIBLE_NOTES) || it >= MATCHING_NOTES }
-    }
-    if (fit(0) != null) return 0
-    return listOf(-1, 1).filter { fit(it) != null }.maxByOrNull { fit(it) ?: 0.0 }
+/**
+ * Whether the voice of one track shares its notes with the music of the other. A voice keeps its own pitch, because moving it
+ * is heard, so one that does not fit only gets the rhythm under it: see [DjTimedMix.rhythmOnly].
+ */
+fun singsInKey(
+    voice: DjTrackAnalysis,
+    base: DjTrackAnalysis,
+): Boolean {
+    val notes = similarity(voice.harmony.average, base.harmony.average)
+    val sameCamelot = voice.key != null && base.key != null && camelotCompatible(voice.key, base.key)
+    return notes >= if (sameCamelot) COMPATIBLE_NOTES else MATCHING_NOTES
 }
 
 /** Where a [DjMixMode.ACAPELLA] goes, and whether the incoming track sings under it and must be reduced to its music. */
@@ -264,6 +267,34 @@ fun placeAcapella(
     phraseEndMs: Double? = null,
     dropMs: Double? = null,
     voiceAlone: Boolean = false,
+): DjAcapella? =
+    // Without room for the fade, a sudden change is still better than no mix.
+    listOf(true, false).firstNotNullOfOrNull { hasFade ->
+        placeAcapella(
+            outgoing,
+            incoming,
+            outgoingVoice,
+            incomingVoice,
+            earliestStartMs,
+            unchecked,
+            phraseEndMs,
+            dropMs,
+            voiceAlone,
+            hasFade,
+        )
+    }
+
+private fun placeAcapella(
+    outgoing: DjTrackAnalysis,
+    incoming: DjTrackAnalysis,
+    outgoingVoice: DjVoiceActivity,
+    incomingVoice: DjVoiceActivity,
+    earliestStartMs: Double,
+    unchecked: Boolean,
+    phraseEndMs: Double?,
+    dropMs: Double?,
+    voiceAlone: Boolean,
+    hasFade: Boolean,
 ): DjAcapella? {
     val out = outgoing.grid ?: return null
     val inc = incoming.grid ?: return null
@@ -273,11 +304,15 @@ fun placeAcapella(
     // Both are heard at this one. The bars are still looked for in the outgoing track's own time.
     val mixBeat = beat * meeting.stretch
     val lengthMs = outgoing.endMs - outgoing.startMs
+    val fadeBeats = if (hasFade) VOICE_FADE_BEATS else 0
+    // Drums alone carry a voice for a few bars, not for a whole verse.
+    val rhythmOnly = !voiceAlone && !singsInKey(outgoing, incoming)
+    val layers = if (rhythmOnly) ACAPELLA_LAYER_BEATS.takeLast(1) else ACAPELLA_LAYER_BEATS
     val candidates =
-        ACAPELLA_LAYER_BEATS.filter { it * mixBeat <= MAX_ACAPELLA_MS }.flatMap { layerBeats ->
+        layers.filter { it * mixBeat <= MAX_ACAPELLA_MS }.flatMap { layerBeats ->
             val layerMs = layerBeats * beat
             val mixLayerMs = layerBeats * mixBeat
-            val firstDrop = maxOf(ACAPELLA_PREROLL_MS * speed, incomingVoice.startMs) + mixLayerMs * speed
+            val firstDrop = maxOf((ACAPELLA_PREROLL_MS + fadeBeats * mixBeat) * speed, incomingVoice.startMs) + mixLayerMs * speed
             val inDrop =
                 incomingDrop(incoming, inc, firstDrop, incomingVoice.endMs) { bar ->
                     val opens = 1.0 - incomingVoice.between(bar - 1.5 * inc.beatMs, bar - 0.25 * inc.beatMs)
@@ -286,7 +321,7 @@ fun placeAcapella(
                         (dropMs?.let { abs(bar - it) / WISH_MS } ?: 0.0)
                 } ?: return@flatMap emptyList()
             val missedLine = dropMs?.let { (abs(inDrop - it) / WISH_MS).coerceAtMost(1.0) } ?: 0.0
-            val firstStart = maxOf(earliestStartMs, outgoing.startMs, outgoingVoice.startMs)
+            val firstStart = maxOf(earliestStartMs, outgoing.startMs, outgoingVoice.startMs) + fadeBeats * mixBeat
             val longerMs = (mixLayerMs - layerMs).coerceAtLeast(0.0)
             val lastDrop = minOf(outgoing.endMs - ACAPELLA_TAIL_BEATS * mixBeat - longerMs, outgoingVoice.endMs + beat)
             bars(out, firstStart + layerMs, lastDrop)
@@ -311,13 +346,15 @@ fun placeAcapella(
                             buildBeats = ACAPELLA_BUILD_BEATS,
                             tailBeats = ACAPELLA_TAIL_BEATS,
                             voiceAlone = voiceAlone,
+                            rhythmOnly = rhythmOnly,
                             voiceStretch = meeting.stretch,
+                            fadeBeats = fadeBeats,
                         )
                     score to mix
                 }
         }
     val mix = candidates.maxByOrNull { it.first }?.second ?: return null
-    val sings = incomingVoice.between(mix.incomingPositionMs(mix.startMs), mix.inDropMs)
+    val sings = incomingVoice.between(mix.incomingPositionMs(mix.layerStartMs), mix.inDropMs)
     return DjAcapella(mix, incomingSings = !voiceAlone && sings > SINGS_UNDER)
 }
 
@@ -367,15 +404,21 @@ private fun gainTo(
     most: Float,
 ): Float = if (level <= 0f) least else (target / level).coerceIn(least, most)
 
-/** The separated outgoing voice as this mix plays it: moved by [semitones], and stretched from where it takes over. */
-fun DjTimedMix.fittedVoice(
-    voice: DjStem,
-    semitones: Int,
-): DjStem = voice.fitted(semitones, voiceStretch, aroundMs = outDropMs + layerStartMs)
+/**
+ * The separated outgoing voice as this mix plays it. It is stretched only from where the incoming music takes over, because
+ * until then it sounds together with the rest of its own track.
+ */
+fun DjTimedMix.fittedVoice(voice: DjStem): DjStem = voice.stretchedFrom(outDropMs + layerStartMs - DECK_LEAD_MS, voiceStretch)
 
-/** The outgoing voice in place of its track, from where the incoming music takes over. */
-fun DjTimedMix.outgoingSwap(voice: DjStem): DjStemSwap =
-    DjStemSwap(voice, outDropMs + layerStartMs - DECK_LEAD_MS, Double.POSITIVE_INFINITY)
+/**
+ * The outgoing voice in place of its track. The voice is part of the track, so as one fades into the other the singing goes on
+ * unchanged and only the music around it goes away.
+ */
+fun DjTimedMix.outgoingSwap(voice: DjStem): DjStemSwap {
+    val takesOverMs = outDropMs + layerStartMs - DECK_LEAD_MS
+    val fadeMs = minOf(fadeBeats * beatMs, takesOverMs - voice.startMs)
+    return DjStemSwap(voice, takesOverMs - fadeMs.coerceAtLeast(0.0), Double.POSITIVE_INFINITY, fadeMs)
+}
 
 /** The incoming music in place of its track, from where it takes over until the drop. The hats before that come from the track. */
 fun DjTimedMix.incomingSwap(music: DjStem): DjStemSwap =
@@ -425,7 +468,7 @@ fun layeredBlend(
     if (grid != null && chosenMs != null && chosenMs in 0.0..durationMs) {
         swapMs = chosenMs
     } else if (grid != null) {
-        val steps = if (grid.downbeatConfidence >= SURE_DOWNBEAT) listOf(DJ_BEATS_PER_BAR, 1) else listOf(1)
+        val steps = if (grid.downbeatConfidence >= DJ_SURE_DOWNBEAT) listOf(DJ_BEATS_PER_BAR, 1) else listOf(1)
         swapMs =
             steps.firstNotNullOfOrNull { beats ->
                 val step = beats * grid.beatMs
@@ -565,6 +608,7 @@ private const val MASHUP_TAIL_BEATS = 8
 private val INTRO_BEATS = listOf(8, 4)
 private const val ACAPELLA_BUILD_BEATS = 2
 private const val ACAPELLA_TAIL_BEATS = 4
+private const val VOICE_FADE_BEATS = 4
 private val ACAPELLA_LAYER_BEATS = listOf(32, 16)
 private const val MAX_ACAPELLA_MS = 24_000.0
 private const val MIN_SUNG = 0.4
@@ -590,7 +634,9 @@ private const val UNKNOWN_BEAT_MS = 500.0
 private const val SAME_TEMPO = 0.01f
 private const val MAX_LAYER_MS = 21_000.0
 private const val SURE_BEAT = 0.6f
-private const val SURE_DOWNBEAT = 0.2f
+
+/** From this confidence on, one measurement is enough to know where the bars start. */
+const val DJ_SURE_DOWNBEAT = 0.2f
 private const val VERY_SURE_BEAT = 0.8f
 private const val VERY_SURE_DOWNBEAT = 0.4f
 private const val CLASHING_NOTES = 0.8

@@ -5,6 +5,7 @@ import com.metrolist.shared.api.stems.DjStemKind
 import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.model.isLive
 import com.metrolist.shared.model.isPodcast
+import com.metrolist.shared.playback.DJ_SURE_DOWNBEAT
 import com.metrolist.shared.playback.DjAcapellaFit
 import com.metrolist.shared.playback.DjAcapellaTest
 import com.metrolist.shared.playback.DjAiCredentials
@@ -23,6 +24,7 @@ import com.metrolist.shared.playback.djMixOptions
 import com.metrolist.shared.playback.fittedVoice
 import com.metrolist.shared.playback.isAcapellaDue
 import com.metrolist.shared.playback.placeAcapella
+import com.metrolist.shared.playback.singsInKey
 import com.metrolist.shared.playback.songsShareAlbum
 import com.metrolist.shared.playback.withIntro
 import com.metrolist.shared.repository.LyricsRepository
@@ -63,13 +65,12 @@ internal class DjAcapellaPlanner(
     private val analyze: suspend (PlaybackResource, Long, Long) -> DjTrackAnalysis?,
     private val open: (PlaybackResource) -> MediaCodecPcmProbe?,
 ) {
-    /** What an acapella needs, measured and separated. [shift] is in semitones. */
+    /** What an acapella needs, measured and separated. */
     class Prepared(
         val outgoingId: String,
         val incomingId: String,
         val outgoing: DjTrackAnalysis,
         val incoming: DjTrackAnalysis,
-        val shift: Int,
         val voice: DjSeparatedClip,
         /** Null when the lyrics say that nobody sings before the drop, so the song can play as it is. */
         val incomingClip: DjSeparatedClip?,
@@ -121,7 +122,7 @@ internal class DjAcapellaPlanner(
                     } else {
                         null
                     }
-                val moved = place.mix.fittedVoice(sound, shift)
+                val moved = place.mix.fittedVoice(sound)
                 place.mix.withIntro(earliestStartMs).balanced(moved, music, outgoing, incoming) to DjMixStems(moved, music)
             }
         }
@@ -236,7 +237,6 @@ internal class DjAcapellaPlanner(
                 incomingId = mix.incomingId,
                 outgoing = mix.outgoing,
                 incoming = mix.incoming,
-                shift = mix.shift,
                 voice = voiceClip,
                 incomingClip = incomingClip,
                 incomingFromMs = mix.incomingFromMs,
@@ -275,7 +275,6 @@ internal class DjAcapellaPlanner(
                         incomingId = it.incomingId,
                         outgoing = it.outgoing,
                         incoming = it.incoming,
-                        shift = it.shift,
                         voiceClip = it.voice.name,
                         incomingClip = it.incomingClip?.name,
                         incomingFromMs = it.incomingFromMs,
@@ -396,8 +395,10 @@ internal class DjAcapellaPlanner(
                 }
             } else {
                 val analyses = measured(songs)
+                // What fits best comes first, but nothing that can be mixed is left out.
                 fits(songs, analyses).sortedByDescending { fit ->
-                    minOf(analyses[fit.voice].barConfidence, analyses[fit.base].barConfidence)
+                    val bars = listOf(fit.voice, fit.base).minOf { analyses[it]?.grid?.downbeatConfidence ?: 0f }
+                    if (isInKey(fit, analyses)) bars + 0.5f else bars
                 }
             }
         val used = HashSet<Int>()
@@ -420,7 +421,13 @@ internal class DjAcapellaPlanner(
         }
     }
 
-    private val DjTrackAnalysis?.barConfidence: Float get() = this?.grid?.downbeatConfidence ?: 0f
+    private fun isInKey(
+        fit: DjAcapellaFit,
+        analyses: List<DjTrackAnalysis?>,
+    ): Boolean {
+        val voice = analyses[fit.voice] ?: return false
+        return singsInKey(voice, analyses[fit.base] ?: return false)
+    }
 
     private suspend fun measured(songs: List<SongItem>): List<DjTrackAnalysis?> =
         songs.map { song ->
@@ -464,7 +471,7 @@ internal class DjAcapellaPlanner(
         if (ids.size < 2 || (ids - consideredIds).size < minOf(MIN_NEW_SONGS, ids.size)) return
         val credentials = credentials() ?: return
         val analyses = measured(songs)
-        val fits = fits(songs, analyses)
+        val fits = fits(songs, analyses).sortedByDescending { isInKey(it, analyses) }
         val involved = fits.flatMap { listOf(it.voice, it.base) }.toSet()
         val tracks =
             songs.mapIndexed { i, song ->
@@ -527,14 +534,14 @@ internal class DjAcapellaPlanner(
         val outgoing = analyze(voiceResource, (middleMs - ANALYSIS_MS / 2).coerceAtLeast(0L), ANALYSIS_MS)
         val incoming = analyze(baseResource, ((plan.dropMs ?: 0L) - BASE_BEFORE_DROP_MS).coerceAtLeast(0L), ANALYSIS_MS)
         // The voice leaves its own drums, so a wrong tempo would be heard at once. Two places of the song have to agree on it.
-        val opening = if (plan.voiceAlone) null else analyze(voiceResource, 0L, ANALYSIS_MS)?.tempo
-        val phraseBpm = outgoing?.tempo?.bpm
+        val opening = if (plan.voiceAlone) null else analyze(voiceResource, 0L, ANALYSIS_MS)?.grid
+        val phraseBpm = outgoing?.grid?.bpm
         if (opening != null && phraseBpm != null && beatmatchSpeed(phraseBpm, opening.bpm, SAME_TEMPO) == null) {
             return giveUp("its tempo is not steady, ${opening.bpm} BPM at the start and $phraseBpm in the phrase")
         }
-        val options = withContext(Dispatchers.Default) { djMixOptions(outgoing, incoming, 0.0) }
-        val shift = if (plan.voiceAlone) 0 else options.acapellaShift
-        if (outgoing == null || incoming == null || shift == null) return giveUp(options.reason)
+        val barsKnown = !plan.voiceAlone && hasKnownBars(voiceResource, outgoing) && hasKnownBars(baseResource, incoming)
+        val options = withContext(Dispatchers.Default) { djMixOptions(outgoing, incoming, 0.0, barsKnown = barsKnown) }
+        if (outgoing == null || incoming == null || !(plan.voiceAlone || options.acapella)) return giveUp(options.reason)
         // Every second counts on a slow server, so the lyrics say where the mix goes and only that much is separated.
         val place =
             withContext(Dispatchers.Default) {
@@ -552,7 +559,7 @@ internal class DjAcapellaPlanner(
             } ?: return giveUp("no bars to put it on")
         val mix = place.mix
         val barMs = BEATS_PER_BAR * mix.beatMs
-        val baseFromMs = mix.incomingPositionMs(mix.startMs) - CLIP_MARGIN_MS
+        val baseFromMs = mix.incomingPositionMs(mix.layerStartMs) - CLIP_MARGIN_MS
         val baseUntilMs = mix.inDropMs + CLIP_MARGIN_MS
         val requests =
             listOfNotNull(
@@ -577,7 +584,6 @@ internal class DjAcapellaPlanner(
                 incomingId = baseResource.videoId,
                 outgoing = outgoing,
                 incoming = incoming,
-                shift = shift,
                 voice = clips.first(),
                 incomingClip = clips.getOrNull(1),
                 incomingFromMs = baseFromMs,
@@ -589,8 +595,23 @@ internal class DjAcapellaPlanner(
             )
         // The lyrics can be wrong about who sings where. Better to find out now than when its turn has come.
         prepared.place(earliestStartMs = 0.0) { giveUp(it) } ?: return null
-        DjDiagnostics.log { "acapella ${plan.name} prepared, ${if (plan.voiceAlone) "nothing will play under it" else options.reason}" }
+        DjDiagnostics.log {
+            val under = if (mix.rhythmOnly) "only the rhythm under it, " else ""
+            "acapella ${plan.name} prepared, ${if (plan.voiceAlone) "nothing will play under it" else under + options.reason}"
+        }
         return prepared
+    }
+
+    // Where the bars start is clear in one place of the song, or two far apart agree on it.
+    private suspend fun hasKnownBars(
+        resource: PlaybackResource,
+        measured: DjTrackAnalysis?,
+    ): Boolean {
+        val grid = measured?.grid ?: return false
+        if (grid.downbeatConfidence >= DJ_SURE_DOWNBEAT) return true
+        val elsewhere = if (measured.startMs >= ELSEWHERE_MS) 0L else ELSEWHERE_MS
+        val other = analyze(resource, elsewhere, ANALYSIS_MS)?.grid ?: return false
+        return other.sharesBarsWith(grid)
     }
 
     private fun clip(
@@ -626,6 +647,7 @@ internal class DjAcapellaPlanner(
         const val BETWEEN_SONGS_MS = 2_000L
         const val ANALYSIS_MS = 45_000L
         const val SAME_TEMPO = 0.015f
+        const val ELSEWHERE_MS = 60_000L
         const val MAX_SONGS = 10
 
         // One mix to play and one in reserve. With fewer, more are planned.

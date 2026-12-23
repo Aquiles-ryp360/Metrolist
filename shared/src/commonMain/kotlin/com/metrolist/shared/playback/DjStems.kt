@@ -9,8 +9,6 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.cos
-import kotlin.math.floor
-import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 import kotlin.math.sin
@@ -63,18 +61,10 @@ fun DjStem.resampled(rate: Int): DjStem {
 }
 
 /**
- * This stem moved by [semitones] and made [stretch] times as long, with what is heard at [aroundMs] staying there. It is
- * stretched by joining short pieces where their waves line up, and then read faster or slower. Meant for a single voice and
- * small steps, where the joins stay unheard.
+ * This stem made [ratio] times as long with its pitch kept, by joining short pieces where their waves line up. Meant for a
+ * single voice and small steps, where the joins stay unheard.
  */
-fun DjStem.fitted(
-    semitones: Int,
-    stretch: Double = 1.0,
-    aroundMs: Double = startMs,
-): DjStem {
-    if (semitones == 0 && stretch == 1.0) return this
-    val pitch = 2.0.pow(semitones / 12.0)
-    val ratio = pitch * stretch
+private fun DjStem.stretched(ratio: Double): DjStem {
     val piece = sampleRate * PIECE_MS / 1_000 / 2 * 2
     val hop = piece / 2
     val reach = sampleRate * PIECE_SEARCH_MS / 1_000
@@ -96,23 +86,28 @@ fun DjStem.fitted(
         }
         from = start
     }
-    val length = stretched.size / channels
-    val out = ShortArray((frames * stretch).toInt() * channels)
-    for (frame in 0 until out.size / channels) {
-        val at = frame * pitch
-        val i = floor(at).toInt()
-        val t = (at - i).toFloat()
-        for (channel in 0 until channels) {
-            fun value(k: Int) = if (k in 0 until length) stretched[k * channels + channel] else 0f
-            val a = value(i - 1)
-            val b = value(i)
-            val c = value(i + 1)
-            val d = value(i + 2)
-            val v = b + 0.5f * t * (c - a + t * (2f * a - 5f * b + 4f * c - d + t * (3f * (b - c) + d - a)))
-            out[frame * channels + channel] = v.coerceIn(-32_768f, 32_767f).toInt().toShort()
-        }
+    val out = ShortArray((frames * ratio).toInt() * channels) { stretched[it].coerceIn(-32_768f, 32_767f).toInt().toShort() }
+    return DjStem(startMs, sampleRate, channels, out)
+}
+
+/** This stem as it is until [fromMs], and made [ratio] times as long from there on. */
+internal fun DjStem.stretchedFrom(
+    fromMs: Double,
+    ratio: Double,
+): DjStem {
+    if (ratio == 1.0) return this
+    val before = ((fromMs - startMs) * sampleRate / 1_000).roundToInt().coerceIn(0, frames)
+    val rest = DjStem(startMs + before * 1_000.0 / sampleRate, sampleRate, channels, samples.copyOfRange(before * channels, samples.size))
+    val moved = rest.stretched(ratio).samples
+    val join = minOf(sampleRate * JOIN_MS / 1_000, before, moved.size / channels, rest.frames) * channels
+    val out = samples.copyOf(before * channels + moved.size)
+    moved.copyInto(out, before * channels)
+    // Both are the same voice at that moment, so a short fade between them hides the seam.
+    for (i in 0 until join) {
+        val t = i / channels * channels / join.toFloat()
+        out[before * channels + i] = (rest.samples[i] * (1 - t) + moved[i] * t).toInt().toShort()
     }
-    return DjStem(aroundMs + (startMs - aroundMs) * stretch, sampleRate, channels, out)
+    return DjStem(startMs, sampleRate, channels, out)
 }
 
 private fun bestJoin(
@@ -228,7 +223,10 @@ class DjStemSwap(
     val stem: DjStem,
     private val fromMs: Double,
     private val untilMs: Double,
+    fadeInMs: Double = SWAP_FADE_MS,
 ) {
+    private val fadeInMs = fadeInMs.coerceAtLeast(SWAP_FADE_MS)
+
     fun startsAfter(positionMs: Double): Boolean = fromMs > positionMs
 
     /** Replaces what belongs to the stem in [frames] interleaved frames. The first of them is at [positionMs] of the track. */
@@ -243,7 +241,7 @@ class DjStemSwap(
         val first = ((positionMs - stem.startMs) / msPerFrame).roundToInt()
         for (frame in 0 until frames) {
             val at = positionMs + frame * msPerFrame
-            val amount = minOf(at - fromMs, untilMs + SWAP_FADE_MS - at) / SWAP_FADE_MS
+            val amount = minOf((at - fromMs) / fadeInMs, (untilMs + SWAP_FADE_MS - at) / SWAP_FADE_MS)
             if (amount <= 0.0) continue
             val weight = minOf(amount, 1.0).toFloat()
             for (channel in 0 until channels) {
@@ -261,6 +259,7 @@ private const val SINC_PHASES = 512
 private const val PIECE_MS = 32
 private const val PIECE_SEARCH_MS = 9
 private const val JOIN_STRIDE = 6
+private const val JOIN_MS = 15
 private const val ACTIVITY_HOP_MS = 20
 private const val SUNG_LEVEL = 0.12f
 private const val VOICE_OVER_MIX = 0.12f

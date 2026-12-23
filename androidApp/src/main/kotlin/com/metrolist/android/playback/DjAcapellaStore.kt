@@ -45,7 +45,6 @@ internal class SavedAcapellas(
         val incomingId: String,
         val outgoing: DjTrackAnalysis,
         val incoming: DjTrackAnalysis,
-        val shift: Int,
         val voiceClip: String,
         val incomingClip: String?,
         val incomingFromMs: Double,
@@ -59,13 +58,14 @@ internal class DjAcapellaStore(
     context: Context,
 ) {
     private val file = File(context.cacheDir, "dj-acapellas.json")
+    private val json = Json { ignoreUnknownKeys = true }
     private val writing = Dispatchers.IO.limitedParallelism(1)
 
     /** Null when nothing is kept, or nothing recent. */
     suspend fun load(): SavedAcapellas? =
         withContext(writing) {
             if (!file.isFile) return@withContext null
-            val saved = runCatching { Json.decodeFromString<SavedAcapellas>(file.readText()) }.getOrNull()
+            val saved = runCatching { json.decodeFromString<SavedAcapellas>(file.readText()) }.getOrNull()
             val age = saved?.let { System.currentTimeMillis() - it.savedAtMs }
             if (age == null || age !in 0L..MAX_AGE_MS) {
                 DjDiagnostics.log { "acapella plan: the saved one is ${if (age == null) "unreadable" else "too old"}" }
@@ -83,7 +83,7 @@ internal class DjAcapellaStore(
                 return@withContext
             }
             val partial = File(file.path + ".part")
-            val isWritten = runCatching { partial.writeText(Json.encodeToString(plans)) }.isSuccess && partial.renameTo(file)
+            val isWritten = runCatching { partial.writeText(json.encodeToString(plans)) }.isSuccess && partial.renameTo(file)
             if (!isWritten) partial.delete()
         }
     }

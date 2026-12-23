@@ -54,7 +54,8 @@ private const val DJ_MAX_IDEAS = 3
 internal const val DJ_ACAPELLA_SYSTEM_PROMPT =
     "You are the brain of an AI DJ planning acapella mixes for the next songs of a set. In one, the voice of a song goes on " +
         "singing alone over the instrumental of another, and when its phrase ends the other song drops with its own voice. " +
-        "The engine has already checked which pairs fit in tempo and key; you choose by the words.\n\n" +
+        "The engine has already checked which pairs can be brought to one tempo and lists those in the same key first. The " +
+        "others play over the drums alone, which also works. Choose by the words, like a DJ who dares something.\n\n" +
         "For each mix give:\n" +
         "- voice and base: the numbers of a listed pair, in that order.\n" +
         "- firstLine and lastLine: the lines of the voice song to keep singing. Take a run of about 10 to 20 seconds that people " +

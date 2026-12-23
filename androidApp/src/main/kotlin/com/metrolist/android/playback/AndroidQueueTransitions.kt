@@ -1052,10 +1052,11 @@ internal class AndroidQueueTransitions(
             val (mix, stems) =
                 prepared.place(positionMs + ACAPELLA_LEAD_MS) { notPlayed("$it at ${positionMs}ms") } ?: return false
             DjDiagnostics.log {
-                "acapella ready: voice moved ${prepared.shift} semitones, stretched x${mix.voiceStretch}, " +
+                "acapella ready: voice stretched x${mix.voiceStretch}, " +
                     "played at x${mix.voiceGain}, music at x${mix.musicGain}, " +
                     when {
                         mix.voiceAlone -> "nothing plays under it"
+                        mix.rhythmOnly -> "only the rhythm of the next song plays under it"
                         stems.music == null -> "next song has no voice there, plays as it is"
                         else -> "next song plays without its voice"
                     }
@@ -1106,7 +1107,7 @@ internal class AndroidQueueTransitions(
             } else {
                 "mix mode: ${mix.mode} will play, $choice, ${options.reason}; out drop ${mix.outDropMs.roundToLong()}ms, " +
                     "in drop ${mix.inDropMs.roundToLong()}ms, speed x${mix.speed}, beat ${mix.beatMs.roundToInt()}ms, " +
-                    "hats ${mix.introBeats} beats, together ${mix.layerBeats}, rise ${mix.buildBeats}, echo ${mix.tailBeats}"
+                    "hats ${mix.introBeats} beats, fade ${mix.fadeBeats}, together ${mix.layerBeats}, rise ${mix.buildBeats}, echo ${mix.tailBeats}"
             }
         }
         if (mix == null) return
@@ -1143,7 +1144,7 @@ internal class AndroidQueueTransitions(
     }
 
     /** Mix time at which the incoming track starts playing, muted. */
-    private fun mixRunUpStartMs(mix: DjTimedMix): Double = -(mix.layerBeats + mix.introBeats) * mix.beatMs - mix.prerollMs
+    private fun mixRunUpStartMs(mix: DjTimedMix): Double = -mix.leadBeats * mix.beatMs - mix.prerollMs
 
     // Moves the next track to its place, starts it muted and brings it onto the beat before anyone hears it. Returns the
     // mix to play, without its overlap if the two tracks could not be brought close enough, or null to give up.
@@ -1191,7 +1192,7 @@ internal class AndroidQueueTransitions(
 
         // The voice has to be swapped in before the output takes the samples it starts with.
         val stemLeadMs = if (mix.mode == DjMixMode.ACAPELLA) DJ_STEM_LEAD_MS else 0.0
-        val heardAtMs = -(mix.layerBeats + mix.introBeats) * mix.beatMs - stemLeadMs
+        val heardAtMs = -mix.leadBeats * mix.beatMs - stemLeadMs
         var errorMs = Double.POSITIVE_INFINITY
         var firstMeasure = true
         while (outgoingMixMs() < heardAtMs - DJ_OUTPUT_SETTLE_MS - DJ_SYNC_SAMPLES * CROSSFADE_UPDATE_INTERVAL_MS) {

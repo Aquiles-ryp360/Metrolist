@@ -38,6 +38,12 @@ data class DjBeatGrid(
     val bpm: Float get() = (60_000.0 / beatMs).toFloat()
     val barMs: Double get() = beatMs * DJ_BEATS_PER_BAR
 
+    /** Whether the bars of [other], measured somewhere else in the same track, start on the same beat as these. */
+    fun sharesBarsWith(other: DjBeatGrid): Boolean {
+        val bars = (other.firstDownbeatMs - firstDownbeatMs) / barMs
+        return abs(bars - round(bars)) * DJ_BEATS_PER_BAR < 0.35
+    }
+
     fun downbeatAtOrAfter(positionMs: Double): Double = firstDownbeatMs + ceil((positionMs - firstDownbeatMs) / barMs - 1e-6) * barMs
 }
 
