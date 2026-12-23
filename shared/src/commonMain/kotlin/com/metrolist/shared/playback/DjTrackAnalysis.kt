@@ -57,22 +57,22 @@ fun analyzeDjTrack(
         size = downmixPcm16(pcm, probe.channels, mono, size)
         if (ptsMs >= endMs) break
     }
-    val samples = mono.copyOf(size)
-    return analyzeDjSamples(samples, probe.sampleRate, (firstPtsMs ?: return null).toDouble())
+    return analyzeDjSamples(mono, probe.sampleRate, (firstPtsMs ?: return null).toDouble(), size)
 }
 
-/** The analysis behind [analyzeDjTrack], for [mono] samples in -1..1 that start at [startMs] of the track. */
+/** The analysis behind [analyzeDjTrack], for the first [count] of the [mono] samples in -1..1, which start at [startMs] of the track. */
 fun analyzeDjSamples(
     mono: FloatArray,
     sampleRate: Int,
     startMs: Double,
+    count: Int = mono.size,
 ): DjTrackAnalysis? {
-    if (sampleRate <= 0 || mono.size < sampleRate * MIN_ANALYSIS_MS / 1_000L) return null
-    val harmony = djChroma(mono, sampleRate) ?: return null
-    val onsets = djOnsets(mono, sampleRate) ?: return null
+    if (sampleRate <= 0 || count < sampleRate * MIN_ANALYSIS_MS / 1_000L) return null
+    val harmony = djChroma(mono, sampleRate, count) ?: return null
+    val onsets = djOnsets(mono, sampleRate, count) ?: return null
     return DjTrackAnalysis(
         startMs = startMs,
-        endMs = startMs + mono.size * 1_000.0 / sampleRate,
+        endMs = startMs + count * 1_000.0 / sampleRate,
         grid = detectBeatGrid(onsets, startMs, harmony),
         key = detectKey(harmony.average),
         harmony = harmony,
@@ -184,17 +184,18 @@ fun similarity(
 }
 
 /**
- * The [DjChroma] of [mono]. Only spectral peaks count: drums raise every bin at once, so taking just the bins that
+ * The [DjChroma] of the first [size] samples of [mono]. Only spectral peaks count: drums raise every bin at once, so taking just the bins that
  * stand above their neighbours keeps the notes and drops most of the percussion.
  */
 fun djChroma(
     mono: FloatArray,
     sampleRate: Int,
+    size: Int = mono.size,
 ): DjChroma? {
     // Notes are read below 2 kHz, so a quarter of the rate is enough and makes the transforms four times smaller.
     val factor = (sampleRate / 11_000).coerceAtLeast(1)
     val rate = sampleRate.toDouble() / factor
-    val samples = FloatArray(mono.size / factor)
+    val samples = FloatArray(size / factor)
     for (i in samples.indices) {
         var sum = 0f
         for (k in 0 until factor) sum += mono[i * factor + k]

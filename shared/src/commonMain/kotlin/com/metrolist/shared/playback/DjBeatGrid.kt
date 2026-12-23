@@ -57,10 +57,11 @@ const val DJ_ONSET_HOP_MS = 5
 fun djOnsets(
     mono: FloatArray,
     sampleRate: Int,
+    size: Int = mono.size,
 ): DjOnsets? {
     val hop = sampleRate * DJ_ONSET_HOP_MS / 1_000
     if (hop <= 0) return null
-    val hops = mono.size / hop
+    val hops = size / hop
     if (hops < 400) return null
     val low = FloatArray(hops)
     val mid = FloatArray(hops)

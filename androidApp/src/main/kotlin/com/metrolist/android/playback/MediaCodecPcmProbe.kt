@@ -137,6 +137,9 @@ internal class MediaCodecPcmProbe private constructor(
         // One probe runs at a time, so a stalled stream must not hold up the others as long as playback would wait.
         private const val READ_TIMEOUT_MS = 20_000L
 
+        // A window is about a megabyte of a song. Playback's larger chunks would hold most of the song in memory for it.
+        private const val CHUNK_BYTES = 1024 * 1024
+
         // android.media.AudioFormat.ENCODING_PCM_16BIT, avoided as an import to keep the probe self-contained.
         private const val ENCODING_PCM_16BIT = 2
 
@@ -254,6 +257,7 @@ internal class MediaCodecPcmProbe private constructor(
                         url = resource.url,
                         requestHeaders = resource.headers,
                         mediaSize = resource.contentLengthBytes!!,
+                        chunkSize = CHUNK_BYTES,
                     )
                 }
 
