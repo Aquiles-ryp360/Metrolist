@@ -63,12 +63,18 @@ fun DjStem.resampled(rate: Int): DjStem {
 }
 
 /**
- * This stem moved by [semitones] with its timing kept: it is stretched by joining short pieces where their waves line
- * up, and then read faster or slower. Meant for a single voice and small steps, where the joins stay unheard.
+ * This stem moved by [semitones] and made [stretch] times as long, with what is heard at [aroundMs] staying there. It is
+ * stretched by joining short pieces where their waves line up, and then read faster or slower. Meant for a single voice and
+ * small steps, where the joins stay unheard.
  */
-fun DjStem.pitchShifted(semitones: Int): DjStem {
-    if (semitones == 0) return this
-    val ratio = 2.0.pow(semitones / 12.0)
+fun DjStem.fitted(
+    semitones: Int,
+    stretch: Double = 1.0,
+    aroundMs: Double = startMs,
+): DjStem {
+    if (semitones == 0 && stretch == 1.0) return this
+    val pitch = 2.0.pow(semitones / 12.0)
+    val ratio = pitch * stretch
     val piece = sampleRate * PIECE_MS / 1_000 / 2 * 2
     val hop = piece / 2
     val reach = sampleRate * PIECE_SEARCH_MS / 1_000
@@ -91,9 +97,9 @@ fun DjStem.pitchShifted(semitones: Int): DjStem {
         from = start
     }
     val length = stretched.size / channels
-    val out = ShortArray(samples.size)
-    for (frame in 0 until frames) {
-        val at = frame * ratio
+    val out = ShortArray((frames * stretch).toInt() * channels)
+    for (frame in 0 until out.size / channels) {
+        val at = frame * pitch
         val i = floor(at).toInt()
         val t = (at - i).toFloat()
         for (channel in 0 until channels) {
@@ -106,7 +112,7 @@ fun DjStem.pitchShifted(semitones: Int): DjStem {
             out[frame * channels + channel] = v.coerceIn(-32_768f, 32_767f).toInt().toShort()
         }
     }
-    return DjStem(startMs, sampleRate, channels, out)
+    return DjStem(aroundMs + (startMs - aroundMs) * stretch, sampleRate, channels, out)
 }
 
 private fun bestJoin(

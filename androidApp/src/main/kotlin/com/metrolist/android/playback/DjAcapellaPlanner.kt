@@ -17,10 +17,11 @@ import com.metrolist.shared.playback.DjTimedMix
 import com.metrolist.shared.playback.DjTrackAnalysis
 import com.metrolist.shared.playback.DjVoiceActivity
 import com.metrolist.shared.playback.balanced
+import com.metrolist.shared.playback.beatmatchSpeed
 import com.metrolist.shared.playback.canSingOver
 import com.metrolist.shared.playback.djMixOptions
+import com.metrolist.shared.playback.fittedVoice
 import com.metrolist.shared.playback.isAcapellaDue
-import com.metrolist.shared.playback.pitchShifted
 import com.metrolist.shared.playback.placeAcapella
 import com.metrolist.shared.playback.songsShareAlbum
 import com.metrolist.shared.playback.withIntro
@@ -120,7 +121,7 @@ internal class DjAcapellaPlanner(
                     } else {
                         null
                     }
-                val moved = sound.pitchShifted(shift)
+                val moved = place.mix.fittedVoice(sound, shift)
                 place.mix.withIntro(earliestStartMs).balanced(moved, music, outgoing, incoming) to DjMixStems(moved, music)
             }
         }
@@ -525,6 +526,12 @@ internal class DjAcapellaPlanner(
         val middleMs = (plan.phrase.startMs + plan.phrase.endMs) / 2
         val outgoing = analyze(voiceResource, (middleMs - ANALYSIS_MS / 2).coerceAtLeast(0L), ANALYSIS_MS)
         val incoming = analyze(baseResource, ((plan.dropMs ?: 0L) - BASE_BEFORE_DROP_MS).coerceAtLeast(0L), ANALYSIS_MS)
+        // The voice leaves its own drums, so a wrong tempo would be heard at once. Two places of the song have to agree on it.
+        val opening = if (plan.voiceAlone) null else analyze(voiceResource, 0L, ANALYSIS_MS)?.tempo
+        val phraseBpm = outgoing?.tempo?.bpm
+        if (opening != null && phraseBpm != null && beatmatchSpeed(phraseBpm, opening.bpm, SAME_TEMPO) == null) {
+            return giveUp("its tempo is not steady, ${opening.bpm} BPM at the start and $phraseBpm in the phrase")
+        }
         val options = withContext(Dispatchers.Default) { djMixOptions(outgoing, incoming, 0.0) }
         val shift = if (plan.voiceAlone) 0 else options.acapellaShift
         if (outgoing == null || incoming == null || shift == null) return giveUp(options.reason)
@@ -618,6 +625,7 @@ internal class DjAcapellaPlanner(
         const val START_DELAY_MS = 20_000L
         const val BETWEEN_SONGS_MS = 2_000L
         const val ANALYSIS_MS = 45_000L
+        const val SAME_TEMPO = 0.015f
         const val MAX_SONGS = 10
 
         // One mix to play and one in reserve. With fewer, more are planned.

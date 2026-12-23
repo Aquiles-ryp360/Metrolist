@@ -8,6 +8,7 @@ package com.metrolist.shared.playback
 import kotlin.math.abs
 import kotlin.math.log10
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 enum class DjMixMode(
     /** The name the AI brain and the settings know it by. */
@@ -68,6 +69,8 @@ data class DjTimedMix(
     val musicGain: Float = MUSIC_LEVEL,
     /** Keeps the incoming track of an acapella silent until the drop, to judge the separated voice by itself. */
     val voiceAlone: Boolean = false,
+    /** How much longer the voice of an acapella takes than in its own track, to meet the incoming tempo halfway. */
+    val voiceStretch: Double = 1.0,
 ) {
     /** When the two tracks are first layered, or the rise begins. */
     val layerStartMs: Double get() = -maxOf(layerBeats, buildBeats) * beatMs
@@ -159,10 +162,14 @@ fun djMixOptions(
             when {
                 beat < SURE_BEAT -> "beat not certain"
                 bar < SURE_DOWNBEAT -> "bar start not certain"
-                matchedSpeed == null -> "tempos too far apart"
                 else -> null
             }
         if (doubt != null) return none("$doubt ($measured)")
+        if (matchedSpeed == null) {
+            val shift = voiceShift(outgoing, incoming).takeIf { voiceMeeting(out.bpm, inc.bpm) != null }
+            val verdict = if (shift == null) "tempos too far apart" else "tempos only a voice can bridge"
+            return DjMixOptions(emptyList(), sure = false, "$verdict ($measured)", shift)
+        }
     }
     val sure = beat >= VERY_SURE_BEAT && bar >= VERY_SURE_DOWNBEAT
     val voiceShift = voiceShift(outgoing, incoming) ?: 0.takeIf { unchecked }
@@ -195,7 +202,27 @@ fun canSingOver(
 ): Boolean {
     val over = voice.grid?.takeIf { it.confidence >= SURE_BEAT } ?: return false
     val under = base.grid?.takeIf { it.confidence >= SURE_BEAT } ?: return false
-    return beatmatchSpeed(over.bpm, under.bpm) != null && voiceShift(voice, base) != null
+    return voiceMeeting(over.bpm, under.bpm) != null && voiceShift(voice, base) != null
+}
+
+/** How a voice and the music under it reach one tempo: the music plays at [speed] and the voice takes [stretch] times as long. */
+private class VoiceMeeting(
+    val speed: Float,
+    val stretch: Double,
+)
+
+/**
+ * The incoming track alone moves as far as in any beatmatch. Past that, the separated voice comes half of the way, because
+ * without its drums nobody hears that its tempo changed.
+ */
+private fun voiceMeeting(
+    voiceBpm: Float,
+    musicBpm: Float,
+): VoiceMeeting? {
+    beatmatchSpeed(voiceBpm, musicBpm)?.let { return VoiceMeeting(it, 1.0) }
+    val whole = beatmatchSpeed(voiceBpm, musicBpm, FARTHEST_VOICE) ?: return null
+    val half = sqrt(whole.toDouble())
+    return VoiceMeeting(half.toFloat(), half)
 }
 
 /** The smallest move that puts the outgoing notes in the key of the incoming track, if one of a semitone at most does. */
@@ -240,23 +267,28 @@ fun placeAcapella(
 ): DjAcapella? {
     val out = outgoing.grid ?: return null
     val inc = incoming.grid ?: return null
-    val speed = if (voiceAlone) 1f else beatmatchSpeed(out.bpm, inc.bpm) ?: return null
+    val meeting = if (voiceAlone) VoiceMeeting(1f, 1.0) else voiceMeeting(out.bpm, inc.bpm) ?: return null
+    val speed = meeting.speed
     val beat = out.beatMs
+    // Both are heard at this one. The bars are still looked for in the outgoing track's own time.
+    val mixBeat = beat * meeting.stretch
     val lengthMs = outgoing.endMs - outgoing.startMs
     val candidates =
-        ACAPELLA_LAYER_BEATS.filter { it * beat <= MAX_ACAPELLA_MS }.flatMap { layerBeats ->
+        ACAPELLA_LAYER_BEATS.filter { it * mixBeat <= MAX_ACAPELLA_MS }.flatMap { layerBeats ->
             val layerMs = layerBeats * beat
-            val firstDrop = maxOf(ACAPELLA_PREROLL_MS * speed, incomingVoice.startMs) + layerMs * speed
+            val mixLayerMs = layerBeats * mixBeat
+            val firstDrop = maxOf(ACAPELLA_PREROLL_MS * speed, incomingVoice.startMs) + mixLayerMs * speed
             val inDrop =
                 incomingDrop(incoming, inc, firstDrop, incomingVoice.endMs) { bar ->
                     val opens = 1.0 - incomingVoice.between(bar - 1.5 * inc.beatMs, bar - 0.25 * inc.beatMs)
                     0.8 * incomingVoice.between(bar, bar + 2 * inc.barMs) + 0.6 * opens +
-                        musicUnder(incoming, inc, bar - layerMs * speed, bar) -
+                        musicUnder(incoming, inc, bar - mixLayerMs * speed, bar) -
                         (dropMs?.let { abs(bar - it) / WISH_MS } ?: 0.0)
                 } ?: return@flatMap emptyList()
             val missedLine = dropMs?.let { (abs(inDrop - it) / WISH_MS).coerceAtMost(1.0) } ?: 0.0
             val firstStart = maxOf(earliestStartMs, outgoing.startMs, outgoingVoice.startMs)
-            val lastDrop = minOf(outgoing.endMs - ACAPELLA_TAIL_BEATS * beat, outgoingVoice.endMs + beat)
+            val longerMs = (mixLayerMs - layerMs).coerceAtLeast(0.0)
+            val lastDrop = minOf(outgoing.endMs - ACAPELLA_TAIL_BEATS * mixBeat - longerMs, outgoingVoice.endMs + beat)
             bars(out, firstStart + layerMs, lastDrop)
                 .mapNotNull { outDrop ->
                     val sung = outgoingVoice.between(outDrop - layerBeats * beat, outDrop - beat)
@@ -271,14 +303,15 @@ fun placeAcapella(
                     val mix =
                         DjTimedMix(
                             mode = DjMixMode.ACAPELLA,
-                            outDropMs = outDrop,
+                            outDropMs = outDrop - layerMs + mixLayerMs,
                             inDropMs = inDrop,
                             speed = speed,
-                            beatMs = beat,
+                            beatMs = mixBeat,
                             layerBeats = layerBeats,
                             buildBeats = ACAPELLA_BUILD_BEATS,
                             tailBeats = ACAPELLA_TAIL_BEATS,
                             voiceAlone = voiceAlone,
+                            voiceStretch = meeting.stretch,
                         )
                     score to mix
                 }
@@ -334,6 +367,12 @@ private fun gainTo(
     most: Float,
 ): Float = if (level <= 0f) least else (target / level).coerceIn(least, most)
 
+/** The separated outgoing voice as this mix plays it: moved by [semitones], and stretched from where it takes over. */
+fun DjTimedMix.fittedVoice(
+    voice: DjStem,
+    semitones: Int,
+): DjStem = voice.fitted(semitones, voiceStretch, aroundMs = outDropMs + layerStartMs)
+
 /** The outgoing voice in place of its track, from where the incoming music takes over. */
 fun DjTimedMix.outgoingSwap(voice: DjStem): DjStemSwap =
     DjStemSwap(voice, outDropMs + layerStartMs - DECK_LEAD_MS, Double.POSITIVE_INFINITY)
@@ -344,9 +383,11 @@ fun DjTimedMix.incomingSwap(music: DjStem): DjStemSwap =
 
 /**
  * Lets the hats of the incoming track play over the end of the outgoing music, for as many bars as both tracks have room
- * for, so that its drums do not start all at once. [earliestStartMs] is as in [djMixOptions].
+ * for, so that its drums do not start all at once. Not when the voice is stretched, because then the outgoing drums keep
+ * another tempo. [earliestStartMs] is as in [djMixOptions].
  */
 fun DjTimedMix.withIntro(earliestStartMs: Double): DjTimedMix {
+    if (voiceStretch != 1.0) return this
     val beats =
         INTRO_BEATS.firstOrNull { beats ->
             val startsMs = layerStartMs - beats * beatMs
@@ -527,6 +568,9 @@ private const val ACAPELLA_TAIL_BEATS = 4
 private val ACAPELLA_LAYER_BEATS = listOf(32, 16)
 private const val MAX_ACAPELLA_MS = 24_000.0
 private const val MIN_SUNG = 0.4
+
+// Twice as far as one track is moved, half for the voice and half for the music.
+private const val FARTHEST_VOICE = 0.12f
 private const val MIN_FINISHED = 0.3
 private const val SINGS_UNDER = 0.03
 private const val WISH_MS = 4_000.0

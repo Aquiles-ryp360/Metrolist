@@ -1052,7 +1052,8 @@ internal class AndroidQueueTransitions(
             val (mix, stems) =
                 prepared.place(positionMs + ACAPELLA_LEAD_MS) { notPlayed("$it at ${positionMs}ms") } ?: return false
             DjDiagnostics.log {
-                "acapella ready: voice moved ${prepared.shift} semitones and played at x${mix.voiceGain}, music at x${mix.musicGain}, " +
+                "acapella ready: voice moved ${prepared.shift} semitones, stretched x${mix.voiceStretch}, " +
+                    "played at x${mix.voiceGain}, music at x${mix.musicGain}, " +
                     when {
                         mix.voiceAlone -> "nothing plays under it"
                         stems.music == null -> "next song has no voice there, plays as it is"
