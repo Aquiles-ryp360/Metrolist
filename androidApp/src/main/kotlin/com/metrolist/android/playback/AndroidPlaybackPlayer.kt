@@ -113,8 +113,12 @@ interface AndroidPlaybackPlayer {
     fun setSleepTimerGain(gain: Float)
 
     // DJ mode (Phase Voz): play the announcer's speech file over the music, ducking the music under it, and
-    // return true once it has finished playing. Suspends for the length of the line.
-    suspend fun speakVoiceover(path: String): Boolean = false
+    // return true once it has finished playing. Suspends for the length of the line. The gain is asked for once the
+    // music is on its way down, so working it out does not hold up the line.
+    suspend fun speakVoiceover(
+        path: String,
+        gainDb: suspend () -> Float,
+    ): Boolean = false
 
     fun applyAudioPreferences()
 

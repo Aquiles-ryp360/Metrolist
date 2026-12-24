@@ -1647,7 +1647,7 @@ internal class AndroidQueueTransitions(
             djVoiceSpeaking = true
             scope.launch {
                 try {
-                    djVoiceAnnouncer?.announce(narration.text, narration.voiceId)
+                    djVoiceAnnouncer?.announce(narration.text, narration.voiceId, narration.volume)
                 } finally {
                     djVoiceSpeaking = false
                 }
@@ -2052,7 +2052,9 @@ internal class AndroidQueueTransitions(
                 djVoices.map { it.id }.firstOrNull { it !in recent } ?: narration.voiceId
             }
         val line = narration.copy(voiceId = voiceId)
-        DjDiagnostics.log { "voice line ready for $incomingSongId: ${narration.text.length} chars, voice=$voiceId, mustSpeak=$mustSpeak" }
+        DjDiagnostics.log {
+            "voice line ready for $incomingSongId: ${narration.text.length} chars, voice=$voiceId, ${line.volume.id}, mustSpeak=$mustSpeak"
+        }
         djLastVoiceId = voiceId
         djRecentVoiceIds.addLast(voiceId)
         val recentVoiceCap = (djVoices.size - 1).coerceIn(1, DJ_RECENT_VOICES_MAX)

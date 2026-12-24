@@ -4,6 +4,7 @@ import com.metrolist.shared.api.voice.DjVoice
 import com.metrolist.shared.api.voice.DjVoiceAnnouncer
 import com.metrolist.shared.api.voice.DjVoiceClient
 import com.metrolist.shared.api.voice.DjVoiceTestResult
+import com.metrolist.shared.playback.DjLineVolume
 import com.metrolist.shared.settings.Settings
 import java.io.File
 
@@ -20,12 +21,13 @@ class DesktopDjVoiceAnnouncer(
     override suspend fun announce(
         text: String,
         voiceId: String,
+        volume: DjLineVolume,
     ): Boolean {
         val key = Settings.shared.djVoiceApiKey
         if (key.isBlank()) return false
         val bytes = voiceClient.synthesize(key, voiceId, text)
         if (bytes == null || bytes.isEmpty()) return false
-        return playBytes(bytes)
+        return playBytes(bytes, volume)
     }
 
     override suspend fun test(sampleText: String): DjVoiceTestResult {
@@ -34,13 +36,16 @@ class DesktopDjVoiceAnnouncer(
         val voices = voiceClient.listVoices(key)
         if (voices.isEmpty()) return DjVoiceTestResult.NO_VOICES
         val bytes = voiceClient.synthesize(key, voices.first().id, sampleText, reuse = false) ?: return DjVoiceTestResult.SYNTH_FAILED
-        return if (playBytes(bytes)) DjVoiceTestResult.OK else DjVoiceTestResult.PLAYBACK_FAILED
+        return if (playBytes(bytes, DjLineVolume.NORMAL)) DjVoiceTestResult.OK else DjVoiceTestResult.PLAYBACK_FAILED
     }
 
-    private suspend fun playBytes(bytes: ByteArray): Boolean {
+    private suspend fun playBytes(
+        bytes: ByteArray,
+        volume: DjLineVolume,
+    ): Boolean {
         val file = runCatching { File.createTempFile("dj-voice-", ".mp3").apply { writeBytes(bytes) } }.getOrNull() ?: return false
         return try {
-            PlayerState.player.speakVoiceover(file.absolutePath)
+            PlayerState.player.speakVoiceover(file.absolutePath, volumeDb = volume.offsetDb)
         } finally {
             runCatching { file.delete() }
         }

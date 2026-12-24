@@ -6,10 +6,15 @@ import com.metrolist.shared.api.voice.DjVoiceAnnouncer
 import com.metrolist.shared.api.voice.DjVoiceClient
 import com.metrolist.shared.api.voice.DjVoiceTestResult
 import com.metrolist.shared.playback.DjDiagnostics
+import com.metrolist.shared.playback.DjLineVolume
+import com.metrolist.shared.playback.DjSpeechMeter
+import com.metrolist.shared.playback.voiceoverGainDb
 import com.metrolist.shared.settings.Settings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 /**
  * DJ mode (Phase Voz): Android announcer. Fetches the account's voices and synthesizes lines through
@@ -26,12 +31,13 @@ class AndroidDjVoiceAnnouncer(
     override suspend fun announce(
         text: String,
         voiceId: String,
+        volume: DjLineVolume,
     ): Boolean {
         val key = Settings.shared.djVoiceApiKey
         if (key.isBlank()) return false
         val bytes = voiceClient.synthesize(key, voiceId, text)
         if (bytes == null || bytes.isEmpty()) return false
-        return playBytes(bytes)
+        return playBytes(bytes, volume)
     }
 
     override suspend fun test(sampleText: String): DjVoiceTestResult {
@@ -40,10 +46,13 @@ class AndroidDjVoiceAnnouncer(
         val voices = voiceClient.listVoices(key)
         if (voices.isEmpty()) return DjVoiceTestResult.NO_VOICES
         val bytes = voiceClient.synthesize(key, voices.first().id, sampleText, reuse = false) ?: return DjVoiceTestResult.SYNTH_FAILED
-        return if (playBytes(bytes)) DjVoiceTestResult.OK else DjVoiceTestResult.PLAYBACK_FAILED
+        return if (playBytes(bytes, DjLineVolume.NORMAL)) DjVoiceTestResult.OK else DjVoiceTestResult.PLAYBACK_FAILED
     }
 
-    private suspend fun playBytes(bytes: ByteArray): Boolean {
+    private suspend fun playBytes(
+        bytes: ByteArray,
+        volume: DjLineVolume,
+    ): Boolean {
         val player =
             DjVoiceover.player ?: run {
                 DjDiagnostics.log { "voice playback skipped: no voiceover player" }
@@ -56,9 +65,42 @@ class AndroidDjVoiceAnnouncer(
                 }.getOrNull()
             } ?: return false
         return try {
-            player.speakVoiceover(file.absolutePath).also { played -> DjDiagnostics.log { "voice playback played=$played" } }
+            player.speakVoiceover(file.absolutePath) { gainDb(file, volume) }.also { played ->
+                DjDiagnostics.log { "voice playback played=$played" }
+            }
         } finally {
             withContext(Dispatchers.IO) { runCatching { file.delete() } }
+        }
+    }
+
+    // ElevenLabs voices are not equally loud, some much quieter than others.
+    private suspend fun gainDb(
+        file: File,
+        volume: DjLineVolume,
+    ): Float {
+        val levelDb = withContext(Dispatchers.IO) { runCatching { speechLevelDb(file) }.getOrNull() }
+        val gainDb = voiceoverGainDb(levelDb, volume)
+        DjDiagnostics.log { "voice level ${levelDb ?: "unknown"} dB, ${volume.id}, gain $gainDb dB" }
+        return gainDb
+    }
+
+    private fun speechLevelDb(file: File): Float? {
+        val probe = MediaCodecPcmProbe.open(file) ?: return null
+        try {
+            val meter = DjSpeechMeter(probe.sampleRate, probe.channels)
+            while (true) {
+                val frame = probe.readPcmFrame() ?: break
+                val samples = ShortArray(frame.size / 2)
+                ByteBuffer
+                    .wrap(frame)
+                    .order(ByteOrder.nativeOrder())
+                    .asShortBuffer()
+                    .get(samples)
+                meter.add(samples)
+            }
+            return meter.levelDb()
+        } finally {
+            probe.close()
         }
     }
 }

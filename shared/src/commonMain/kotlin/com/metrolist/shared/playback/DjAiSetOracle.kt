@@ -65,6 +65,7 @@ data class DjCandidate(
 data class DjNarration(
     val text: String,
     val voiceId: String,
+    val volume: DjLineVolume = DjLineVolume.NORMAL,
 )
 
 /** Transition effects the DJ brain may request; kept as the stable vocabulary shared with the prompt. */
@@ -349,6 +350,8 @@ class DjAiSetOracle(
                 "across the set: alternate between male and female voices rather than always using the same one" +
                 (lastVoiceId?.let { ", and avoid repeating the last voice ($it)" } ?: "") +
                 ".\n" +
+                "- volume is how loud the line is heard. It is \"normal\" for most lines. Only now and then, when the moment " +
+                "asks for it, use \"softer\" for an intimate line or \"louder\" for an excited one.\n" +
                 (
                     when {
                         mustSpeak -> {
@@ -391,9 +394,16 @@ class DjAiSetOracle(
                         put("speak", buildJsonObject { put("type", JsonPrimitive("boolean")) })
                         put("text", buildJsonObject { put("type", JsonPrimitive("string")) })
                         put("voiceId", buildJsonObject { put("type", JsonPrimitive("string")) })
+                        put(
+                            "volume",
+                            buildJsonObject {
+                                put("type", JsonPrimitive("string"))
+                                put("enum", JsonArray(DjLineVolume.entries.map { JsonPrimitive(it.id) }))
+                            },
+                        )
                     },
                 )
-                put("required", JsonArray(listOf("speak", "text", "voiceId").map(::JsonPrimitive)))
+                put("required", JsonArray(listOf("speak", "text", "voiceId", "volume").map(::JsonPrimitive)))
                 put("additionalProperties", JsonPrimitive(false))
             }
         val content =
@@ -422,7 +432,10 @@ class DjAiSetOracle(
         if (text.isBlank()) return null
         val requestedVoice = parsed["voiceId"]?.jsonPrimitive?.contentOrNull
         val voiceId = voices.firstOrNull { it.id == requestedVoice }?.id ?: voices.first().id
-        return DjNarration(text, voiceId)
+        // A model that leaves it out, or makes one up, gets the usual volume.
+        val requestedVolume = (parsed["volume"] as? JsonPrimitive)?.contentOrNull
+        val volume = DjLineVolume.entries.firstOrNull { it.id == requestedVolume } ?: DjLineVolume.NORMAL
+        return DjNarration(text, voiceId, volume)
     }
 
     private suspend fun ask(

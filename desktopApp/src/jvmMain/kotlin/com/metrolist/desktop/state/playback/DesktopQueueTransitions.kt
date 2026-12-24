@@ -565,7 +565,7 @@ internal class DesktopQueueTransitions(
             djSilentTransitions = if (narration != null) 0 else djSilentTransitions + 1
         }
         narration?.let { line ->
-            scope.launch { djVoiceAnnouncer?.announce(line.text, line.voiceId) }
+            scope.launch { djVoiceAnnouncer?.announce(line.text, line.voiceId, line.volume) }
         }
         if (Settings.shared.djModeEnabled) {
             if (djBassSwap) {

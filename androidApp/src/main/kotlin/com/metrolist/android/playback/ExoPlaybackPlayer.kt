@@ -93,6 +93,7 @@ import com.metrolist.shared.playback.playbackFailureCategoryFromSabr
 import com.metrolist.shared.playback.playbackNormalizationGain
 import com.metrolist.shared.playback.playbackOutputGain
 import com.metrolist.shared.playback.songsShareAlbum
+import com.metrolist.shared.playback.voiceoverDuckGain
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.state.GlobalYouTube
 import com.metrolist.shared.state.GlobalYouTubeRepository
@@ -149,6 +150,8 @@ import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.resume
 import kotlin.math.abs
+import kotlin.math.pow
+import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.milliseconds
 
 private const val PREPARATION_TIMEOUT_MS = 15_000L
@@ -162,13 +165,12 @@ private const val STATE_UPDATE_INTERVAL_MS = 100L
 private const val FADE_OUT_UPDATE_INTERVAL_MS = 20L
 private const val FADE_OUT_STALL_TIMEOUT_MS = 1_000L
 
-// DJ mode (Phase Voz): music ducked to 18% under the announcer, voice at 100% (no extra boost), eased in and
-// out over this many steps, matching the desktop announcer. A hard cap keeps a stuck line from ducking the
-// music forever.
-private const val DJ_VOICE_DUCK_GAIN = 0.18f
-private const val DJ_VOICE_GAIN_MB = 0
-private const val DJ_VOICE_FADE_MS = 420L
-private const val DJ_VOICE_FADE_STEPS = 14
+// DJ mode (Phase Voz): how the music makes room for the announcer: down, a moment of quiet, the line, and up again. A hard
+// cap keeps a stuck line from ducking the music forever.
+private const val DJ_VOICE_FADE_IN_MS = 900L
+private const val DJ_VOICE_PAUSE_MS = 150L
+private const val DJ_VOICE_FADE_OUT_MS = 1_200L
+private const val DJ_VOICE_FADE_STEP_MS = 30L
 private const val DJ_VOICE_MAX_MS = 60_000L
 
 internal fun queuePlaybackSongToRetry(
@@ -1462,65 +1464,76 @@ class ExoPlaybackPlayer(
         applyPlaybackGains()
     }
 
-    override suspend fun speakVoiceover(path: String): Boolean {
+    override suspend fun speakVoiceover(
+        path: String,
+        gainDb: suspend () -> Float,
+    ): Boolean {
         val mediaPlayer = MediaPlayer()
         val prepared = runCatching { prepareVoice(mediaPlayer, path) }.getOrDefault(false)
         if (!prepared) {
             runCatching { mediaPlayer.release() }
             return false
         }
-        // Boost the voice above the music, like the desktop announcer, so it carries over the track. Only when
-        // a boost is configured; at 100% the plain MediaPlayer volume is used.
-        val enhancer =
-            if (DJ_VOICE_GAIN_MB > 0) {
-                runCatching {
-                    LoudnessEnhancer(mediaPlayer.audioSessionId).apply {
-                        setTargetGain(DJ_VOICE_GAIN_MB)
-                        enabled = true
-                    }
-                }.getOrNull()
-            } else {
-                null
-            }
         val completion = CompletableDeferred<Boolean>()
         mediaPlayer.setOnCompletionListener { if (!completion.isCompleted) completion.complete(true) }
         mediaPlayer.setOnErrorListener { _, _, _ ->
             if (!completion.isCompleted) completion.complete(false)
             true
         }
+        var enhancer: LoudnessEnhancer? = null
         return try {
-            withContext(Dispatchers.Main) {
-                mediaPlayer.setVolume(0f, 0f)
-                mediaPlayer.start()
+            coroutineScope {
+                val gain = async { gainDb() }
+                // The music is out of the way before the first word, which then sounds at its full level.
+                fadeMusicUnderVoice(DJ_VOICE_FADE_IN_MS) { voiceoverDuckGain(it) }
+                enhancer = setVoiceGain(mediaPlayer, gain.await())
+                delay(DJ_VOICE_PAUSE_MS)
             }
-            // Smooth entrance: ease the music down to the duck level and the voice up together so the
-            // announcer fades in instead of popping over the music.
-            for (i in 1..DJ_VOICE_FADE_STEPS) {
-                val t = i.toFloat() / DJ_VOICE_FADE_STEPS
-                withContext(Dispatchers.Main) {
-                    djVoiceDuckGain = 1f - (1f - DJ_VOICE_DUCK_GAIN) * t
-                    applyPlaybackGains()
-                    mediaPlayer.setVolume(t, t)
-                }
-                delay(DJ_VOICE_FADE_MS / DJ_VOICE_FADE_STEPS)
-            }
+            withContext(Dispatchers.Main) { mediaPlayer.start() }
             withTimeoutOrNull(DJ_VOICE_MAX_MS) { completion.await() } ?: false
         } finally {
             // Smooth exit, and restore even if cancelled so the music never stays ducked.
-            withContext(NonCancellable + Dispatchers.Main) {
-                for (i in 1..DJ_VOICE_FADE_STEPS) {
-                    val t = i.toFloat() / DJ_VOICE_FADE_STEPS
-                    djVoiceDuckGain = DJ_VOICE_DUCK_GAIN + (1f - DJ_VOICE_DUCK_GAIN) * t
-                    applyPlaybackGains()
-                    delay(DJ_VOICE_FADE_MS / DJ_VOICE_FADE_STEPS)
-                }
-                djVoiceDuckGain = 1f
-                applyPlaybackGains()
+            withContext(NonCancellable) {
+                fadeMusicUnderVoice(DJ_VOICE_FADE_OUT_MS) { voiceoverDuckGain(1f - it) }
             }
             runCatching { enhancer?.release() }
             runCatching { mediaPlayer.release() }
         }
     }
+
+    private suspend fun fadeMusicUnderVoice(
+        durationMs: Long,
+        gainAt: (Float) -> Float,
+    ) {
+        val steps = (durationMs / DJ_VOICE_FADE_STEP_MS).toInt()
+        for (i in 1..steps) {
+            withContext(Dispatchers.Main) {
+                djVoiceDuckGain = gainAt(i.toFloat() / steps)
+                applyPlaybackGains()
+            }
+            delay(DJ_VOICE_FADE_STEP_MS)
+        }
+    }
+
+    // A player can only turn itself down. Turning up takes an effect, which also keeps the peaks from clipping.
+    private suspend fun setVoiceGain(
+        mediaPlayer: MediaPlayer,
+        gainDb: Float,
+    ): LoudnessEnhancer? =
+        withContext(Dispatchers.Main) {
+            if (gainDb <= 0f) {
+                val level = 10f.pow(gainDb / 20f)
+                mediaPlayer.setVolume(level, level)
+                null
+            } else {
+                runCatching {
+                    LoudnessEnhancer(mediaPlayer.audioSessionId).apply {
+                        setTargetGain((gainDb * 100f).roundToInt())
+                        enabled = true
+                    }
+                }.getOrNull()
+            }
+        }
 
     // Prepares the announcer MP3 and suspends until it is ready to play, mixed over the music.
     private suspend fun prepareVoice(

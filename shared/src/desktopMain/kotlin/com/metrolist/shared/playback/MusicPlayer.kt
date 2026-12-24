@@ -74,6 +74,7 @@ import java.util.WeakHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
+import kotlin.math.pow
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeSource
 
@@ -1479,13 +1480,14 @@ class MusicPlayer(
     /**
      * DJ mode (Phase Voz): play the announcer clip at [filePath] on its own player (mixed into the output
      * alongside the music). The music ducks to [duckTo] of its level and the voice is boosted to [voiceGain],
-     * so the voice sits clearly on top while the music keeps playing underneath.
+     * so the voice sits clearly on top while the music keeps playing underneath. [volumeDb] is added to that boost.
      * Suspends until the clip finishes (bounded). Returns true when it played. Does not touch the queue.
      */
     suspend fun speakVoiceover(
         filePath: String,
         duckTo: Float = 0.12f,
         voiceGain: Float = 1.3f,
+        volumeDb: Float = 0f,
     ): Boolean =
         withContext(Dispatchers.IO) {
             val voice = AudioPlayer()
@@ -1497,7 +1499,7 @@ class MusicPlayer(
             try {
                 // Smooth entrance: fade the music down to the duck level and the voice up together, so the
                 // announcer eases in instead of popping over the music. The DJ controls how gentle this is.
-                voice.setNormalizationGain(voiceGain)
+                voice.setNormalizationGain(voiceGain * 10f.pow(volumeDb / 20f))
                 voice.setVolume(0f)
                 voice.resume()
                 val rampSteps = 14
