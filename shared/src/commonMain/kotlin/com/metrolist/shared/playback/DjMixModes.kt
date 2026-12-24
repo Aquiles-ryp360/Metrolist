@@ -243,10 +243,14 @@ fun singsInKey(
     return notes >= if (sameCamelot) COMPATIBLE_NOTES else MATCHING_NOTES
 }
 
-/** Where a [DjMixMode.ACAPELLA] goes, and whether the incoming track sings under it and must be reduced to its music. */
+/**
+ * Where a [DjMixMode.ACAPELLA] goes, whether the incoming track sings under it and must be reduced to its music, and whether
+ * the singer had no pause for the drop.
+ */
 class DjAcapella(
     val mix: DjTimedMix,
     val incomingSings: Boolean,
+    val cutsPhrase: Boolean,
 )
 
 /**
@@ -255,7 +259,7 @@ class DjAcapella(
  * no such phrase left. The voices may cover less than the analyses; the mix stays inside them. [phraseEndMs] and [dropMs]
  * are where somebody would like the phrase to end and the incoming track to drop. With [voiceAlone] nothing plays under
  * the voice, so the tempos need not match. [unchecked] accepts a phrase that seems hardly sung, for when only the lyrics
- * are known. The rest is as in [djMixOptions].
+ * are known. A singer who never pauses for a drop is cut off at one, into the echo. The rest is as in [djMixOptions].
  */
 fun placeAcapella(
     outgoing: DjTrackAnalysis,
@@ -269,19 +273,22 @@ fun placeAcapella(
     voiceAlone: Boolean = false,
 ): DjAcapella? =
     // Without room for the fade, a sudden change is still better than no mix.
-    listOf(true, false).firstNotNullOfOrNull { hasFade ->
-        placeAcapella(
-            outgoing,
-            incoming,
-            outgoingVoice,
-            incomingVoice,
-            earliestStartMs,
-            unchecked,
-            phraseEndMs,
-            dropMs,
-            voiceAlone,
-            hasFade,
-        )
+    listOf(MIN_FINISHED, 0.0).firstNotNullOfOrNull { minFinished ->
+        listOf(true, false).firstNotNullOfOrNull { hasFade ->
+            placeAcapella(
+                outgoing,
+                incoming,
+                outgoingVoice,
+                incomingVoice,
+                earliestStartMs,
+                unchecked,
+                phraseEndMs,
+                dropMs,
+                voiceAlone,
+                hasFade,
+                minFinished,
+            )
+        }
     }
 
 private fun placeAcapella(
@@ -295,6 +302,7 @@ private fun placeAcapella(
     dropMs: Double?,
     voiceAlone: Boolean,
     hasFade: Boolean,
+    minFinished: Double,
 ): DjAcapella? {
     val out = outgoing.grid ?: return null
     val inc = incoming.grid ?: return null
@@ -330,7 +338,7 @@ private fun placeAcapella(
                     val sungToTheEnd = outgoingVoice.between(outDrop - 5 * beat, outDrop - beat)
                     val finished = 1.0 - outgoingVoice.between(outDrop - 0.9 * beat, outDrop)
                     if (sung < if (unchecked) 0.1 else MIN_SUNG) return@mapNotNull null
-                    if (!unchecked && !voiceAlone && finished < MIN_FINISHED) return@mapNotNull null
+                    if (!unchecked && !voiceAlone && finished < minFinished) return@mapNotNull null
                     val late = (outDrop - outgoing.startMs) / lengthMs
                     val score =
                         1.5 * sung + finished + 0.5 * sungToTheEnd + 0.4 * late + (if (layerBeats >= 32) 0.3 else 0.0) -
@@ -355,7 +363,7 @@ private fun placeAcapella(
         }
     val mix = candidates.maxByOrNull { it.first }?.second ?: return null
     val sings = incomingVoice.between(mix.incomingPositionMs(mix.layerStartMs), mix.inDropMs)
-    return DjAcapella(mix, incomingSings = !voiceAlone && sings > SINGS_UNDER)
+    return DjAcapella(mix, incomingSings = !voiceAlone && sings > SINGS_UNDER, cutsPhrase = minFinished <= 0.0)
 }
 
 // A voice needs music to sing over. How full it is in the stretch from [fromMs] to the drop, and above all how it enters.

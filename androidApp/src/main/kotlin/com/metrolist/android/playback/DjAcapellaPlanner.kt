@@ -113,7 +113,7 @@ internal class DjAcapellaPlanner(
                         phraseEndMs = phraseEndMs,
                         dropMs = dropMs,
                         voiceAlone = voiceAlone,
-                    ) ?: return@withContext none("no sung phrase left to use")
+                    ) ?: return@withContext none("no sung phrase left to use, ${sung.describe(phraseEndMs)}")
                 // Played just as it came from the server, to judge the separation.
                 if (voiceAlone) return@withContext place.mix to DjMixStems(sound, null)
                 val music =
@@ -127,6 +127,15 @@ internal class DjAcapellaPlanner(
             }
         }
     }
+
+    /** The songs of a mix around the places chosen for it. Nothing is separated yet. */
+    class Measured(
+        val voiceResource: PlaybackResource,
+        val baseResource: PlaybackResource,
+        val outgoing: DjTrackAnalysis,
+        val incoming: DjTrackAnalysis,
+        val findings: String,
+    )
 
     class Plan(
         val voice: SongItem,
@@ -144,6 +153,9 @@ internal class DjAcapellaPlanner(
         val failed: Boolean get() = isSettled && prepared == null
         var wasPlayed = false
         var tries = 0
+
+        /** What could be told without separating anything. Null until then. */
+        var measured: Measured? = null
 
         /** Why the finished mix could not play, for the log. */
         var obstacle: String? = null
@@ -164,6 +176,9 @@ internal class DjAcapellaPlanner(
 
     // Voices that could not be prepared. They play like any other song, so that the same pair is not made again.
     private val failedVoiceIds = HashSet<String>()
+
+    // Songs in which nobody can tell where a bar starts, or that change their tempo.
+    private val unsteadyIds = HashSet<String>()
     private var askedDuringId: String? = null
     private var plannedQueueId: Long? = null
     private var currentId: String? = null
@@ -298,6 +313,7 @@ internal class DjAcapellaPlanner(
             if (plans.isNotEmpty()) DjDiagnostics.log { "acapella plan: another queue, only mixes with songs still in it are kept" }
             consideredIds = emptySet()
             failedVoiceIds.clear()
+            unsteadyIds.clear()
             askedDuringId = null
             // The first queue of a new process is the one that the restored plans were made for.
             if (plannedQueueId != null) {
@@ -342,12 +358,12 @@ internal class DjAcapellaPlanner(
         while (isOn()) {
             val hasWork = plans.any { !it.isSettled } || plans.size < MIN_PLANS
             if (hasWork && isPlaying() && separator.isAvailable(plannedSongs = plans.flatMap { listOf(it.voice.id, it.base.id) }.toSet())) {
-                if (plans.size < MIN_PLANS) test?.let { pairUp(it) } ?: planByLyrics()
+                findPlans()
                 for (plan in plans.toList()) {
                     if (plan.isSettled) continue
                     preparing = plan
                     try {
-                        plan.settle(prepare(plan))
+                        plan.settle(plan.measured?.let { prepare(plan, it) })
                     } catch (error: IOException) {
                         val again = ++plan.tries < MAX_TRIES
                         DjDiagnostics.log {
@@ -360,13 +376,39 @@ internal class DjAcapellaPlanner(
                         save()
                     }
                 }
-                plans.filter { it.failed }.forEach {
-                    failedVoiceIds += it.voice.id
-                    plans -= it
-                }
+                dropFailed()
             }
             delay(ROUND_MS)
         }
+    }
+
+    // Separating takes minutes and measuring takes seconds, so every pair is measured before anything is separated, and those
+    // that cannot be mixed make room for others.
+    private suspend fun findPlans() {
+        do {
+            if (plans.size < MIN_PLANS) test?.let { pairUp(it) } ?: planByLyrics()
+            for (plan in plans.toList()) {
+                if (plan.isSettled || plan.measured != null) continue
+                preparing = plan
+                try {
+                    plan.measured = measure(plan)
+                    if (plan.measured == null) plan.settle(null)
+                } finally {
+                    preparing = null
+                }
+            }
+        } while (dropFailed())
+    }
+
+    /** Whether there were any. */
+    private fun dropFailed(): Boolean {
+        val failed = plans.filter { it.failed }
+        failed.forEach {
+            failedVoiceIds += it.voice.id
+            plans -= it
+        }
+        if (failed.isNotEmpty()) save()
+        return failed.isNotEmpty()
     }
 
     private fun isOn() = Settings.shared.djModeEnabled && Settings.shared.djStemsEnabled
@@ -376,7 +418,7 @@ internal class DjAcapellaPlanner(
         queue()
             .drop(2)
             .filter { !it.isPodcast && !it.isLive && (it.duration ?: 0L) in SONG_SECONDS && !isPlanned(it.id) }
-            .filter { it.id !in failedVoiceIds }
+            .filter { it.id !in failedVoiceIds && (it.id !in unsteadyIds || test == DjAcapellaTest.VOICE_ALONE) }
             .distinctBy { it.id }
             .take(MAX_SONGS)
 
@@ -411,7 +453,7 @@ internal class DjAcapellaPlanner(
         for (pair in pairs) {
             val voice = songs[pair.voice]
             val lengthMs = (voice.duration ?: continue) * 1_000L
-            val endMs = lines[pair.voice].lastOrNull { it.endMs < lengthMs - TEST_END_MS }?.endMs ?: (lengthMs - 2 * TEST_END_MS)
+            val endMs = lastPhraseEndMs(lines[pair.voice], lengthMs) ?: (lengthMs - 2 * TEST_END_MS)
             val phraseMs = if (voiceAlone) VOICE_ALONE_MS else TEST_PHRASE_MS
             val phrase = DjLyricLine((endMs - phraseMs).coerceAtLeast(0L), endMs, "")
             val baseLines = lines[pair.base]
@@ -419,6 +461,16 @@ internal class DjAcapellaPlanner(
             val dropMs = baseLines.firstOrNull()?.startMs.takeUnless { voiceAlone }
             add(Plan(voice, songs[pair.base], phrase, dropMs, baseLines, "testing", voiceAlone))
         }
+    }
+
+    // Rather a line with a pause after it, so that the singer has finished when the next song drops.
+    private fun lastPhraseEndMs(
+        lines: List<DjLyricLine>,
+        lengthMs: Long,
+    ): Long? {
+        val late = lines.indices.filter { lines[it].endMs in lengthMs * 6 / 10..lengthMs - TEST_END_MS }
+        val best = late.lastOrNull { i -> (lines.getOrNull(i + 1)?.startMs ?: Long.MAX_VALUE) - lines[i].endMs >= PAUSE_MS }
+        return (best ?: late.lastOrNull())?.let { lines[it].endMs }
     }
 
     private fun isInKey(
@@ -432,7 +484,15 @@ internal class DjAcapellaPlanner(
     private suspend fun measured(songs: List<SongItem>): List<DjTrackAnalysis?> =
         songs.map { song ->
             val resource = withContext(Dispatchers.IO) { fetch(song) }
-            resource?.let { analyze(it, 0L, ANALYSIS_MS) }.also { delay(BETWEEN_SONGS_MS) }
+            val startedAt = System.nanoTime()
+            // One measured before is known at once.
+            resource?.let { analyze(it, 0L, ANALYSIS_MS) }.also {
+                if (System.nanoTime() - startedAt >
+                    NOTICEABLE_NS
+                ) {
+                    delay(BETWEEN_SONGS_MS)
+                }
+            }
         }
 
     private fun fits(
@@ -517,75 +577,119 @@ internal class DjAcapellaPlanner(
         if (ideas.isEmpty()) DjDiagnostics.log { "acapella plan: the AI liked none" }
     }
 
-    private suspend fun prepare(plan: Plan): Prepared? {
-        fun giveUp(why: String): Prepared? {
-            DjDiagnostics.log { "acapella ${plan.name} given up: $why" }
-            return null
-        }
+    private fun isWanted(plan: Plan): Boolean {
+        val ids = queue().map { it.id }
+        return isOn() && plan in plans && plan.voice.id in ids && plan.base.id in ids.drop(1)
+    }
 
-        fun wanted(): Boolean {
-            val ids = queue().map { it.id }
-            return isOn() && plan in plans && plan.voice.id in ids && plan.base.id in ids.drop(1)
-        }
-        if (!wanted()) return giveUp("the queue or the settings changed")
+    private fun giveUp(
+        plan: Plan,
+        why: String,
+    ): Nothing? {
+        DjDiagnostics.log { "acapella ${plan.name} given up: $why" }
+        return null
+    }
+
+    /** Null when the songs cannot be mixed. */
+    private suspend fun measure(plan: Plan): Measured? {
+        if (!isWanted(plan)) return giveUp(plan, "the queue or the settings changed")
         val (voiceResource, baseResource) = withContext(Dispatchers.IO) { fetch(plan.voice) to fetch(plan.base) }
-        if (voiceResource == null || baseResource == null) return giveUp("no stream")
+        if (voiceResource == null || baseResource == null) return giveUp(plan, "no stream")
         val middleMs = (plan.phrase.startMs + plan.phrase.endMs) / 2
         val outgoing = analyze(voiceResource, (middleMs - ANALYSIS_MS / 2).coerceAtLeast(0L), ANALYSIS_MS)
         val incoming = analyze(baseResource, ((plan.dropMs ?: 0L) - BASE_BEFORE_DROP_MS).coerceAtLeast(0L), ANALYSIS_MS)
+        if (plan.voiceAlone) {
+            if (outgoing == null || incoming == null) return giveUp(plan, "not analysed")
+            return Measured(voiceResource, baseResource, outgoing, incoming, "nothing will play under it")
+        }
         // The voice leaves its own drums, so a wrong tempo would be heard at once. Two places of the song have to agree on it.
-        val opening = if (plan.voiceAlone) null else analyze(voiceResource, 0L, ANALYSIS_MS)?.grid
+        val opening = analyze(voiceResource, 0L, ANALYSIS_MS)?.grid
         val phraseBpm = outgoing?.grid?.bpm
         if (opening != null && phraseBpm != null && beatmatchSpeed(phraseBpm, opening.bpm, SAME_TEMPO) == null) {
-            return giveUp("its tempo is not steady, ${opening.bpm} BPM at the start and $phraseBpm in the phrase")
+            unsteadyIds += plan.voice.id
+            return giveUp(plan, "its tempo is not steady, ${opening.bpm} BPM at the start and $phraseBpm in the phrase")
         }
-        val barsKnown = !plan.voiceAlone && hasKnownBars(voiceResource, outgoing) && hasKnownBars(baseResource, incoming)
-        val options = withContext(Dispatchers.Default) { djMixOptions(outgoing, incoming, 0.0, barsKnown = barsKnown) }
-        if (outgoing == null || incoming == null || !(plan.voiceAlone || options.acapella)) return giveUp(options.reason)
-        // Every second counts on a slow server, so the lyrics say where the mix goes and only that much is separated.
-        val place =
-            withContext(Dispatchers.Default) {
-                placeAcapella(
-                    outgoing = outgoing,
-                    incoming = incoming,
-                    outgoingVoice = DjVoiceActivity.of(outgoing.startMs, outgoing.endMs, listOf(plan.phrase)),
-                    incomingVoice = DjVoiceActivity.of(incoming.startMs, incoming.endMs, plan.baseLines),
-                    earliestStartMs = 0.0,
-                    unchecked = true,
-                    phraseEndMs = plan.phrase.endMs.toDouble(),
-                    dropMs = plan.dropMs?.toDouble(),
-                    voiceAlone = plan.voiceAlone,
-                )
-            } ?: return giveUp("no bars to put it on")
-        val mix = place.mix
-        val barMs = BEATS_PER_BAR * mix.beatMs
-        val baseFromMs = mix.incomingPositionMs(mix.layerStartMs) - CLIP_MARGIN_MS
-        val baseUntilMs = mix.inDropMs + CLIP_MARGIN_MS
-        val requests =
-            listOfNotNull(
-                clip(voiceResource, mix.outStartMs - barMs, mix.outDropMs + barMs, VOICE_KINDS),
-                clip(baseResource, baseFromMs, baseUntilMs, INCOMING_KINDS)
-                    .takeIf { !plan.voiceAlone && (plan.baseLines.isEmpty() || place.incomingSings) },
-            )
-        DjDiagnostics.log {
-            "acapella ${plan.voice.id} over ${plan.base.id}: ${requests.sumOf { it.windowMs } / 1_000}s of audio to separate, " +
-                when {
-                    plan.voiceAlone -> "the voice alone"
-                    requests.size == 1 -> "the next song has no voice there"
-                    else -> "both songs"
-                }
-        }
-        val clips =
-            separator.separate(requests, keepWaiting = { withContext(Dispatchers.Main.immediate) { wanted() } })
-                ?: return giveUp("not separated")
-        val prepared =
-            Prepared(
-                outgoingId = voiceResource.videoId,
-                incomingId = baseResource.videoId,
+        val voiceBarsKnown = hasKnownBars(voiceResource, outgoing)
+        val baseBarsKnown = hasKnownBars(baseResource, incoming)
+        if (!voiceBarsKnown) unsteadyIds += plan.voice.id
+        if (!baseBarsKnown) unsteadyIds += plan.base.id
+        val options =
+            withContext(Dispatchers.Default) { djMixOptions(outgoing, incoming, 0.0, barsKnown = voiceBarsKnown && baseBarsKnown) }
+        if (outgoing == null || incoming == null || !options.acapella) return giveUp(plan, options.reason)
+        return Measured(voiceResource, baseResource, outgoing, incoming, options.reason)
+    }
+
+    /**
+     * Null when the separated voice cannot be used. The voice is separated first and decides where the mix goes. Only then is
+     * the other song separated, just the part that plays under it, if anybody sings there.
+     */
+    private suspend fun prepare(
+        plan: Plan,
+        measured: Measured,
+    ): Prepared? {
+        val outgoing = measured.outgoing
+        val incoming = measured.incoming
+
+        suspend fun place(
+            voice: DjVoiceActivity,
+            isGuess: Boolean,
+        ) = withContext(Dispatchers.Default) {
+            placeAcapella(
                 outgoing = outgoing,
                 incoming = incoming,
-                voice = clips.first(),
-                incomingClip = clips.getOrNull(1),
+                outgoingVoice = voice,
+                incomingVoice = DjVoiceActivity.of(incoming.startMs, incoming.endMs, plan.baseLines),
+                earliestStartMs = 0.0,
+                unchecked = isGuess,
+                phraseEndMs = plan.phrase.endMs.toDouble(),
+                dropMs = plan.dropMs?.toDouble(),
+                voiceAlone = plan.voiceAlone,
+            )
+        }
+
+        suspend fun separate(request: DjClipRequest): DjSeparatedClip? =
+            separator
+                .separate(listOf(request), keepWaiting = { withContext(Dispatchers.Main.immediate) { isWanted(plan) } })
+                ?.single()
+
+        if (!isWanted(plan)) return giveUp(plan, "the queue or the settings changed")
+        // Every second counts on a slow server, so the lyrics say where the phrase is and only that much is separated.
+        val guess =
+            place(DjVoiceActivity.of(outgoing.startMs, outgoing.endMs, listOf(plan.phrase)), isGuess = true)?.mix
+                ?: return giveUp(plan, "no bars to put it on")
+        val barMs = BEATS_PER_BAR * guess.beatMs
+        val voiceRequest = clip(measured.voiceResource, guess.outStartMs - barMs, guess.outDropMs + barMs, VOICE_KINDS)
+        DjDiagnostics.log {
+            "acapella ${plan.name}: ${voiceRequest.windowMs / 1_000}s of the voice to separate" +
+                if (plan.voiceAlone) ", nothing else" else " first"
+        }
+        val voice = separate(voiceRequest) ?: return giveUp(plan, "the voice was not separated")
+        val sound = voice.load(DjStemKind.VOCALS) ?: return giveUp(plan, UNREADABLE)
+        val sung = withContext(Dispatchers.Default) { DjVoiceActivity.of(sound, outgoing.harmony.peakLevel) }
+        if (!sung.hasVoice) return giveUp(plan, "nobody sings in this part of the song")
+        val place =
+            place(sung, isGuess = false)
+                ?: return giveUp(plan, "no sung phrase left to use, ${sung.describe(plan.phrase.endMs.toDouble())}")
+        val mix = place.mix
+        val baseFromMs = mix.incomingPositionMs(mix.layerStartMs) - CLIP_MARGIN_MS
+        val baseUntilMs = mix.inDropMs + CLIP_MARGIN_MS
+        val needsMusic = !plan.voiceAlone && (plan.baseLines.isEmpty() || place.incomingSings)
+        val incomingClip =
+            if (needsMusic) {
+                val request = clip(measured.baseResource, baseFromMs, baseUntilMs, INCOMING_KINDS)
+                DjDiagnostics.log { "acapella ${plan.name}: the voice fits, ${request.windowMs / 1_000}s of the next song to separate" }
+                separate(request) ?: return giveUp(plan, "the next song was not separated")
+            } else {
+                null
+            }
+        val prepared =
+            Prepared(
+                outgoingId = measured.voiceResource.videoId,
+                incomingId = measured.baseResource.videoId,
+                outgoing = outgoing,
+                incoming = incoming,
+                voice = voice,
+                incomingClip = incomingClip,
                 incomingFromMs = baseFromMs,
                 incomingUntilMs = baseUntilMs,
                 baseLines = plan.baseLines,
@@ -594,10 +698,10 @@ internal class DjAcapellaPlanner(
                 voiceAlone = plan.voiceAlone,
             )
         // The lyrics can be wrong about who sings where. Better to find out now than when its turn has come.
-        prepared.place(earliestStartMs = 0.0) { giveUp(it) } ?: return null
+        prepared.place(earliestStartMs = 0.0) { giveUp(plan, it) } ?: return null
         DjDiagnostics.log {
-            val under = if (mix.rhythmOnly) "only the rhythm under it, " else ""
-            "acapella ${plan.name} prepared, ${if (plan.voiceAlone) "nothing will play under it" else under + options.reason}"
+            "acapella ${plan.name} prepared, " + (if (mix.rhythmOnly) "only the rhythm under it, " else "") +
+                (if (place.cutsPhrase) "no pause before the drop so the voice is cut there, " else "") + measured.findings
         }
         return prepared
     }
@@ -645,6 +749,7 @@ internal class DjAcapellaPlanner(
     private companion object {
         const val START_DELAY_MS = 20_000L
         const val BETWEEN_SONGS_MS = 2_000L
+        const val NOTICEABLE_NS = 50_000_000L
         const val ANALYSIS_MS = 45_000L
         const val SAME_TEMPO = 0.015f
         const val ELSEWHERE_MS = 60_000L
@@ -662,6 +767,7 @@ internal class DjAcapellaPlanner(
         const val TEST_PLANS = 2
         const val TEST_END_MS = 12_000L
         const val TEST_PHRASE_MS = 14_000L
+        const val PAUSE_MS = 700L
 
         // Long enough to judge the voice. Without the other song to separate it takes no longer to prepare.
         const val VOICE_ALONE_MS = 24_000L

@@ -180,6 +180,13 @@ class DjVoiceActivity private constructor(
         return (first until last).count { sung.getOrElse(it) { false } }.toDouble() / (last - first)
     }
 
+    /** How much is sung in the stretches of four seconds up to [untilMs] and in the one after it, for the diagnostics. */
+    fun describe(untilMs: Double): String =
+        (-4..0).joinToString(" ", prefix = "sung ", postfix = " around ${untilMs.toLong()}ms") {
+            val fromMs = untilMs + it * 4_000.0
+            "${(100 * between(fromMs, fromMs + 4_000.0)).roundToInt()}%"
+        }
+
     companion object {
         /** From a separated [voice]. [mixLevel] is how loud the whole track gets, to tell a voice from what leaks into it. */
         fun of(
