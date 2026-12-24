@@ -331,7 +331,11 @@ internal class DjAcapellaPlanner(
         val ids = songs.map { it.id }.toSet()
         val voiceAlone = test == DjAcapellaTest.VOICE_ALONE
         val over =
-            plans.filter { it.voice.id !in ids || it.base.id !in ids || it.base.id == current || it.voiceAlone != voiceAlone }
+            plans.filter {
+                // The mix at the end of the current song is already set up.
+                val isNext = it.voice.id == current && it.prepared != null
+                it.voice.id !in ids || it.base.id !in ids || it.base.id == current || (it.voiceAlone != voiceAlone && !isNext)
+            }
         for (plan in over) {
             plans -= plan
             if (!plan.wasPlayed) {
@@ -350,6 +354,14 @@ internal class DjAcapellaPlanner(
         }
         save()
         if (job?.isActive != true) job = scope.launch { prepareMixes() }
+    }
+
+    /** Like [songStarted], when another [test] is chosen while a song plays. */
+    fun testChanged(test: DjAcapellaTest?) {
+        val queueId = plannedQueueId ?: return
+        // Pairs that are being looked for now would be for the test before.
+        if (preparing == null) job?.cancel()
+        songStarted(queueId, test)
     }
 
     private suspend fun prepareMixes() {

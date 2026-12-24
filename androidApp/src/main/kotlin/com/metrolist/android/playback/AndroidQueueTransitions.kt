@@ -75,6 +75,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
@@ -360,6 +361,14 @@ internal class AndroidQueueTransitions(
                     }
                     orderUpcomingSet(resource, song)
                 }
+        }
+
+        scope.launch {
+            snapshotFlow { forcedMixStyle() }.distinctUntilChanged().drop(1).collect { style ->
+                if (!Settings.shared.djModeEnabled || !Settings.shared.djStemsEnabled) return@collect
+                DjDiagnostics.log { "forced mix style is now ${style?.ifEmpty { "off" }}" }
+                djAcapellaPlanner.testChanged(forcedAcapella())
+            }
         }
 
         scope.launch {
