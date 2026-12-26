@@ -6,6 +6,7 @@ import com.metrolist.shared.api.stems.DjStemClient
 import com.metrolist.shared.api.stems.DjStemJobState
 import com.metrolist.shared.api.stems.DjStemKind
 import com.metrolist.shared.api.stems.DjStemServerStatus
+import com.metrolist.shared.playback.DjDiagnostics
 import com.metrolist.shared.playback.DjStem
 import com.metrolist.shared.playback.resampled
 import com.metrolist.shared.settings.Settings
@@ -41,6 +42,7 @@ internal class DjSeparatedClip(
                 DjStem(startMs, probe.sampleRate, probe.channels, pcm).resampled(sampleRate)
             } catch (error: IllegalStateException) {
                 // What a broken or reclaimed MediaCodec throws.
+                DjDiagnostics.log { "stems: $name could not be decoded, ${DjDiagnostics.describeError(error)}" }
                 null
             } finally {
                 probe.close()
@@ -93,7 +95,11 @@ internal class DjStemSeparator(
         val settings = Settings.shared
         if (!settings.djStemsEnabled || settings.djStemsServerUrl.isBlank()) return false
         val status = client.check()
-        if (status !is DjStemServerStatus.Ready) return false
+        if (status !is DjStemServerStatus.Ready) {
+            DjDiagnostics.log { "stems: server not usable, $status" }
+            return false
+        }
+        DjDiagnostics.log { "stems: server ready, model=${status.model} device=${status.device}" }
         withContext(Dispatchers.IO) {
             keepOnlyFrom(status.model)
             deleteForgottenJobs(plannedSongs)
@@ -118,24 +124,37 @@ internal class DjStemSeparator(
         withContext(Dispatchers.IO) {
             val jobs = HashMap<DjClipRequest, String>()
             var isPostponed = false
+            var serverFreeAt = 0L
             var current: DjClipRequest? = null
             val startedAt = SystemClock.elapsedRealtime()
             try {
                 val missing = requests.filter { cached(it) == null }
-                if (missing.any { it.name in failed }) return@withContext null
+                DjDiagnostics.log { "stems: ${requests.size - missing.size} clips kept from before, ${missing.size} to separate" }
+                if (missing.any { it.name in failed }) {
+                    DjDiagnostics.log { "stems: given up, one of these clips already failed" }
+                    return@withContext null
+                }
                 for (request in missing) {
                     current = request
                     val started = startedJob(request)
                     if (started != null) {
+                        DjDiagnostics.log { "stems: ${request.name} was asked for before" }
                         jobs[request] = started
                         continue
                     }
+                    val cutAt = SystemClock.elapsedRealtime()
                     val clip = probeMutex.withLock { cut(request) } ?: throw UnusableClip("the song could not be decoded")
                     ensureActive()
+                    val sentAt = SystemClock.elapsedRealtime()
                     val id = patiently(UPLOAD_TRIES) { client.separate(clip.wav) }
                     jobs[request] = id
+                    if (serverFreeAt == 0L) serverFreeAt = SystemClock.elapsedRealtime()
                     File(directory(request).apply { mkdirs() }, CLIP_FILE).writeText("${clip.startMs} ${clip.sampleRate}")
                     File(directory(request), JOB_FILE).writeText(id)
+                    DjDiagnostics.log {
+                        "stems: ${request.name} asked for, decoded in ${sentAt - cutAt}ms, ${clip.wav.size / 1024} KB sent in " +
+                            "${SystemClock.elapsedRealtime() - sentAt}ms"
+                    }
                 }
                 for (request in missing) {
                     current = request
@@ -148,9 +167,16 @@ internal class DjStemSeparator(
                             File(directory(request), JOB_FILE).delete()
                             throw IOException("the server lost the job")
                         }
-                        if (!keepWaiting()) return@withContext null
+                        if (!keepWaiting()) {
+                            DjDiagnostics.log { "stems: no longer wanted after ${SystemClock.elapsedRealtime() - startedAt}ms" }
+                            return@withContext null
+                        }
                         delay(if (SystemClock.elapsedRealtime() - startedAt < QUICK_POLLS_MS) POLL_MS else SLOW_POLL_MS)
                     }
+                    val doneAt = SystemClock.elapsedRealtime()
+                    // Unknown for a job from an earlier try.
+                    val pace = if (serverFreeAt == 0L) "?" else "${(doneAt - serverFreeAt) * 10 / request.windowMs / 10.0}"
+                    serverFreeAt = doneAt
                     for (kind in request.kinds) {
                         val file = File(directory(request), kind.fileName)
                         if (file.isFile) continue
@@ -158,15 +184,22 @@ internal class DjStemSeparator(
                         partial.writeBytes(patiently(UPLOAD_TRIES) { client.download(id, kind) })
                         if (!partial.renameTo(file)) throw IOException("the stem could not be saved")
                     }
+                    DjDiagnostics.log {
+                        "stems: ${request.name} ready ${doneAt - startedAt}ms after the first request, " +
+                            "$pace times its length, downloaded in ${SystemClock.elapsedRealtime() - doneAt}ms"
+                    }
                 }
                 trim(keep = requests)
                 requests.map { cached(it) ?: throw UnusableClip("a stem is missing") }
             } catch (error: CancellationException) {
+                DjDiagnostics.log { "stems: cancelled after ${SystemClock.elapsedRealtime() - startedAt}ms" }
                 throw error
             } catch (error: IOException) {
+                DjDiagnostics.log { "stems: ${current?.name} not done, ${client.describe(error)}" }
                 isPostponed = true
                 throw error
             } catch (error: Exception) {
+                DjDiagnostics.log { "stems: ${current?.name} failed, ${client.describe(error)}" }
                 current?.let { failed += it.name }
                 null
             } finally {
@@ -195,6 +228,7 @@ internal class DjStemSeparator(
             try {
                 return request()
             } catch (error: IOException) {
+                DjDiagnostics.log { "stems: trying again, ${client.describe(error)}" }
                 delay(SLOW_POLL_MS)
             }
         }

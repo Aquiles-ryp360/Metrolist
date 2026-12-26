@@ -172,16 +172,18 @@ internal fun parseDjAcapellaIdeas(
 /**
  * Whether the next song should start an acapella that is [ready]. Like a DJ who plays other records while the next trick is
  * being prepared, it lets [songsSinceLast] songs pass first and prefers to keep another mix in reserve. It stops waiting for
- * the reserve after a while, and when there are no [others] left to play meanwhile.
+ * the reserve after a while, and when there are no [others] left to play meanwhile. [test] only leaves one song in between.
  */
 fun isAcapellaDue(
     songsSinceLast: Int,
     ready: Int,
     others: Int,
+    test: Boolean = false,
 ): Boolean =
     when {
         ready == 0 -> false
         others == 0 -> true
+        test -> songsSinceLast >= 1
         ready > 1 -> songsSinceLast >= SONGS_BETWEEN
         else -> songsSinceLast >= SONGS_WITHOUT_RESERVE
     }

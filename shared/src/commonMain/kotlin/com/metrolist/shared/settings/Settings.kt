@@ -582,7 +582,9 @@ class Settings(
     var automixMobileData by preference(AutomixMobileDataKey, false)
     var djModeEnabled by preference(false)
     var djBlendDuration by preference(12f)
+    var djTestModeEnabled by preference(false)
     var djSurpriseMixesEnabled by preference(true)
+    var djMixStyle by preference("")
 
     // The user's own server that separates voices for DJ mixes. Its address and every DJ key are kept in secure settings.
     var djStemsEnabled by preference(false)

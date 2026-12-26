@@ -77,6 +77,7 @@ import com.metrolist.shared.playback.DjAiSetOracle
 import com.metrolist.shared.playback.DjCandidate
 import com.metrolist.shared.playback.DjTrackHands
 import com.metrolist.shared.playback.IncompleteCachedAudioException
+import com.metrolist.shared.playback.KeyEstimate
 import com.metrolist.shared.playback.MusicPlayer
 import com.metrolist.shared.playback.MusicQueue
 import com.metrolist.shared.playback.MusicQueueSnapshot
@@ -94,6 +95,7 @@ import com.metrolist.shared.playback.PlaybackRecoveryBudget
 import com.metrolist.shared.playback.PlaybackRecoveryPolicy
 import com.metrolist.shared.playback.PlaybackSeekSource
 import com.metrolist.shared.playback.QueueRemoval
+import com.metrolist.shared.playback.TempoEstimate
 import com.metrolist.shared.playback.TokenlessStreamRenewal
 import com.metrolist.shared.playback.VideoFrame
 import com.metrolist.shared.playback.VideoPlayerStats
@@ -109,6 +111,7 @@ import com.metrolist.shared.playback.hasSameStructure
 import com.metrolist.shared.playback.isAtPlaylistEnd
 import com.metrolist.shared.playback.isMixingTransition
 import com.metrolist.shared.playback.isRecommendationGeneratedQueueSource
+import com.metrolist.shared.playback.mixCompatibility
 import com.metrolist.shared.playback.mixingPair
 import com.metrolist.shared.playback.nextOfflineQueueIndex
 import com.metrolist.shared.playback.observePlaybackCheckpoints
@@ -189,6 +192,7 @@ import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.random.Random
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
@@ -2707,13 +2711,36 @@ object PlayerState {
         }
 
         scope.launch {
+            // Remember the previous track's hands so the compatibility of each
+            // consecutive pairing can be measured (the signal the AI brain will later read to order a set).
+            var djPrevTempo: TempoEstimate? = null
+            var djPrevKey: KeyEstimate? = null
             combine(player.currentPlaybackResource, snapshotFlow { djModeEnabled }) { resource, dj -> resource to dj }
                 .distinctUntilChanged()
                 .collectLatest { (resource, dj) ->
                     djEndingVideoId = null
                     djEndingBlendMs = null
                     if (!dj || resource == null) return@collectLatest
+                    // Detect tempo (detection only, no audio change) so BPM accuracy can be validated.
                     val tempo = player.analyzeTempo(resource, startMs = 15_000L, windowMs = 30_000L)
+                    val beatSummary =
+                        tempo?.let { "${it.bpm.roundToInt()} BPM, confidence ${(it.confidence * 100).roundToInt()}%" }
+                            ?: "no steady beat"
+                    PlaybackEventLog.info(
+                        PlaybackEventKind.PLAYER,
+                        "DJ beat analysis: $beatSummary",
+                        videoId = resource.videoId,
+                    )
+                    // Detect musical key (detection only) so Camelot accuracy can be validated.
+                    val key = player.analyzeKey(resource, startMs = 20_000L, windowMs = 40_000L)
+                    val keySummary =
+                        key?.let { "${it.camelot} (${it.keyName}), confidence ${(it.confidence * 100).roundToInt()}%" }
+                            ?: "no clear key"
+                    PlaybackEventLog.info(
+                        PlaybackEventKind.PLAYER,
+                        "DJ key analysis: $keySummary",
+                        videoId = resource.videoId,
+                    )
                     // Remember this track's measured BPM so future selections can judge it for free.
                     resource.videoId?.let { id -> tempo?.let { rememberBpm(id, it.bpm) } }
                     // Order the set by REAL tempo. Probe the upcoming candidates' BPM (cached
@@ -2760,7 +2787,6 @@ object PlayerState {
                                 // Nothing upcoming is tempo-compatible: let the brain pick by energy/genre so the
                                 // set still flows even when no pair can be beatmatched.
                                 Settings.shared.djAiCredentials()?.let { credentials ->
-                                    val key = player.analyzeKey(resource, startMs = 20_000L, windowMs = 40_000L)
                                     val current =
                                         DjTrackHands(
                                             title = currentTrack?.title ?: resource.videoId,
@@ -2794,6 +2820,17 @@ object PlayerState {
                             }
                         }
                     }
+                    // Rate how the previous track mixes into this one.
+                    if (djPrevTempo != null || djPrevKey != null) {
+                        val mix = mixCompatibility(djPrevTempo, djPrevKey, tempo, key)
+                        PlaybackEventLog.info(
+                            PlaybackEventKind.PLAYER,
+                            "DJ mix compatibility: ${mix.summary}",
+                            videoId = resource.videoId,
+                        )
+                    }
+                    djPrevTempo = tempo
+                    djPrevKey = key
                     val suggestion =
                         player.analyzeEnding(
                             resource,

@@ -30,6 +30,18 @@ enum class DjMixMode(
     ACAPELLA("acapella"),
 }
 
+/** The style that a test build can force to hear a separated voice by itself: see [DjTimedMix.voiceAlone]. */
+const val DJ_VOICE_ALONE_STYLE = "acapella-voice"
+
+/** How a test build looks for acapellas, if it does not leave them to the AI. */
+enum class DjAcapellaTest {
+    /** Any songs that fit, picked by the measurements. */
+    FITTING,
+
+    /** Any song that has a voice. See [DjTimedMix.voiceAlone]. */
+    VOICE_ALONE,
+}
+
 /**
  * A mix that is timed in beats. Everything is laid out around the drop: [outDropMs] of the outgoing track and
  * [inDropMs] of the incoming one, both a beat 1, are heard at the same instant. Mix time is the outgoing track's
@@ -57,6 +69,8 @@ data class DjTimedMix(
     val musicGain: Float = MUSIC_LEVEL,
     /** How long the music of the outgoing track takes to fade away under its voice before an acapella begins. */
     val fadeBeats: Int = 0,
+    /** Keeps the incoming track of an acapella silent until the drop, to judge the separated voice by itself. */
+    val voiceAlone: Boolean = false,
     /** Leaves little more than the drums of the music under an acapella, whose melody would clash with the voice. */
     val rhythmOnly: Boolean = false,
     /** How much longer the voice of an acapella takes than in its own track, to meet the incoming tempo halfway. */
@@ -97,15 +111,18 @@ data class DjTimedMix(
             buildBeats = DROP_BUILD_BEATS,
             tailBeats = DROP_TAIL_BEATS,
             fadeBeats = 0,
+            voiceAlone = false,
         )
 }
 
 /**
- * The timed mixes a pair of tracks allows, at most one per mode. [sure] is set when the beat and the bars leave no doubt, enough to surprise with one unasked.
+ * The timed mixes a pair of tracks allows, at most one per mode, and the measurements that decided it for the
+ * diagnostics. [sure] is set when the beat and the bars leave no doubt, enough to surprise with one unasked.
  */
 class DjMixOptions(
     val mixes: List<DjTimedMix>,
     val sure: Boolean,
+    val reason: String,
     /** Whether this pair is good for a [DjMixMode.ACAPELLA]. Where it goes is only known once the voices are: see [placeAcapella]. */
     val acapella: Boolean = false,
 )
@@ -121,30 +138,51 @@ const val ACAPELLA_PREROLL_MS = 5_000.0
  * happen) in time. A timed mix needs both beats, both bar starts and the tempo to be certain; the overlap of a mashup
  * also needs keys that share their notes, while a drop only has an echo over the new track and just avoids a plain clash.
  *
- * [earliestStartMs] is the first position of the outgoing track that can still be prepared for. [barsKnown] says that the
- * bar starts were confirmed in some other way.
+ * [earliestStartMs] is the first position of the outgoing track that can still be prepared for. [unchecked] skips the
+ * certainty checks, for listening tests. [barsKnown] says that the bar starts were confirmed in some other way.
  */
 fun djMixOptions(
     outgoing: DjTrackAnalysis?,
     incoming: DjTrackAnalysis?,
     earliestStartMs: Double,
+    unchecked: Boolean = false,
     barsKnown: Boolean = false,
 ): DjMixOptions {
-    val none = DjMixOptions(emptyList(), sure = false)
-    val out = outgoing?.grid ?: return none
-    val inc = incoming?.grid ?: return none
+    fun none(reason: String) = DjMixOptions(emptyList(), sure = false, reason)
+    if (outgoing == null || incoming == null) return none("not analysed: out=${outgoing != null} in=${incoming != null}")
+    val out = outgoing.grid
+    val inc = incoming.grid
+    if (out == null || inc == null) return none("no beat found: out=${out != null} in=${inc != null}")
+
+    val matchedSpeed = beatmatchSpeed(out.bpm, inc.bpm)
+    val notes = similarity(outgoing.harmony.average, incoming.harmony.average)
+    val sameCamelot = outgoing.key != null && incoming.key != null && camelotCompatible(outgoing.key, incoming.key)
     val beat = minOf(out.confidence, inc.confidence)
     val bar = minOf(out.downbeatConfidence, inc.downbeatConfidence)
-    if (beat < SURE_BEAT || (bar < DJ_SURE_DOWNBEAT && !barsKnown)) return none
-    // Some tempos are too far apart for two tracks, but a voice alone can still bridge them.
-    val speed =
-        beatmatchSpeed(out.bpm, inc.bpm)
-            ?: return DjMixOptions(emptyList(), sure = false, acapella = voiceMeeting(out.bpm, inc.bpm) != null)
+    val measured =
+        "bpm ${out.bpm.oneDecimal()}/${inc.bpm.oneDecimal()} beat ${out.confidence.percent()}/${inc.confidence.percent()} " +
+            "bar ${out.downbeatConfidence.percent()}/${inc.downbeatConfidence.percent()} " +
+            "key ${outgoing.key?.camelot}/${incoming.key?.camelot} notes ${notes.toFloat().percent()}"
+    if (!unchecked) {
+        val doubt =
+            when {
+                beat < SURE_BEAT -> "beat not certain"
+                bar < DJ_SURE_DOWNBEAT && !barsKnown -> "bar start not certain"
+                else -> null
+            }
+        if (doubt != null) return none("$doubt ($measured)")
+        if (matchedSpeed == null) {
+            val acapella = voiceMeeting(out.bpm, inc.bpm) != null
+            val verdict = if (acapella) "tempos only a voice can bridge" else "tempos too far apart"
+            return DjMixOptions(emptyList(), sure = false, "$verdict ($measured)", acapella)
+        }
+    }
     val sure = beat >= VERY_SURE_BEAT && bar >= VERY_SURE_DOWNBEAT
-    val notes = similarity(outgoing.harmony.average, incoming.harmony.average)
-    if (notes < CLASHING_NOTES) return DjMixOptions(emptyList(), sure, acapella = true)
-    val sameCamelot = outgoing.key != null && incoming.key != null && camelotCompatible(outgoing.key, incoming.key)
-    val inKey = (sameCamelot && notes >= COMPATIBLE_NOTES) || notes >= MATCHING_NOTES
+    if (!unchecked && notes < CLASHING_NOTES) {
+        return DjMixOptions(emptyList(), sure, "keys clash ($measured)", acapella = matchedSpeed != null)
+    }
+    val speed = matchedSpeed ?: 1f
+    val inKey = unchecked || (sameCamelot && notes >= COMPATIBLE_NOTES) || notes >= MATCHING_NOTES
     val drop = placeMix(DjMixMode.DROP, 0, outgoing, incoming, out, inc, speed, earliestStartMs)
     val mashup =
         MASHUP_LAYER_BEATS
@@ -152,7 +190,14 @@ fun djMixOptions(
             .orEmpty()
             .filter { it * out.beatMs <= MAX_LAYER_MS }
             .firstNotNullOfOrNull { placeMix(DjMixMode.MASHUP, it, outgoing, incoming, out, inc, speed, earliestStartMs) }
-    return DjMixOptions(listOfNotNull(drop, mashup), sure, acapella = true)
+    val mixes = listOfNotNull(drop, mashup)
+    val verdict =
+        when {
+            mixes.isEmpty() -> "no room left for it"
+            inKey -> "keys match"
+            else -> "keys only allow a drop"
+        }
+    return DjMixOptions(mixes, sure, "$verdict ($measured)", acapella = matchedSpeed != null)
 }
 
 /** Whether one track could sing over the other, from their tempo alone, for choosing pairs ahead of time. See [singsInKey]. */
@@ -212,9 +257,9 @@ class DjAcapella(
  * Finds the phrase of [outgoing] to keep singing and the bar of [incoming] to land on. The phrase should be sung through,
  * end within the last beat before the drop, and leave the drop to a new phrase of the incoming voice. Null when there is
  * no such phrase left. The voices may cover less than the analyses; the mix stays inside them. [phraseEndMs] and [dropMs]
- * are where somebody would like the phrase to end and the incoming track to drop. [unchecked] accepts a phrase that seems
- * hardly sung, for when only the lyrics are known. A singer who never pauses for a drop is cut off at one, into the echo.
- * The rest is as in [djMixOptions].
+ * are where somebody would like the phrase to end and the incoming track to drop. With [voiceAlone] nothing plays under
+ * the voice, so the tempos need not match. [unchecked] accepts a phrase that seems hardly sung, for when only the lyrics
+ * are known. A singer who never pauses for a drop is cut off at one, into the echo. The rest is as in [djMixOptions].
  */
 fun placeAcapella(
     outgoing: DjTrackAnalysis,
@@ -225,6 +270,7 @@ fun placeAcapella(
     unchecked: Boolean = false,
     phraseEndMs: Double? = null,
     dropMs: Double? = null,
+    voiceAlone: Boolean = false,
 ): DjAcapella? =
     // Without room for the fade, a sudden change is still better than no mix.
     listOf(MIN_FINISHED, 0.0).firstNotNullOfOrNull { minFinished ->
@@ -238,6 +284,7 @@ fun placeAcapella(
                 unchecked,
                 phraseEndMs,
                 dropMs,
+                voiceAlone,
                 hasFade,
                 minFinished,
             )
@@ -253,12 +300,13 @@ private fun placeAcapella(
     unchecked: Boolean,
     phraseEndMs: Double?,
     dropMs: Double?,
+    voiceAlone: Boolean,
     hasFade: Boolean,
     minFinished: Double,
 ): DjAcapella? {
     val out = outgoing.grid ?: return null
     val inc = incoming.grid ?: return null
-    val meeting = voiceMeeting(out.bpm, inc.bpm) ?: return null
+    val meeting = if (voiceAlone) VoiceMeeting(1f, 1.0) else voiceMeeting(out.bpm, inc.bpm) ?: return null
     val speed = meeting.speed
     val beat = out.beatMs
     // Both are heard at this one. The bars are still looked for in the outgoing track's own time.
@@ -266,7 +314,7 @@ private fun placeAcapella(
     val lengthMs = outgoing.endMs - outgoing.startMs
     val fadeBeats = if (hasFade) VOICE_FADE_BEATS else 0
     // Drums alone carry a voice for a few bars, not for a whole verse.
-    val rhythmOnly = !singsInKey(outgoing, incoming)
+    val rhythmOnly = !voiceAlone && !singsInKey(outgoing, incoming)
     val layers = if (rhythmOnly) ACAPELLA_LAYER_BEATS.takeLast(1) else ACAPELLA_LAYER_BEATS
     val candidates =
         layers.filter { it * mixBeat <= MAX_ACAPELLA_MS }.flatMap { layerBeats ->
@@ -290,7 +338,7 @@ private fun placeAcapella(
                     val sungToTheEnd = outgoingVoice.between(outDrop - 5 * beat, outDrop - beat)
                     val finished = 1.0 - outgoingVoice.between(outDrop - 0.9 * beat, outDrop)
                     if (sung < if (unchecked) 0.1 else MIN_SUNG) return@mapNotNull null
-                    if (!unchecked && finished < minFinished) return@mapNotNull null
+                    if (!unchecked && !voiceAlone && finished < minFinished) return@mapNotNull null
                     val late = (outDrop - outgoing.startMs) / lengthMs
                     val score =
                         1.5 * sung + finished + 0.5 * sungToTheEnd + 0.4 * late + (if (layerBeats >= 32) 0.3 else 0.0) -
@@ -305,6 +353,7 @@ private fun placeAcapella(
                             layerBeats = layerBeats,
                             buildBeats = ACAPELLA_BUILD_BEATS,
                             tailBeats = ACAPELLA_TAIL_BEATS,
+                            voiceAlone = voiceAlone,
                             rhythmOnly = rhythmOnly,
                             voiceStretch = meeting.stretch,
                             fadeBeats = fadeBeats,
@@ -314,7 +363,7 @@ private fun placeAcapella(
         }
     val mix = candidates.maxByOrNull { it.first }?.second ?: return null
     val sings = incomingVoice.between(mix.incomingPositionMs(mix.layerStartMs), mix.inDropMs)
-    return DjAcapella(mix, incomingSings = sings > SINGS_UNDER, cutsPhrase = minFinished <= 0.0)
+    return DjAcapella(mix, incomingSings = !voiceAlone && sings > SINGS_UNDER, cutsPhrase = minFinished <= 0.0)
 }
 
 // A voice needs music to sing over. How full it is in the stretch from [fromMs] to the drop, and above all how it enters.
@@ -555,6 +604,10 @@ fun djSyncNudge(errorMs: Double): DjNudge? {
 }
 
 const val DJ_IN_STEP_MS = 7.0
+
+private fun Float.percent(): String = "${(this * 100).roundToInt()}%"
+
+private fun Float.oneDecimal(): String = "${(this * 10).roundToInt() / 10f}"
 
 internal const val DROP_BUILD_BEATS = 4
 internal const val DROP_TAIL_BEATS = 4

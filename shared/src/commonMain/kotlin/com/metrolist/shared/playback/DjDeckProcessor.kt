@@ -66,7 +66,8 @@ fun outgoingDeckState(
         val fadeMs = maxOf(mix.fadeBeats * mix.beatMs, OPEN_MS)
         val alone = ramp(mixMs, mix.layerStartMs - DECK_LEAD_MS - (if (mix.fadeBeats > 0) fadeMs else 0.0), fadeMs)
         state.gain *= 1f + (mix.voiceGain - 1f) * alone
-        state.highPassHz = if (alone <= 0f) 0f else sweep(OUTGOING_LOW_HZ, VOICE_LOW_HZ, alone)
+        // Whoever listens to the voice alone wants to hear what the separation left in it.
+        state.highPassHz = if (mix.voiceAlone || alone <= 0f) 0f else sweep(OUTGOING_LOW_HZ, VOICE_LOW_HZ, alone)
     }
     state.echoSend = if (beat >= cut - 1.0) 1f else 0f
     // The echo builds up unheard during the last beat and appears as the track is cut, then dies out by the end.
@@ -84,7 +85,7 @@ fun incomingDeckState(
     state.echoReturn = 0f
     // The beat is measured where the hit rises, so opening a little earlier keeps its attack.
     val dropped = ramp(mixMs, -DECK_LEAD_MS, OPEN_MS)
-    if (mix.layerBeats == 0) {
+    if (mix.layerBeats == 0 || mix.voiceAlone) {
         state.gain = dropped
         state.highPassHz = 0f
         return

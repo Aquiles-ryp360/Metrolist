@@ -17,6 +17,9 @@ import androidx.compose.runtime.Composable
 import com.metrolist.shared.api.lyrics.AiProviderPresets
 import com.metrolist.shared.api.stems.DjStemServer
 import com.metrolist.shared.generated.resources.*
+import com.metrolist.shared.playback.DJ_VOICE_ALONE_STYLE
+import com.metrolist.shared.playback.DjDiagnostics
+import com.metrolist.shared.playback.DjMixMode
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import org.jetbrains.compose.resources.pluralStringResource
@@ -75,6 +78,39 @@ internal fun SettingsUiRegistryBuilder.registerDjSettings(host: SharedSettingsHo
                 enabled = settings.djModeEnabled,
             ) {
                 settings.djSurpriseMixesEnabled = it
+            }
+            // Diagnostics only have somewhere to go in the debug build, which is also the only one with options for testing.
+            if (DjDiagnostics.sink != null) {
+                switch(
+                    id = "djTestMode",
+                    title = stringResource(Res.string.dj_test_mode),
+                    description = stringResource(Res.string.dj_test_mode_desc),
+                    checked = settings.djTestModeEnabled,
+                    enabled = settings.djModeEnabled,
+                ) {
+                    settings.djTestModeEnabled = it
+                    host.onSettingChanged(SettingsChangeEffect.AUDIO, null)
+                }
+                val styles =
+                    listOf(
+                        SettingsChoice("", stringResource(Res.string.automatic)),
+                        SettingsChoice(DjMixMode.BLEND.id, stringResource(Res.string.dj_mix_style_blend)),
+                        SettingsChoice(DjMixMode.DROP.id, stringResource(Res.string.dj_mix_style_drop)),
+                        SettingsChoice(DjMixMode.MASHUP.id, stringResource(Res.string.dj_mix_style_mashup)),
+                        SettingsChoice(DjMixMode.ACAPELLA.id, stringResource(Res.string.dj_mix_style_acapella)),
+                        SettingsChoice(DJ_VOICE_ALONE_STYLE, stringResource(Res.string.dj_mix_style_voice_alone)),
+                    )
+                choice(
+                    id = "djMixStyle",
+                    title = stringResource(Res.string.dj_mix_style),
+                    description = stringResource(Res.string.dj_mix_style_desc),
+                    valueLabel = styles.firstOrNull { it.id == settings.djMixStyle }?.label,
+                    choices = styles,
+                    selectedChoiceId = settings.djMixStyle,
+                    enabled = settings.djModeEnabled,
+                ) {
+                    settings.djMixStyle = it
+                }
             }
         }
         if (KoinPlatform.getKoin().getOrNull<DjStemServer>() != null) {

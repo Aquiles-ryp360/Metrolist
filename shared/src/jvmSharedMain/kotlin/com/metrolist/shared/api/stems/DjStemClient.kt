@@ -9,6 +9,7 @@ import com.metrolist.shared.cast.isLocalNetworkAddress
 import com.metrolist.shared.network.bodyAsBytesLimited
 import com.metrolist.shared.network.bodyAsTextLimited
 import com.metrolist.shared.network.sharedHttpEngine
+import com.metrolist.shared.playback.DjDiagnostics
 import io.ktor.client.HttpClient
 import io.ktor.client.HttpClientConfig
 import io.ktor.client.engine.cio.CIO
@@ -111,6 +112,7 @@ class DjStemClient(
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
+            DjDiagnostics.log { "stem server check failed: ${describe(error)}" }
             DjStemServerStatus.Unreachable
         }
 
@@ -146,6 +148,8 @@ class DjStemClient(
     suspend fun delete(id: String) {
         call(base(), HttpMethod.Delete, "/v1/jobs/$id", CHECK_TIMEOUT_MS) {}
     }
+
+    fun describe(error: Throwable): String = DjDiagnostics.describeError(error, key())
 
     private sealed interface Target {
         class Base(

@@ -2849,8 +2849,17 @@
     <string name="dj_mode_desc">Mezcla cada canción con la siguiente como un DJ, al ritmo y sin silencios. Funciona sin IA ni claves.</string>
     <string name="dj_blend_duration">Duración de la mezcla</string>
     <string name="dj_blend_duration_desc">Cuánto tiempo suenan juntas las dos canciones en una mezcla normal. La IA puede acortarlo.</string>
+    <string name="dj_test_mode">Modo de prueba</string>
+    <string name="dj_test_mode_desc">Mezcla a los pocos segundos de empezar cada canción, para oír al DJ sin esperar a que termine</string>
     <string name="dj_surprise_mixes">Mezclas sorpresa</string>
     <string name="dj_surprise_mixes_desc">Si la IA no responde, de vez en cuando corta a la siguiente canción justo en el golpe o hace sonar dos a la vez, si las dos encajan</string>
+    <string name="dj_mix_style">Forzar un tipo de mezcla</string>
+    <string name="dj_mix_style_desc">Solo para probar: usa este tipo siempre que se pueda, sin esperar a la IA</string>
+    <string name="dj_mix_style_blend">Fundido</string>
+    <string name="dj_mix_style_drop">Corte en el golpe</string>
+    <string name="dj_mix_style_mashup">Dos canciones a la vez</string>
+    <string name="dj_mix_style_acapella">Voz sobre otra canción</string>
+    <string name="dj_mix_style_voice_alone">Solo la voz</string>
     <string name="dj_section_stems">Separación de voces</string>
     <string name="dj_stems_footer">La IA elegida más abajo lee los títulos y las letras de las próximas canciones y escoge qué frases mezclar. Solo esas partes van a tu servidor, como audio sin título. Cada mezcla usa hasta 20 MB. Usa solo un servidor en el que confíes.</string>
     <string name="dj_stems">Separar voces</string>
