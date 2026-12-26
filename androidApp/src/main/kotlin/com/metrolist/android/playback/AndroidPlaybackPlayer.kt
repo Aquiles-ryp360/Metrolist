@@ -4,6 +4,8 @@ import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import com.metrolist.shared.deviceconnect.DcLocalPlaybackState
 import com.metrolist.shared.model.SongItem
+import com.metrolist.shared.playback.DjStemSwap
+import com.metrolist.shared.playback.DjTimedMix
 import com.metrolist.shared.playback.MusicQueueSnapshot
 import com.metrolist.shared.playback.MusicQueueState
 import com.metrolist.shared.playback.PlaybackFailure
@@ -113,6 +115,14 @@ interface AndroidPlaybackPlayer {
 
     fun setSleepTimerGain(gain: Float)
 
+    // Play the announcer's speech file over the music, ducking the music under it, and
+    // return true once it has finished playing. Suspends for the length of the line. The gain is asked for once the
+    // music is on its way down, so working it out does not hold up the line.
+    suspend fun speakVoiceover(
+        path: String,
+        gainDb: suspend () -> Float,
+    ): Boolean = false
+
     fun applyAudioPreferences()
 
     fun setTransitionVolume(level: Float)
@@ -149,6 +159,56 @@ interface AndroidPlaybackPlayer {
         setPlaybackSpeed(speed)
         setPlaybackPitch(pitch)
     }
+
+    /**
+     * Vinyl-style playback rate (tempo and pitch move together) for ONLY the incoming
+     * (next) player, leaving the user's speed/pitch untouched. No-op when there is no preloaded next.
+     */
+    fun setNextPlaybackBeatmatch(speed: Float) {}
+
+    /**
+     * DJ beatmatch glide: transient rate for the current player, at its own pitch, while easing back to the
+     * user's speed after a beatmatched transition is promoted. Does not change the user setting.
+     */
+    fun setCurrentPlaybackBeatmatchTransient(speed: Float) {}
+
+    /**
+     * DJ bass swap and "filter out" for the outgoing (current) player during a transition: a low-shelf
+     * gain in dB (0 keeps full bass) and a high-pass cutoff in Hz (0 bypasses). No-op off Android.
+     */
+    fun setDjTransitionOutgoing(
+        lowShelfGainDb: Float,
+        highPassCutoffHz: Float,
+    ) {}
+
+    /** DJ bass swap for the incoming (next) player during a transition: low-shelf gain in dB. */
+    fun setDjTransitionIncoming(lowShelfGainDb: Float) {}
+
+    /**
+     * Shapes both players' samples for a timed DJ mix, by the media time each sample plays at. Call it on every frame
+     * of the mix to follow the players' clocks; null hands the levels back. Returns false when either output is not PCM.
+     */
+    fun setDjTimedMix(mix: DjTimedMix?): Boolean = false
+
+    /**
+     * Plays a separated part of the current track in its place, see [DjStemSwap]. False when it is too late for it or the
+     * track's audio does not match. Ends with [setDjTimedMix] null or [clearDjTransition].
+     */
+    fun playDjOutgoingStem(swap: DjStemSwap): Boolean = false
+
+    /** The same for the prepared next track, before it is moved to its place. */
+    fun playDjIncomingStem(swap: DjStemSwap): Boolean = false
+
+    /** Moves the prepared next track to another starting point while it is not audible. */
+    fun seekNextPlayback(positionMs: Long) {}
+
+    val isNextPlaybackReady: Boolean get() = false
+
+    /** Whether the next track waits in its own player, instead of behind the current one in the same playlist. */
+    val isNextPlaybackSeparate: Boolean get() = false
+
+    /** Clears the DJ transition filters on both players back to bypass once a transition settles. */
+    fun clearDjTransition() {}
 
     fun setQueue(
         songs: List<SongItem>,

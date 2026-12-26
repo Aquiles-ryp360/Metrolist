@@ -19,7 +19,7 @@ import kotlinx.serialization.json.intOrNull
 
 internal class LyricsTranslationHttpException(
     val statusCode: Int,
-    responseBody: String,
+    val responseBody: String,
     val headers: Headers = Headers.Empty,
 ) : IllegalStateException("AI request failed (HTTP $statusCode)") {
     val failure = classifyLyricsTranslationHttpFailure(statusCode, responseBody, headers)

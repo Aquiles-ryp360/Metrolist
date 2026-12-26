@@ -59,6 +59,7 @@ import com.metrolist.android.ui.screens.settings.PlaybackBenchmarkSettingsScreen
 import com.metrolist.android.ui.screens.settings.StorageSettingsScreen
 import com.metrolist.android.ui.screens.settings.UpdateDetailsScreen
 import com.metrolist.android.ui.screens.settings.UpdatesScreen
+import com.metrolist.android.ui.screens.settings.rememberLocalNetworkAccessRequest
 import com.metrolist.android.update.AppUpdateManager
 import com.metrolist.android.update.AppUpdateState
 import com.metrolist.android.utils.AppFontManager
@@ -470,6 +471,7 @@ fun SettingsScreen(
                             SettingsHostChoice.LYRICS_TARGET_LANGUAGE to lyricsTargetLanguageChoices,
                             SettingsHostChoice.APP_ICON to appIconChoices,
                         ),
+                    onRequestLocalNetworkAccess = rememberLocalNetworkAccessRequest(),
                     onAppIconClick = {
                         availableAppIcons = getAvailableAppIcons(context)
                         showAppIconDialog = true

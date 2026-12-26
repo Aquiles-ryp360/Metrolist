@@ -50,14 +50,7 @@ fun IntegrationsScreen(
     val isPlaying by playerConnection?.isPlaying?.collectAsState(initial = false) ?: remember { mutableStateOf(false) }
     val isLoading by playerConnection?.isPlaybackLoading?.collectAsState() ?: remember { mutableStateOf(false) }
     val discordLoginInProgress = DiscordLoginFlow.isActive
-    // From API 36 other devices cannot reach the remote API until the local network permission is granted.
-    val localNetworkPermission = AndroidDeviceConnect.requiredLocalNetworkPermission()
-    var localNetworkResult by remember { mutableStateOf<((Boolean) -> Unit)?>(null) }
-    val localNetworkLauncher =
-        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            localNetworkResult?.invoke(granted)
-            localNetworkResult = null
-        }
+    val requestLocalNetworkAccess = rememberLocalNetworkAccessRequest()
 
     LaunchedEffect(discordLoginInProgress) {
         if (discordLoginInProgress) {
@@ -102,21 +95,32 @@ fun IntegrationsScreen(
                 deviceConnect = rememberDeviceConnectSettingsHost(),
                 onOpenListenTogether = onNavigateToListenTogether,
                 onOpenUrl = { url -> val _ = runCatching { context.openDiscordUrl(url) } },
-                onRequestLocalNetworkAccess =
-                    localNetworkPermission?.let { permission ->
-                        { onResult ->
-                            if (AndroidDeviceConnect.canUseLocalNetwork(context)) {
-                                onResult(true)
-                            } else {
-                                localNetworkResult = onResult
-                                localNetworkLauncher.launch(permission)
-                            }
-                        }
-                    },
+                onRequestLocalNetworkAccess = requestLocalNetworkAccess,
                 onCopyText = { label, text -> context.copyToClipboard(label, text, copiedMessage) },
                 onCopySensitiveText = { label, text -> context.copyToClipboard(label, text, copiedMessage, sensitive = true) },
                 onMessage = { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() },
                 carLightsSettings = carLightsSettings(),
             ),
     )
+}
+
+/** Asks for the permission without which the app and other devices cannot reach each other; null where the OS has none. */
+@Composable
+internal fun rememberLocalNetworkAccessRequest(): (((Boolean) -> Unit) -> Unit)? {
+    val context = LocalContext.current
+    var pendingResult by remember { mutableStateOf<((Boolean) -> Unit)?>(null) }
+    val launcher =
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            pendingResult?.invoke(granted)
+            pendingResult = null
+        }
+    val permission = AndroidDeviceConnect.requiredLocalNetworkPermission() ?: return null
+    return { onResult ->
+        if (AndroidDeviceConnect.canUseLocalNetwork(context)) {
+            onResult(true)
+        } else {
+            pendingResult = onResult
+            launcher.launch(permission)
+        }
+    }
 }

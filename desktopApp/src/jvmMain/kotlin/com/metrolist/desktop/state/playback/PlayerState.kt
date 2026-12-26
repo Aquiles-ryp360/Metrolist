@@ -23,6 +23,7 @@ import com.metrolist.innertubex.extraction.AudioQuality
 import com.metrolist.innertubex.extraction.ContentHints
 import com.metrolist.innertubex.extraction.strategy.PlaybackClientCatalog
 import com.metrolist.shared.BuildConfig
+import com.metrolist.shared.api.lyrics.LyricsTranslationClient
 import com.metrolist.shared.api.musicvideo.CounterpartPositionMap
 import com.metrolist.shared.api.musicvideo.MusicTrackResult
 import com.metrolist.shared.api.musicvideo.MusicVideoResolver
@@ -72,6 +73,9 @@ import com.metrolist.shared.model.playlistOccurrenceIdentity
 import com.metrolist.shared.model.previewThumbnailUrl
 import com.metrolist.shared.playback.CACHED_AUDIO_PROFILE_ID
 import com.metrolist.shared.playback.DESKTOP_PRELOAD_MIN_POSITION_MS
+import com.metrolist.shared.playback.DjAiSetOracle
+import com.metrolist.shared.playback.DjCandidate
+import com.metrolist.shared.playback.DjTrackHands
 import com.metrolist.shared.playback.IncompleteCachedAudioException
 import com.metrolist.shared.playback.MusicPlayer
 import com.metrolist.shared.playback.MusicQueue
@@ -185,6 +189,7 @@ import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
+import kotlin.random.Random
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -461,6 +466,21 @@ object PlayerState {
     val listenTogetherPlaybackRequests: SharedFlow<ListenTogetherPlaybackRequest> = _listenTogetherPlaybackRequests.asSharedFlow()
     private val database by lazy { GlobalContext.get().get<MusicDatabase>() }
     private val musicVideoResolver by lazy { GlobalContext.get().get<MusicVideoResolver>() }
+
+    // The AI brain that orders the set — picks which upcoming track mixes best
+    // next. Lazy so it is only wired when DJ mode runs, reusing the shared AI engine lyrics/BPM already use.
+    private val djAiSetOracle by lazy { DjAiSetOracle(GlobalContext.get().get<LyricsTranslationClient>()) }
+
+    // Measured BPM per videoId, so the brain can order the set by real tempo
+    // compatibility instead of guessing from titles. Filled as tracks play and as candidates are probed;
+    // bounded so a long session cannot grow it without limit.
+    private val djMeasuredBpm = LinkedHashMap<String, Float>()
+
+    // Mid-song cut: the decision is rolled once per track (so it does not re-randomize every position sample):
+    // whether to cut this track mid-way at all, and if so at what fraction of its length.
+    private var djMidCutDecidedForId: String? = null
+    private var djMidCutDoCut = false
+    private var djMidCutFraction = DJ_MIDCUT_FRACTION_MIN
     private val scope = CoroutineScope(Dispatchers.Main + Job())
     private val castNetworkAddresses = ::systemCastNetworkAddresses
     val castManager =
@@ -487,6 +507,32 @@ object PlayerState {
     private const val DISCORD_CLOCK_TOLERANCE_MS = 250L
     private const val TRANSITION_PREPARATION_LEAD_MS = 30_000L
     private const val DIRECT_RENEWAL_SETUP_TIMEOUT_MS = 10_000L
+
+    // Mid-song cut: now and then the DJ cuts a track partway through (with the announcer over it) instead of
+    // riding it to the end, like a real DJ keeping a set moving. Conservative — only some tracks, at a varied
+    // point — so it stays a highlight rather than cutting every song.
+    private const val DJ_MIDCUT_ENABLED = true
+    private const val DJ_MIDCUT_PROBABILITY = 0.35f
+
+    // The cut lands somewhere in this fraction range of the outgoing track (rolled per track), armed this long
+    // before so the tempo/key analysis, the brain plan and the announcer line all finish and the cut is
+    // beatmatched, phrase-aligned and voiced. Only for tracks longer than the minimum, so it lands mid-song.
+    private const val DJ_MIDCUT_FRACTION_MIN = 0.45f
+    private const val DJ_MIDCUT_FRACTION_MAX = 0.65f
+    private const val DJ_MIDCUT_LEAD_MS = 40_000L
+    private const val DJ_MIDCUT_MIN_DURATION_MS = 100_000L
+
+    // How many upcoming tracks the brain weighs when choosing the next to play.
+    private const val DJ_NEXT_CANDIDATE_WINDOW = 8
+
+    // At most this many uncached candidates are probed per selection, to bound the extra fetch/decode cost.
+    private const val DJ_NEXT_ANALYZE_MAX = 4
+
+    // Measured-BPM cache cap: oldest entries are evicted past this size.
+    private const val DJ_BPM_CACHE_MAX = 256
+
+    // Two tempos count as mixable when their octave-folded BPMs are within this fraction (matches ±6% beatmatch).
+    private const val DJ_TEMPO_MIX_TOLERANCE = 0.06f
 
     private data class PlaybackFetchResult(
         val resource: PlaybackResource? = null,
@@ -903,6 +949,12 @@ object PlayerState {
     var previousVolume by Settings.shared::previousVolume
     var crossfadeEnabled by Settings.shared::crossfadeEnabled
     var crossfadeDuration by Settings.shared::crossfadeDuration
+    var djModeEnabled by Settings.shared::djModeEnabled
+    var djBlendDuration by Settings.shared::djBlendDuration
+
+    // DJ "ending eye": the analyzed blend length for the current track, or null to use djBlendDuration.
+    private var djEndingVideoId: String? = null
+    private var djEndingBlendMs: Long? = null
     val isCrossfading: Boolean get() = transitions.isCrossfading
     val mix: StateFlow<PlaybackCrossfadeState<SongItem>?> get() = transitions.mix
     private val transitions by lazy {
@@ -2560,7 +2612,7 @@ object PlayerState {
                 player.playbackStateChanges,
                 snapshotFlow {
                     Triple(
-                        Triple(crossfadeEnabled, crossfadeDuration, mixedPlaylist),
+                        Triple(crossfadeEnabled to crossfadeDuration, djModeEnabled to djBlendDuration, mixedPlaylist),
                         Settings.shared.crossfadeGapless to repeatMode,
                         Triple(sleepTimerStopAfterCurrentSong, sleepTimerFadeOut, deviceConnect.isActive),
                     )
@@ -2585,13 +2637,26 @@ object PlayerState {
                     val gapless =
                         Settings.shared.crossfadeGapless && songsShareAlbum(currentTrack, next)
                     val origin = mixingOriginFor(next)
+                    // DJ mode drives its own blend even when the plain crossfade is off,
+                    // and uses its own, typically longer, blend length. A mixed playlist has its own transitions.
+                    val blendActive = origin == null && (crossfadeEnabled || djModeEnabled)
+                    val blendDurationSeconds = if (djModeEnabled) djBlendDuration else crossfadeDuration
+                    // DJ "ending eye": use the analyzed blend for the current track (short for a cold
+                    // stop, longer for an outro); otherwise the configured length. When the AI brain is
+                    // active it owns the blend length through its per-transition plan, so give it the full
+                    // DJ blend window and let it narrow or cut — the eye only drives the blend when DJ mode
+                    // runs without the AI, so its short suggestion no longer caps the brain's choices.
+                    val brainActive = djModeEnabled && Settings.shared.djAiEnabled
+                    val blendOverrideMs =
+                        djEndingBlendMs?.takeIf { djModeEnabled && !brainActive && djEndingVideoId == currentTrack?.id }
+                    val configuredBlendMs = blendOverrideMs ?: (blendDurationSeconds * 1000f).toLong()
                     val threshold =
-                        if (crossfadeEnabled && origin == null) {
+                        if (blendActive) {
                             playbackCrossfadeDurationMs(
                                 enabled = true,
                                 preserveSameAlbumGapless = Settings.shared.crossfadeGapless,
                                 sameAlbum = gapless,
-                                configuredDurationMs = (crossfadeDuration * 1000f).toLong(),
+                                configuredDurationMs = configuredBlendMs,
                                 outgoingDurationMs = (dur / speed).toLong(),
                                 incomingDurationMs = ((next.duration?.times(1000L) ?: dur) / speed).toLong(),
                             )
@@ -2605,12 +2670,138 @@ object PlayerState {
                     player.currentPosition.collect { pos ->
                         if (transitions.isCrossfading) return@collect
                         val remaining = desktopRemainingOutputMs(pos, dur, speed)
-                        if (remaining in 1L..leadThreshold &&
+                        // Mid-song cut: now and then, cut this track partway through (lead time ahead so the preload,
+                        // brain plan and announcer line are ready, making the cut beatmatched, phrase-aligned and voiced).
+                        // The decision is rolled once per track; nearEnd dedupes, so calling it every sample is a no-op
+                        // after the first.
+                        val curId = currentTrack?.id
+                        if (curId != djMidCutDecidedForId) {
+                            djMidCutDecidedForId = curId
+                            djMidCutDoCut = DJ_MIDCUT_ENABLED && Random.nextFloat() < DJ_MIDCUT_PROBABILITY
+                            djMidCutFraction =
+                                DJ_MIDCUT_FRACTION_MIN + Random.nextFloat() * (DJ_MIDCUT_FRACTION_MAX - DJ_MIDCUT_FRACTION_MIN)
+                        }
+                        val midCutArmed =
+                            if (djMidCutDoCut && djModeEnabled && blendActive &&
+                                pos > DESKTOP_PRELOAD_MIN_POSITION_MS && repeatMode != RepeatMode.ONE &&
+                                dur >= DJ_MIDCUT_MIN_DURATION_MS
+                            ) {
+                                val cutAt = (dur * djMidCutFraction).toLong()
+                                val armAt = (cutAt - DJ_MIDCUT_LEAD_MS).coerceAtLeast(DESKTOP_PRELOAD_MIN_POSITION_MS)
+                                if (pos in armAt until cutAt) {
+                                    transitions.nearEnd(next, gapless, threshold, forcedCutAtMs = cutAt)
+                                    true
+                                } else {
+                                    false
+                                }
+                            } else {
+                                false
+                            }
+                        if (!midCutArmed && remaining in 1L..leadThreshold &&
                             pos > DESKTOP_PRELOAD_MIN_POSITION_MS && repeatMode != RepeatMode.ONE
                         ) {
                             transitions.nearEnd(next, gapless, threshold, origin)
                         }
                     }
+                }
+        }
+
+        scope.launch {
+            combine(player.currentPlaybackResource, snapshotFlow { djModeEnabled }) { resource, dj -> resource to dj }
+                .distinctUntilChanged()
+                .collectLatest { (resource, dj) ->
+                    djEndingVideoId = null
+                    djEndingBlendMs = null
+                    if (!dj || resource == null) return@collectLatest
+                    val tempo = player.analyzeTempo(resource, startMs = 15_000L, windowMs = 30_000L)
+                    // Remember this track's measured BPM so future selections can judge it for free.
+                    resource.videoId?.let { id -> tempo?.let { rememberBpm(id, it.bpm) } }
+                    // Order the set by REAL tempo. Probe the upcoming candidates' BPM (cached
+                    // per video, so each is measured at most once) and move the one whose tempo mixes best with
+                    // this track into the next slot, so the transition lands on a beatmatchable pair instead of
+                    // a random draw. When nothing upcoming is tempo-compatible, fall back to the brain's
+                    // energy/genre judgement from titles. Runs only with the AI DJ on; off the audio path, and
+                    // collectLatest cancels the probing if the track changes first. A mixed playlist plays in the
+                    // order its transitions were made for.
+                    if (Settings.shared.djAiEnabled && !isMixingPlaylist) {
+                        val snapshot = queue.state.value
+                        val upcoming = snapshot.entries.drop(snapshot.currentIndex + 1).take(DJ_NEXT_CANDIDATE_WINDOW)
+                        val currentBpm = tempo?.bpm?.takeIf { it > 0f }
+                        if (upcoming.size >= 2 && currentBpm != null) {
+                            var probed = 0
+                            var bestSongId: String? = null
+                            var bestDistance = Float.MAX_VALUE
+                            for (entry in upcoming) {
+                                var bpm = djMeasuredBpm[entry.song.id]
+                                if (bpm == null && probed < DJ_NEXT_ANALYZE_MAX) {
+                                    probed++
+                                    val candResource = fetchPlaybackResource(entry.song)
+                                    val candTempo =
+                                        candResource?.let { player.analyzeTempo(it, startMs = 15_000L, windowMs = 30_000L) }
+                                    if (candTempo != null) {
+                                        bpm = candTempo.bpm
+                                        rememberBpm(entry.song.id, candTempo.bpm)
+                                    }
+                                }
+                                val distance = bpm?.let { tempoFoldDistance(currentBpm, it) } ?: continue
+                                if (distance < bestDistance) {
+                                    bestDistance = distance
+                                    bestSongId = entry.song.id
+                                }
+                            }
+                            if (bestSongId != null && bestDistance <= DJ_TEMPO_MIX_TOLERANCE) {
+                                val latest = queue.state.value
+                                val nextSlot = latest.currentIndex + 1
+                                val fromIndex = latest.entries.indexOfFirst { it.song.id == bestSongId }
+                                if (fromIndex > nextSlot) {
+                                    queue.move(fromIndex, nextSlot)
+                                }
+                            } else {
+                                // Nothing upcoming is tempo-compatible: let the brain pick by energy/genre so the
+                                // set still flows even when no pair can be beatmatched.
+                                Settings.shared.djAiCredentials()?.let { credentials ->
+                                    val key = player.analyzeKey(resource, startMs = 20_000L, windowMs = 40_000L)
+                                    val current =
+                                        DjTrackHands(
+                                            title = currentTrack?.title ?: resource.videoId,
+                                            artist = currentTrack?.artists?.firstOrNull()?.name,
+                                            bpm = tempo?.bpm,
+                                            bpmConfidence = tempo?.confidence,
+                                            camelot = key?.camelot,
+                                            keyConfidence = key?.confidence,
+                                            durationMs = currentTrack?.duration,
+                                        )
+                                    val candidates =
+                                        upcoming.map { entry ->
+                                            DjCandidate(
+                                                entry.song.id,
+                                                entry.song.title,
+                                                entry.song.artists
+                                                    .firstOrNull()
+                                                    ?.name,
+                                            )
+                                        }
+                                    val chosenId = djAiSetOracle.chooseNextTrack(current, candidates, credentials)
+                                    if (chosenId != null) {
+                                        val latest = queue.state.value
+                                        val nextSlot = latest.currentIndex + 1
+                                        val fromIndex = latest.entries.indexOfFirst { it.song.id == chosenId }
+                                        if (fromIndex > nextSlot) {
+                                            queue.move(fromIndex, nextSlot)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    val suggestion =
+                        player.analyzeEnding(
+                            resource,
+                            windowMs = 20_000L,
+                            maxBlendMs = (djBlendDuration * 1000f).toLong(),
+                        ) ?: return@collectLatest
+                    djEndingVideoId = resource.videoId
+                    djEndingBlendMs = suggestion.blendMs
                 }
         }
 
@@ -3476,6 +3667,32 @@ object PlayerState {
             reportPlaybackFetchFailure(it, song.id, song, isCurrent)
         }
         return null
+    }
+
+    // Cache a measured BPM, evicting the oldest past the cap.
+    private fun rememberBpm(
+        videoId: String,
+        bpm: Float,
+    ) {
+        if (bpm <= 0f || !bpm.isFinite()) return
+        djMeasuredBpm.remove(videoId)
+        djMeasuredBpm[videoId] = bpm
+        while (djMeasuredBpm.size > DJ_BPM_CACHE_MAX) {
+            val oldest = djMeasuredBpm.keys.firstOrNull() ?: break
+            djMeasuredBpm.remove(oldest)
+        }
+    }
+
+    // Relative tempo distance after folding octaves, so half/double time count as a match; 0 means identical.
+    private fun tempoFoldDistance(
+        current: Float,
+        candidate: Float,
+    ): Float {
+        if (current <= 0f || candidate <= 0f) return Float.MAX_VALUE
+        var folded = candidate
+        while (folded < current / 1.414f) folded *= 2f
+        while (folded > current * 1.414f) folded /= 2f
+        return abs(folded - current) / current
     }
 
     internal suspend fun fetchPlaybackResource(
