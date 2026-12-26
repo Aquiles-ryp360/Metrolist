@@ -5,6 +5,7 @@ import com.metrolist.shared.api.voice.DjVoice
 import com.metrolist.shared.api.voice.DjVoiceAnnouncer
 import com.metrolist.shared.api.voice.DjVoiceClient
 import com.metrolist.shared.api.voice.DjVoiceTestResult
+import com.metrolist.shared.playback.DjDiagnostics
 import com.metrolist.shared.playback.DjLineVolume
 import com.metrolist.shared.playback.DjSpeechMeter
 import com.metrolist.shared.playback.voiceoverGainDb
@@ -51,7 +52,11 @@ class AndroidDjVoiceAnnouncer(
         bytes: ByteArray,
         volume: DjLineVolume,
     ): Boolean {
-        val player = DjVoiceover.player ?: return false
+        val player =
+            DjVoiceover.player ?: run {
+                DjDiagnostics.log { "voice playback skipped: no voiceover player" }
+                return false
+            }
         val file =
             withContext(Dispatchers.IO) {
                 runCatching {
@@ -59,7 +64,9 @@ class AndroidDjVoiceAnnouncer(
                 }.getOrNull()
             } ?: return false
         return try {
-            player.speakVoiceover(file.absolutePath) { gainDb(file, volume) }
+            player.speakVoiceover(file.absolutePath) { gainDb(file, volume) }.also { played ->
+                DjDiagnostics.log { "voice playback played=$played" }
+            }
         } finally {
             withContext(Dispatchers.IO) { runCatching { file.delete() } }
         }
@@ -71,7 +78,9 @@ class AndroidDjVoiceAnnouncer(
         volume: DjLineVolume,
     ): Float {
         val levelDb = withContext(Dispatchers.IO) { runCatching { speechLevelDb(file) }.getOrNull() }
-        return voiceoverGainDb(levelDb, volume)
+        val gainDb = voiceoverGainDb(levelDb, volume)
+        DjDiagnostics.log { "voice level ${levelDb ?: "unknown"} dB, ${volume.id}, gain $gainDb dB" }
+        return gainDb
     }
 
     private fun speechLevelDb(file: File): Float? {

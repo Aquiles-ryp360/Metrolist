@@ -3462,10 +3462,28 @@
     <string name="dj_blend_duration">Blend length</string>
     <!-- Translators: Supporting text beneath the DJ mode blend length in the settings. -->
     <string name="dj_blend_duration_desc">How long both songs play together in an ordinary mix. The AI can shorten it.</string>
+    <!-- Translators: Toggle label in the DJ settings of test builds; mixes early in every song. -->
+    <string name="dj_test_mode">Test mode</string>
+    <!-- Translators: Supporting text beneath the DJ test mode option in the settings. -->
+    <string name="dj_test_mode_desc">Mix a few seconds into each song, to hear the DJ without waiting for the song to end</string>
     <!-- Translators: Toggle label in the DJ settings. A drop cuts one song and lands the next on the beat; a mashup plays two songs at once. -->
     <string name="dj_surprise_mixes">Surprise mixes</string>
     <!-- Translators: Supporting text beneath the surprise mixes toggle in the DJ settings. -->
     <string name="dj_surprise_mixes_desc">Without an answer from the AI, now and then cut to the next song on the beat or play two songs at once, if both fit</string>
+    <!-- Translators: Label in the DJ settings of test builds for the option that forces one way of mixing songs. -->
+    <string name="dj_mix_style">Force a mix style</string>
+    <!-- Translators: Supporting text beneath the option that forces one way of mixing songs. -->
+    <string name="dj_mix_style_desc">Only for testing: use it whenever it can be played, without waiting for the AI</string>
+    <!-- Translators: Mix style in the DJ settings: one song fades out while the next fades in. -->
+    <string name="dj_mix_style_blend">Blend</string>
+    <!-- Translators: Mix style in the DJ settings: the current song is cut with an echo and the next one starts at full power on the beat. -->
+    <string name="dj_mix_style_drop">Drop</string>
+    <!-- Translators: Mix style in the DJ settings: two songs play at the same time, one with the rhythm and the other with the melody. -->
+    <string name="dj_mix_style_mashup">Mashup</string>
+    <!-- Translators: Name in the DJ settings of the mix where the voice of one song is heard over the music of the next. -->
+    <string name="dj_mix_style_acapella">Acapella</string>
+    <!-- Translators: Test option in the DJ settings: the separated voice of a song is heard with no music at all, to judge how clean it is. -->
+    <string name="dj_mix_style_voice_alone">Voice alone</string>
     <!-- Translators: Section label in the DJ settings for separating the voice of a song from its music. -->
     <string name="dj_section_stems">Voice separation</string>
     <!-- Translators: Note under the voice separation section in the DJ settings. -->

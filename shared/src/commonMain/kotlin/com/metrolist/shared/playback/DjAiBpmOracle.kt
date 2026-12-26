@@ -16,6 +16,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlin.time.Clock
+import kotlin.time.TimeSource
 
 /**
  * The AI credentials the DJ uses to corroborate the
@@ -56,6 +57,7 @@ class DjAiBpmOracle(
         mutex.withLock { if (cache.containsKey(videoId)) return cache[videoId] }
         val answer = query(title, artist, credentials) ?: return null
         val bpm = parseBpm(answer)
+        DjDiagnostics.log { "ai bpm answer for $videoId: ${bpm ?: "unparsed"}" }
         mutex.withLock { cache[videoId] = bpm }
         return bpm
     }
@@ -94,6 +96,7 @@ class DjAiBpmOracle(
             if (mutex.withLock { (cooldownUntil[model] ?: 0L) > now }) continue
             var attempt = 0
             while (attempt < MAX_ATTEMPTS) {
+                val started = TimeSource.Monotonic.markNow()
                 val result =
                     client.askGrounded(
                         provider = credentials.provider,
@@ -107,12 +110,24 @@ class DjAiBpmOracle(
                         maxTokens = MAX_TOKENS,
                         temperature = 0.0,
                     )
+                DjDiagnostics.log {
+                    val outcome =
+                        result.fold(
+                            { "ok ${it.length} chars" },
+                            { "error ${DjDiagnostics.describeError(it, credentials.apiKey)}" },
+                        )
+                    "ai bpm provider=${credentials.provider} model=$model attempt=${attempt + 1} " +
+                        "${started.elapsedNow().inWholeMilliseconds}ms $outcome"
+                }
                 result.getOrNull()?.let { return it }
                 val error = result.exceptionOrNull()
                 if (error is LyricsTranslationHttpException && error.statusCode == 429) {
                     // Retrying an exhausted quota only burns more of it: park this model and try the next.
                     val until = rateLimitedUntil(error, Clock.System.now().toEpochMilliseconds())
                     mutex.withLock { cooldownUntil[model] = until }
+                    DjDiagnostics.log {
+                        "ai bpm model=$model rate limited, paused ${(until - Clock.System.now().toEpochMilliseconds()) / 1_000}s"
+                    }
                     break
                 }
                 attempt++

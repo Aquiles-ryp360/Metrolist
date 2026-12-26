@@ -19,6 +19,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlin.math.roundToInt
+import kotlin.time.TimeSource
 
 /** One track as the AI brain sees it — the offline "hands" measurements. */
 data class DjTrackHands(
@@ -39,7 +40,7 @@ data class DjTrackHands(
  * respect the Camelot wheel, [effects] names the transition effects to apply (a subset of
  * [DjEffect]), and [cutEarly]/[cutAtSeconds] let the brain end the outgoing track before its natural
  * end, like a real DJ. [mode] is the way of mixing it picked among the ones offered to it, null when none were or it
- * named none of them. [reason] is the model's own short explanation.
+ * named none of them. [reason] is a short human line for diagnostics.
  */
 data class DjMixPlan(
     val blendSeconds: Int,
@@ -95,6 +96,7 @@ class DjAiSetOracle(
         compatibilitySummary: String,
         maxBlendSeconds: Int,
         credentials: DjAiCredentials,
+        bold: Boolean = false,
         specialModes: List<DjMixMode> = emptyList(),
         recentModes: List<DjMixMode> = emptyList(),
     ): DjMixPlan? {
@@ -121,8 +123,17 @@ class DjAiSetOracle(
                 "- effects: any of ${DjEffect.all.joinToString(", ")}. Never let two basslines play at once, so " +
                 "include bass_swap on every real blend; filter_out high-passes the outgoing late in the blend; " +
                 "echo adds a tail.\n" +
-                "- cutEarly + cutAtSeconds: a real DJ need not play every track to its end — optionally cut the " +
-                "outgoing before its natural end when the energy calls for it, giving the second to cut at.\n\n" +
+                (
+                    if (bold) {
+                        "- cutEarly + cutAtSeconds (TEST MODE, be aggressive): cut the outgoing track before it " +
+                            "finishes on MOST transitions, even when it mixes smoothly, so the mid-song cut is clearly " +
+                            "audible. Set cutEarly true and cutAtSeconds to about 60-75% of the outgoing track's length " +
+                            "(later than now, before its end). Only skip the cut with a strong musical reason.\n\n"
+                    } else {
+                        "- cutEarly + cutAtSeconds: a real DJ need not play every track to its end — optionally cut the " +
+                            "outgoing before its natural end when the energy calls for it, giving the second to cut at.\n\n"
+                    }
+                ) +
                 (if (modes.isEmpty()) "" else modeInstructions(specialModes)) +
                 "Keep the energy flowing: prefer mixing tracks of similar energy, read a small tempo rise as a " +
                 "lift and a drop as an ease-off, and avoid jarring jumps. Answer only with the structured fields " +
@@ -142,8 +153,8 @@ class DjAiSetOracle(
                 "\n" +
                 "Give the transition plan."
         val content =
-            client
-                .askStructured(
+            ask("plan", credentials) {
+                client.askStructured(
                     provider = credentials.provider,
                     apiKey = credentials.apiKey,
                     baseUrl = credentials.baseUrl,
@@ -153,7 +164,8 @@ class DjAiSetOracle(
                     schemaName = "dj_mix_plan",
                     schema = planSchema(modes),
                     maxTokens = MAX_TOKENS,
-                ).getOrNull() ?: return null
+                )
+            } ?: return null
         return parse(content, maxBlendSeconds)?.let { plan -> plan.copy(mode = plan.mode?.takeIf { it in modes }) }
     }
 
@@ -226,8 +238,8 @@ class DjAiSetOracle(
                 put("additionalProperties", JsonPrimitive(false))
             }
         val content =
-            client
-                .askStructured(
+            ask("next_track", credentials) {
+                client.askStructured(
                     provider = credentials.provider,
                     apiKey = credentials.apiKey,
                     baseUrl = credentials.baseUrl,
@@ -237,7 +249,8 @@ class DjAiSetOracle(
                     schemaName = "dj_next_track",
                     schema = schema,
                     maxTokens = MAX_TOKENS,
-                ).getOrNull() ?: return null
+                )
+            } ?: return null
         val chosen =
             runCatching {
                 Json
@@ -260,8 +273,8 @@ class DjAiSetOracle(
     ): List<DjAcapellaIdea>? {
         val userPrompt = djAcapellaUserPrompt(tracks, fits)
         val content =
-            client
-                .askStructured(
+            ask("acapella (${userPrompt.length} chars)", credentials) {
+                client.askStructured(
                     provider = credentials.provider,
                     apiKey = credentials.apiKey,
                     baseUrl = credentials.baseUrl,
@@ -271,7 +284,8 @@ class DjAiSetOracle(
                     schemaName = "dj_acapella_mixes",
                     schema = djAcapellaSchema(),
                     maxTokens = ACAPELLA_MAX_TOKENS,
-                ).getOrNull() ?: return null
+                )
+            } ?: return null
         return parseDjAcapellaIdeas(content, tracks, fits)
     }
 
@@ -289,6 +303,7 @@ class DjAiSetOracle(
         language: String,
         voices: List<DjVoice>,
         credentials: DjAiCredentials,
+        bold: Boolean = false,
         lastVoiceId: String? = null,
         recentLines: List<String> = emptyList(),
         lyricsExcerpt: String? = null,
@@ -342,6 +357,11 @@ class DjAiSetOracle(
                             "- The set has been quiet for a while: you must speak this time (speak=true).\n"
                         }
 
+                        bold -> {
+                            "- Speak on most transitions (speak=true) so the set feels hosted; stay silent only when a " +
+                                "line would clearly intrude.\n"
+                        }
+
                         else -> {
                             "- Speak on roughly every other transition (speak=true about half the time) so the set " +
                                 "feels hosted; stay silent when a line would intrude or you just spoke.\n"
@@ -386,8 +406,8 @@ class DjAiSetOracle(
                 put("additionalProperties", JsonPrimitive(false))
             }
         val content =
-            client
-                .askStructured(
+            ask("narration", credentials) {
+                client.askStructured(
                     provider = credentials.provider,
                     apiKey = credentials.apiKey,
                     baseUrl = credentials.baseUrl,
@@ -397,7 +417,8 @@ class DjAiSetOracle(
                     schemaName = "dj_narration",
                     schema = schema,
                     maxTokens = NARRATION_MAX_TOKENS,
-                ).getOrNull() ?: return null
+                )
+            } ?: return null
         val parsed = runCatching { Json.parseToJsonElement(content).jsonObject }.getOrNull() ?: return null
         // When a line is forced, take any text the model wrote even if it still answered speak=false.
         if (!mustSpeak && parsed["speak"]?.jsonPrimitive?.booleanOrNull != true) return null
@@ -414,6 +435,25 @@ class DjAiSetOracle(
         val requestedVolume = (parsed["volume"] as? JsonPrimitive)?.contentOrNull
         val volume = DjLineVolume.entries.firstOrNull { it.id == requestedVolume } ?: DjLineVolume.NORMAL
         return DjNarration(text, voiceId, volume)
+    }
+
+    private suspend fun ask(
+        label: String,
+        credentials: DjAiCredentials,
+        request: suspend () -> Result<String>,
+    ): String? {
+        val started = TimeSource.Monotonic.markNow()
+        val result = request()
+        DjDiagnostics.log {
+            val outcome =
+                result.fold(
+                    { "ok ${it.length} chars" },
+                    { "error ${DjDiagnostics.describeError(it, credentials.apiKey)}" },
+                )
+            "ai $label provider=${credentials.provider} model=${credentials.model} " +
+                "${started.elapsedNow().inWholeMilliseconds}ms $outcome"
+        }
+        return result.getOrNull()
     }
 
     private fun describe(hands: DjTrackHands): String {

@@ -1,6 +1,7 @@
 package com.metrolist.android.playback
 
 import android.content.Context
+import com.metrolist.shared.playback.DjDiagnostics
 import com.metrolist.shared.playback.DjTrackAnalysis
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -24,8 +25,10 @@ internal class SavedAcapellas(
         val phrase: Line,
         val dropMs: Long?,
         val baseLines: List<Line>,
+        val reason: String,
         val tries: Int,
         val mix: Mix?,
+        val voiceAlone: Boolean = false,
     )
 
     /** When a line is sung. Its words are not needed any more. */
@@ -65,6 +68,7 @@ internal class DjAcapellaStore(
             val saved = runCatching { json.decodeFromString<SavedAcapellas>(file.readText()) }.getOrNull()
             val age = saved?.let { System.currentTimeMillis() - it.savedAtMs }
             if (age == null || age !in 0L..MAX_AGE_MS) {
+                DjDiagnostics.log { "acapella plan: the saved one is ${if (age == null) "unreadable" else "too old"}" }
                 file.delete()
                 return@withContext null
             }

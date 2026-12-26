@@ -43,6 +43,9 @@ internal class MediaCodecPcmProbe private constructor(
     override var lastDecodedPtsMs: Long? = null
         private set
 
+    /** Why the stream stopped delivering, if it did. */
+    val streamFailure: Throwable? get() = dataSource?.failure
+
     override fun seekTo(positionMs: Long) {
         // SABR sends media around the playback position it is told. Left at 0, it never reached the end of a track:
         // the read waited out its timeout and the outgoing tempo was never measured.
@@ -144,10 +147,17 @@ internal class MediaCodecPcmProbe private constructor(
             context: Context,
             resource: PlaybackResource,
             httpClient: HttpClient,
+            onFailure: (Throwable) -> Unit = {},
         ): MediaCodecPcmProbe? {
-            val source = runCatching { openProbeSource(context, resource, httpClient) }.getOrElse { return null }
+            val source =
+                try {
+                    openProbeSource(context, resource, httpClient)
+                } catch (error: Exception) {
+                    onFailure(error)
+                    return null
+                }
             val dataSource = source?.let(::SeekableSourceMediaDataSource)
-            return open(source, dataSource, resource.durationSeconds?.times(1_000L) ?: 0L) { extractor ->
+            return open(source, dataSource, resource.durationSeconds?.times(1_000L) ?: 0L, onFailure) { extractor ->
                 if (dataSource != null) {
                     extractor.setDataSource(dataSource)
                 } else {
@@ -157,12 +167,13 @@ internal class MediaCodecPcmProbe private constructor(
             }
         }
 
-        fun open(file: File): MediaCodecPcmProbe? = open(null, null, 0L) { it.setDataSource(file.path) }
+        fun open(file: File): MediaCodecPcmProbe? = open(null, null, 0L, {}) { it.setDataSource(file.path) }
 
         private fun open(
             source: SeekableMediaSource?,
             dataSource: SeekableSourceMediaDataSource?,
             fallbackDurationMs: Long,
+            onFailure: (Throwable) -> Unit,
             setSource: (MediaExtractor) -> Unit,
         ): MediaCodecPcmProbe? {
             val extractor = MediaExtractor()
@@ -188,6 +199,7 @@ internal class MediaCodecPcmProbe private constructor(
                 codec.start()
                 return MediaCodecPcmProbe(extractor, codec, source, dataSource, sampleRate, channels, durationMs)
             } catch (error: Throwable) {
+                onFailure(dataSource?.failure ?: error)
                 return failOpen(extractor, dataSource, source)
             }
         }
@@ -263,6 +275,9 @@ private class SeekableSourceMediaDataSource(
 ) : MediaDataSource() {
     private var nextPosition = 0L
 
+    @Volatile var failure: Throwable? = null
+        private set
+
     override fun readAt(
         position: Long,
         buffer: ByteArray,
@@ -270,13 +285,18 @@ private class SeekableSourceMediaDataSource(
         size: Int,
     ): Int {
         if (size == 0) return 0
-        // A seek tells a SABR stream to continue from the playback position instead of from where it was. The
-        // extractor also hops between block headers, which is no reason to start another request.
-        if (abs(position - nextPosition) > SEEK_DISTANCE_BYTES && source is SabrInputStream) source.seekToMediaPosition(position)
-        val read = source.readAtMediaPosition(position, buffer, offset, size)
-        if (read <= 0) return -1
-        nextPosition = position + read
-        return read
+        try {
+            // A seek tells a SABR stream to continue from the playback position instead of from where it was. The
+            // extractor also hops between block headers, which is no reason to start another request.
+            if (abs(position - nextPosition) > SEEK_DISTANCE_BYTES && source is SabrInputStream) source.seekToMediaPosition(position)
+            val read = source.readAtMediaPosition(position, buffer, offset, size)
+            if (read <= 0) return -1
+            nextPosition = position + read
+            return read
+        } catch (error: IOException) {
+            failure = error
+            throw error
+        }
     }
 
     override fun getSize(): Long = source.mediaSize ?: -1L

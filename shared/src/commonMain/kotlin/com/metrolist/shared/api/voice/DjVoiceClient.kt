@@ -1,6 +1,7 @@
 package com.metrolist.shared.api.voice
 
 import com.metrolist.shared.network.createHttpClient
+import com.metrolist.shared.playback.DjDiagnostics
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -22,6 +23,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import kotlin.time.TimeSource
 
 /** One voice the ElevenLabs account can speak with. */
 data class DjVoice(
@@ -50,7 +52,10 @@ class DjVoiceClient(
                 httpClient.get("$BASE_URL/voices") {
                     header(API_KEY_HEADER, apiKey)
                 }
-            if (!response.status.isSuccess()) return emptyList()
+            if (!response.status.isSuccess()) {
+                DjDiagnostics.log { "voice list failed: HTTP ${response.status.value}" }
+                return emptyList()
+            }
             Json
                 .parseToJsonElement(response.bodyAsText())
                 .jsonObject["voices"]
@@ -67,6 +72,9 @@ class DjVoiceClient(
                             .orEmpty()
                     DjVoice(id, name, labels)
                 }.orEmpty()
+                .also { voices -> DjDiagnostics.log { "voice list: ${voices.size} voices" } }
+        }.onFailure { error ->
+            DjDiagnostics.log { "voice list error ${DjDiagnostics.describeError(error, apiKey)}" }
         }.getOrDefault(emptyList())
     }
 
@@ -89,6 +97,7 @@ class DjVoiceClient(
             val cacheKey = "$modelId|$voiceId|$text"
             audioCache.remove(cacheKey)?.takeIf { reuse }?.let { cached ->
                 audioCache[cacheKey] = cached
+                DjDiagnostics.log { "voice synth reused cached audio: ${cached.size} bytes" }
                 return@withLock cached
             }
             requestSpeech(apiKey, voiceId, text, modelId)?.also { bytes ->
@@ -104,6 +113,7 @@ class DjVoiceClient(
         text: String,
         modelId: String,
     ): ByteArray? {
+        val started = TimeSource.Monotonic.markNow()
         return runCatching {
             val body: JsonObject =
                 buildJsonObject {
@@ -117,8 +127,21 @@ class DjVoiceClient(
                     contentType(ContentType.Application.Json)
                     setBody(body.toString())
                 }
-            if (!response.status.isSuccess()) return null
-            response.readBytes().takeIf { it.isNotEmpty() }
+            if (!response.status.isSuccess()) {
+                DjDiagnostics.log {
+                    "voice synth failed: HTTP ${response.status.value} model=$modelId voice=$voiceId " +
+                        "${started.elapsedNow().inWholeMilliseconds}ms"
+                }
+                return null
+            }
+            response.readBytes().takeIf { it.isNotEmpty() }.also { bytes ->
+                DjDiagnostics.log {
+                    "voice synth ok: ${bytes?.size ?: 0} bytes, ${text.length} chars, model=$modelId voice=$voiceId " +
+                        "${started.elapsedNow().inWholeMilliseconds}ms"
+                }
+            }
+        }.onFailure { error ->
+            DjDiagnostics.log { "voice synth error ${DjDiagnostics.describeError(error, apiKey)}" }
         }.getOrNull()
     }
 
