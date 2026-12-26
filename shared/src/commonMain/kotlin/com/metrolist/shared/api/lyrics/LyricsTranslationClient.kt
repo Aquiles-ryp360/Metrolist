@@ -24,6 +24,8 @@ import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
+import io.ktor.http.Headers
+import io.ktor.http.HttpStatusCode
 import io.ktor.http.Parameters
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
@@ -41,12 +43,14 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import meow.nyx.glyphmind.LanguageDetector
 import kotlin.random.Random
@@ -90,6 +94,133 @@ class LyricsTranslationClient(
             maxTokens = 128,
             onModelSelected = { verifiedModel = it },
         ).map { verifiedModel }
+    }
+
+    /**
+     * Exposes the shared structured-completion engine so other features (e.g. DJ mode's BPM second
+     * opinion) can reuse the configured AI provider, key and protocol without duplicating transport.
+     * The returned string is the model's raw JSON content matching [schema]. A lost connection is a
+     * failed result like any other, never an exception.
+     */
+    suspend fun askStructured(
+        provider: String,
+        apiKey: String,
+        baseUrl: String,
+        model: String,
+        systemPrompt: String,
+        userPrompt: String,
+        schemaName: String,
+        schema: JsonObject,
+        maxTokens: Int,
+        temperature: Double = 0.0,
+    ): Result<String> =
+        runCatchingCancellable {
+            requestStructuredAi(
+                provider = provider,
+                apiKey = apiKey,
+                baseUrl = baseUrl,
+                model = model,
+                systemPrompt = systemPrompt,
+                userPrompt = userPrompt,
+                schemaName = schemaName,
+                schema = schema,
+                maxTokens = maxTokens,
+                temperature = temperature,
+            ).getOrThrow()
+        }
+
+    /**
+     * Like [askStructured], but lets the model look the answer up on the web when the provider
+     * supports grounding. On Gemini this attaches the google_search tool and returns the plain-text
+     * answer (no JSON schema, which Gemini forbids alongside the tool), so the caller must parse the
+     * value itself. Providers without a grounding path fall back to the structured engine. Used by
+     * DJ mode so tempo (BPM) is searched rather than recalled, which is far more accurate.
+     */
+    suspend fun askGrounded(
+        provider: String,
+        apiKey: String,
+        baseUrl: String,
+        model: String,
+        systemPrompt: String,
+        userPrompt: String,
+        schemaName: String,
+        schema: JsonObject,
+        maxTokens: Int,
+        temperature: Double = 0.0,
+    ): Result<String> {
+        validateAiCredentials(provider, apiKey, model, baseUrl)?.let { return Result.failure(it) }
+        return runCatchingCancellable {
+            when (AiProviderPresets.protocolFor(provider, baseUrl, model)) {
+                AiProtocol.GEMINI -> {
+                    requestGeminiCompatible(
+                        provider,
+                        apiKey,
+                        baseUrl,
+                        model,
+                        systemPrompt,
+                        userPrompt,
+                        schema,
+                        maxTokens,
+                        temperature,
+                        grounded = true,
+                    )
+                }
+
+                else -> {
+                    requestStructuredAi(
+                        provider = provider,
+                        apiKey = apiKey,
+                        baseUrl = baseUrl,
+                        model = model,
+                        systemPrompt = systemPrompt,
+                        userPrompt = userPrompt,
+                        schemaName = schemaName,
+                        schema = schema,
+                        maxTokens = maxTokens,
+                        temperature = temperature,
+                        grounded = true,
+                    )
+                }
+            }.getOrThrow()
+        }
+    }
+
+    /**
+     * DJ mode: a one-shot check that the configured provider, key and model actually answer, so the
+     * user learns up front about a wrong key, an exhausted credit balance or a rate limit instead of
+     * only when a live transition silently falls back. It drives the exact structured path the DJ
+     * brain uses. Returns null when the model answered, or the classified reason it did not.
+     */
+    suspend fun verifyAiModel(
+        provider: String,
+        apiKey: String,
+        baseUrl: String,
+        model: String,
+    ): LyricsTranslationFailure? {
+        val schema =
+            buildJsonObject {
+                put("type", JsonPrimitive("object"))
+                put(
+                    "properties",
+                    buildJsonObject { put("ok", buildJsonObject { put("type", JsonPrimitive("boolean")) }) },
+                )
+                put("required", JsonArray(listOf(JsonPrimitive("ok"))))
+                put("additionalProperties", JsonPrimitive(false))
+            }
+        val result =
+            askStructured(
+                provider = provider,
+                apiKey = apiKey,
+                baseUrl = baseUrl,
+                model = model,
+                systemPrompt = "Connectivity check. Reply with ok set to true.",
+                userPrompt = "Are you reachable?",
+                schemaName = "connectivity_check",
+                schema = schema,
+                maxTokens = 256,
+                temperature = 0.0,
+            )
+        return result.exceptionOrNull()?.lyricsTranslationFailure()
     }
 
     private suspend fun validateAiCredentials(
@@ -367,6 +498,7 @@ class LyricsTranslationClient(
         schema: JsonObject,
         maxTokens: Int,
         temperature: Double,
+        grounded: Boolean = false,
         onModelSelected: (String) -> Unit = {},
     ): Result<String> {
         validateAiCredentials(provider, apiKey, model, baseUrl)?.let { return Result.failure(it) }
@@ -412,6 +544,7 @@ class LyricsTranslationClient(
                         schema,
                         maxTokens,
                         temperature,
+                        grounded,
                     ).onSuccess { onModelSelected(selectedModel) }
                 }
             }
@@ -543,6 +676,7 @@ class LyricsTranslationClient(
         schema: JsonObject,
         maxTokens: Int,
         temperature: Double,
+        grounded: Boolean = false,
     ): Result<String> {
         val isOpenRouter = provider.equals("OpenRouter", ignoreCase = true) || baseUrl.contains("openrouter.ai")
         val isKilo = provider.equals("Kilo", ignoreCase = true) || baseUrl.contains("ai-gateway.kilo.ai")
@@ -570,6 +704,15 @@ class LyricsTranslationClient(
                     ),
                 ),
             )
+            // DJ mode looks tempos up through OpenRouter's "web" plugin, which is billed per result.
+            if (grounded && isOpenRouter) {
+                putJsonArray("plugins") {
+                    addJsonObject {
+                        put("id", JsonPrimitive("web"))
+                        put("max_results", JsonPrimitive(3))
+                    }
+                }
+            }
             // OpenAI's current models reject max_tokens and any temperature other than the default.
             put(if (isOpenAi) "max_completion_tokens" else "max_tokens", JsonPrimitive(maxTokens))
             if (tuned) {
@@ -648,30 +791,40 @@ class LyricsTranslationClient(
         maxTokens: Int,
     ): Result<String> {
         val toolName = "return_$schemaName"
-        val body =
-            buildAnthropicRequestBody(
-                model = model,
-                systemPrompt = systemPrompt,
-                userPrompt = userPrompt,
-                toolName = toolName,
-                schema = schema,
-                maxTokens = maxTokens,
-            )
         val url = baseUrl.ifBlank { "https://api.anthropic.com/v1/messages" }
-        val response =
-            httpClient.post(url) {
-                contentType(ContentType.Application.Json)
-                aiTimeout()
-                header("x-api-key", apiKey.trim())
-                header("anthropic-version", "2023-06-01")
-                applyOpenCodeGoHeaders(provider, url)
-                setBody(body.toString())
-            }
-        val text = response.bodyAsText()
-        if (!response.status.isSuccess()) {
-            return Result.failure(
-                LyricsTranslationHttpException(response.status.value, text, response.headers),
-            )
+
+        suspend fun attempt(forceTool: Boolean): Triple<Int, String, Headers> {
+            val body =
+                buildAnthropicRequestBody(
+                    model = model,
+                    systemPrompt = systemPrompt,
+                    userPrompt = userPrompt,
+                    toolName = toolName,
+                    schema = schema,
+                    maxTokens = maxTokens,
+                    forceTool = forceTool,
+                )
+            val response =
+                httpClient.post(url) {
+                    contentType(ContentType.Application.Json)
+                    aiTimeout()
+                    header("x-api-key", apiKey.trim())
+                    header("anthropic-version", "2023-06-01")
+                    applyOpenCodeGoHeaders(provider, url)
+                    setBody(body.toString())
+                }
+            return Triple(response.status.value, response.bodyAsText(), response.headers)
+        }
+        var (status, text, headers) = attempt(forceTool = true)
+        // Some Claude 5 models reject the forced tool_choice; retry once with "auto", which they accept.
+        if (status == 400 && "tool_choice" in text && "not supported" in text) {
+            val retry = attempt(forceTool = false)
+            status = retry.first
+            text = retry.second
+            headers = retry.third
+        }
+        if (!HttpStatusCode.fromValue(status).isSuccess()) {
+            return Result.failure(LyricsTranslationHttpException(status, text, headers))
         }
         return parseAiCompletion(text, ::extractAnthropicContent)
     }
@@ -683,6 +836,7 @@ class LyricsTranslationClient(
         toolName: String,
         schema: JsonObject,
         maxTokens: Int,
+        forceTool: Boolean = true,
     ): JsonObject =
         buildJsonObject {
             // Claude 5 models reject any temperature other than the default, so none is sent.
@@ -712,11 +866,17 @@ class LyricsTranslationClient(
                     ),
                 ),
             )
+            // Some Claude 5 models reject a forced tool_choice (type "tool"/"any"); fall back to "auto", which
+            // they accept and still answer by calling the single tool provided.
             put(
                 "tool_choice",
-                buildJsonObject {
-                    put("type", JsonPrimitive("tool"))
-                    put("name", JsonPrimitive(toolName))
+                if (forceTool) {
+                    buildJsonObject {
+                        put("type", JsonPrimitive("tool"))
+                        put("name", JsonPrimitive(toolName))
+                    }
+                } else {
+                    buildJsonObject { put("type", JsonPrimitive("auto")) }
                 },
             )
         }
@@ -731,6 +891,7 @@ class LyricsTranslationClient(
         schema: JsonObject,
         maxTokens: Int,
         temperature: Double,
+        grounded: Boolean = false,
     ): Result<String> {
         val geminiPreset =
             AiProviderPresets.find("Gemini")
@@ -755,7 +916,7 @@ class LyricsTranslationClient(
                     resolvedBase
                 }
             }
-        val body = buildGeminiRequestBody(systemPrompt, userPrompt, temperature, maxTokens, schema)
+        val body = buildGeminiRequestBody(systemPrompt, userPrompt, temperature, maxTokens, schema, grounded)
         val response =
             httpClient.post(url) {
                 contentType(ContentType.Application.Json)
@@ -779,6 +940,7 @@ class LyricsTranslationClient(
         temperature: Double,
         maxTokens: Int,
         schema: JsonObject,
+        grounded: Boolean = false,
     ): JsonObject =
         buildJsonObject {
             put(
@@ -795,13 +957,20 @@ class LyricsTranslationClient(
                     ),
                 ),
             )
+            // Google rejects responseSchema together with the google_search tool, so a grounded
+            // request drops structured output and the caller parses the answer from plain text.
+            if (grounded) {
+                put("tools", JsonArray(listOf(buildJsonObject { put("google_search", buildJsonObject {}) })))
+            }
             put(
                 "generationConfig",
                 buildJsonObject {
                     put("temperature", JsonPrimitive(temperature))
                     put("maxOutputTokens", JsonPrimitive(maxTokens))
-                    put("responseMimeType", JsonPrimitive("application/json"))
-                    put("responseSchema", geminiSchema(schema))
+                    if (!grounded) {
+                        put("responseMimeType", JsonPrimitive("application/json"))
+                        put("responseSchema", geminiSchema(schema))
+                    }
                 },
             )
         }

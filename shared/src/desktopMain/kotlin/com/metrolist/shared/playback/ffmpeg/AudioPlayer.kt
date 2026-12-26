@@ -843,6 +843,14 @@ class AudioPlayer(
         }
     }
 
+    fun setTransitionLowShelfDb(db: Double) {
+        synchronized(preparationLock) { renderer?.setTransitionLowShelfDb(db) }
+    }
+
+    fun setTransitionHighPassHz(hz: Double) {
+        synchronized(preparationLock) { renderer?.setTransitionHighPassHz(hz) }
+    }
+
     fun setVolume(
         volume: Float,
         endOfFade: Boolean = false,

@@ -277,6 +277,7 @@ import com.metrolist.shared.model.LyricsProvider
 import com.metrolist.shared.model.PlaylistPickerSort
 import com.metrolist.shared.model.PlaylistSongSort
 import com.metrolist.shared.model.SortDirection
+import com.metrolist.shared.playback.DjAiCredentials
 import com.metrolist.shared.playback.SleepTimerDefaults
 import com.metrolist.shared.remoteapi.DEFAULT_REMOTE_API_PORT
 import com.metrolist.shared.update.ReleaseVersion
@@ -579,6 +580,94 @@ class Settings(
         }
 
     var automixMobileData by preference(AutomixMobileDataKey, false)
+    var djModeEnabled by preference(false)
+    var djBlendDuration by preference(12f)
+    var djTestModeEnabled by preference(false)
+    var djSurpriseMixesEnabled by preference(true)
+    var djMixStyle by preference("")
+
+    // The user's own server that separates voices for DJ mixes. The address and its key are kept in secure settings.
+    var djStemsEnabled by preference(false)
+    var djStemsServerUrl by preference("")
+    var djStemsServerKey by preference("")
+    var djAiEnabled by preference(false)
+    var djAiProvider by preference("")
+    var djAiApiKey by preference("")
+    var djAiApiKeys by preference("")
+    var djAiModel by preference("")
+
+    // DJ mode (Phase Voz): the ElevenLabs announcer. Enabled on its own toggle; the key stays in plain
+    // settings (not the OS keyring) so it still loads on a desktop whose keyring is unavailable, like the
+    // dedicated DJ AI key. The announcer's voices come from the ElevenLabs account at runtime, and the AI
+    // brain writes each line and picks a voice, so no voice ids are stored here.
+    var djVoiceEnabled by preference(false)
+    var djVoiceApiKey by preference("")
+
+    /**
+     * DJ mode: the dedicated AI key for [provider], stored per provider so switching the DJ's
+     * provider never carries over (or sends) another provider's key. Falls back to the legacy single
+     * [djAiApiKey] for the current provider while [djAiApiKeys] is still empty. Unlike the lyrics keys
+     * these stay in plain settings rather than the OS keyring, so a dedicated DJ key still loads on a
+     * desktop whose keyring is unavailable.
+     */
+    fun djAiApiKeyFor(provider: String): String =
+        djAiApiKeys
+            .takeIf(String::isNotBlank)
+            ?.let {
+                runCatching {
+                    Json
+                        .parseToJsonElement(it)
+                        .jsonObject[provider]
+                        ?.jsonPrimitive
+                        ?.contentOrNull
+                }.getOrNull()
+            }
+            ?: djAiApiKey.takeIf { provider == djAiProvider && djAiApiKeys.isBlank() }.orEmpty()
+
+    fun setDjAiApiKey(
+        provider: String,
+        key: String,
+    ) {
+        val current =
+            djAiApiKeys
+                .takeIf(String::isNotBlank)
+                ?.let { runCatching { Json.parseToJsonElement(it).jsonObject.mapValues { (_, v) -> v.jsonPrimitive.content } }.getOrNull() }
+                ?: djAiApiKey.takeIf(String::isNotBlank)?.let { mapOf(djAiProvider to it) }.orEmpty()
+        djAiApiKeys =
+            JsonObject((current + (provider to key)).filterValues(String::isNotBlank).mapValues { JsonPrimitive(it.value) }).toString()
+    }
+
+    /**
+     * DJ mode (Phase 2, online second opinion): resolves which AI credentials the DJ uses to
+     * corroborate the offline BPM. A dedicated [djAiProvider] with its own [djAiApiKey] takes
+     * precedence; otherwise (blank provider) the DJ shares whatever AI the user configured for
+     * lyrics translation. Returns null when the second opinion is off or no usable key is available.
+     */
+    fun djAiCredentials(): DjAiCredentials? {
+        if (!djAiEnabled) return null
+        djAiProvider.takeIf(String::isNotBlank)?.let { providerId ->
+            val preset = AiProviderPresets.find(providerId) ?: return null
+            val key = djAiApiKeyFor(preset.id).takeIf(String::isNotBlank) ?: return null
+            return DjAiCredentials(preset.id, key, preset.endpoint, djAiModelOrDefault(preset.id, preset.defaultModel))
+        }
+        val (key, baseUrl) = lyricsAiCredentials(lyricsAiProvider)
+        if (key.isBlank()) return null
+        return DjAiCredentials(lyricsAiProvider, key, baseUrl, djAiModelOrDefault(lyricsAiProvider, lyricsAiModel))
+    }
+
+    /**
+     * The DJ's tempo-lookup model: the one the user picked ([djAiModel]) if any, else a capable
+     * default on Gemini (so BPM answers are web-searched, not recalled), else the provider's own
+     * default. Kept separate from the lyrics model so the DJ can run a stronger model than lyrics.
+     */
+    private fun djAiModelOrDefault(
+        provider: String,
+        fallback: String,
+    ): String {
+        djAiModel.takeIf(String::isNotBlank)?.let { return it }
+        return if (provider.contains("gemini", ignoreCase = true)) AiProviderPresets.DEFAULT_DJ_GEMINI_MODEL else fallback
+    }
+
     var audioOffloadFailedBuild by preference(AudioOffloadFailedBuildKey, "")
     var sponsorBlockEnabled by preference(SponsorBlockEnabledKey, false)
     var skipSilence by preference(false)

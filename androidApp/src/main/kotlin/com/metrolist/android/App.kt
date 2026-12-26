@@ -5,6 +5,7 @@
 
 package com.metrolist.android
 
+import android.app.ActivityManager
 import android.app.Application
 import android.app.UiModeManager
 import android.app.WallpaperManager
@@ -53,6 +54,7 @@ import com.metrolist.android.scrobble.LastFmSessionNotification
 import com.metrolist.android.ui.GlobalPlaybackNetworkMonitor
 import com.metrolist.android.update.AppUpdateManager
 import com.metrolist.android.utils.CrashHandler
+import com.metrolist.android.utils.DjLogFile
 import com.metrolist.android.utils.IconUtils
 import com.metrolist.android.utils.SentryManager
 import com.metrolist.android.utils.createAppImageLoader
@@ -77,6 +79,7 @@ import com.metrolist.shared.discord.observeDiscordInitialization
 import com.metrolist.shared.equalizer.EqualizerProfiles
 import com.metrolist.shared.listentogether.network.isAllowedListenTogetherServerUrl
 import com.metrolist.shared.network.cancelCallsInOfflineMode
+import com.metrolist.shared.playback.DjDiagnostics
 import com.metrolist.shared.playlist.PendingPlaylistAdds
 import com.metrolist.shared.scrobble.ScrobbleSessions
 import com.metrolist.shared.settings.BlockedContent
@@ -142,6 +145,7 @@ class App :
     companion object {
         private const val TAG = "App"
         private const val COLD_BIND_TIMEOUT_MS = 1_500L
+        private const val LOGGED_EXITS = 8
         lateinit var instance: App
             private set
 
@@ -389,6 +393,12 @@ class App :
 
         if (BuildConfig.DEBUG) {
             Timber.plant(Timber.DebugTree())
+            val djLog = DjLogFile(noBackupFilesDir).apply { recordCrashes() }
+            DjDiagnostics.sink = { message ->
+                Log.d(DjDiagnostics.TAG, message)
+                djLog.write(message)
+            }
+            logLastExits()
         }
 
         CarLights.start(
@@ -461,6 +471,15 @@ class App :
                 .lineSequence()
                 .filter(::isAllowedListenTogetherServerUrl)
                 .joinToString("\n")
+    }
+
+    // A process that the system ends leaves nothing in the log, only this record.
+    private fun logLastExits() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        runCatching { getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(null, 0, LOGGED_EXITS) }
+            .getOrNull()
+            ?.filter { it.processName == packageName }
+            ?.forEach { exit -> DjDiagnostics.log { "earlier end of the app: $exit" } }
     }
 
     private fun migrateTelemetryConsent() {

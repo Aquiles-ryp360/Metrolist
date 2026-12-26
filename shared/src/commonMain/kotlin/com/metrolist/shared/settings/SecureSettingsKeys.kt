@@ -28,6 +28,8 @@ internal val secureSettingsKeys =
         LyricsOpenRouterOAuthKey,
         LyricsOpenRouterOAuthSessionKey,
         "lyricsDeepLApiKey",
+        "djStemsServerUrl",
+        "djStemsServerKey",
         "accountName",
         "accountEmail",
         "accountChannelHandle",

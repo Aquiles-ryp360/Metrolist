@@ -3454,6 +3454,152 @@
     <string name="crossfade_gapless">Disable for gapless albums</string>
     <!-- Translators: Supporting text beneath the crossfade gapless option in the settings. -->
     <string name="crossfade_gapless_desc">Don\u0027t crossfade if the album is gapless</string>
+    <!-- Translators: Toggle label for DJ mode in the settings; blends tracks continuously like a DJ. -->
+    <string name="dj_mode">DJ mode</string>
+    <!-- Translators: Supporting text beneath the DJ mode option in the settings. -->
+    <string name="dj_mode_desc">Blend tracks continuously with a longer, equal-power transition</string>
+    <!-- Translators: Option or section label for the DJ mode blend length in the settings. -->
+    <string name="dj_blend_duration">Blend length</string>
+    <!-- Translators: Toggle label for the DJ test mode in the settings; forces fast, frequent transitions for testing. -->
+    <string name="dj_test_mode">Test mode</string>
+    <!-- Translators: Supporting text beneath the DJ test mode option in the settings. -->
+    <string name="dj_test_mode_desc">Transition quickly and always beatmatch, to hear the DJ without waiting for a track to end</string>
+    <!-- Translators: Toggle label in the DJ settings. A drop cuts one song and lands the next on the beat; a mashup plays two songs at once. -->
+    <string name="dj_surprise_mixes">Surprise mixes</string>
+    <!-- Translators: Supporting text beneath the surprise mixes toggle in the DJ settings. -->
+    <string name="dj_surprise_mixes_desc">When the AI doesn\u0027t answer, now and then use a drop or a mashup if both songs fit</string>
+    <!-- Translators: Label in the DJ settings of test builds for the option that forces one way of mixing songs. -->
+    <string name="dj_mix_style">Force a mix style</string>
+    <!-- Translators: Supporting text beneath the option that forces one way of mixing songs. -->
+    <string name="dj_mix_style_desc">Only for testing: use it whenever it can be played, without waiting for the AI</string>
+    <!-- Translators: Mix style in the DJ settings: one song fades out while the next fades in. -->
+    <string name="dj_mix_style_blend">Blend</string>
+    <!-- Translators: Mix style in the DJ settings: the current song is cut with an echo and the next one starts at full power on the beat. -->
+    <string name="dj_mix_style_drop">Drop</string>
+    <!-- Translators: Mix style in the DJ settings: two songs play at the same time, one with the rhythm and the other with the melody. -->
+    <string name="dj_mix_style_mashup">Mashup</string>
+    <!-- Translators: Name in the DJ settings of the mix where the voice of one song is heard over the music of the next. -->
+    <string name="dj_mix_style_acapella">Acapella</string>
+    <!-- Translators: Test option in the DJ settings: the separated voice of a song is heard with no music at all, to judge how clean it is. -->
+    <string name="dj_mix_style_voice_alone">Voice alone</string>
+    <!-- Translators: Section label in the DJ settings for separating the voice of a song from its music. -->
+    <string name="dj_section_stems">Voice separation</string>
+    <!-- Translators: Note under the voice separation section in the DJ settings. -->
+    <string name="dj_stems_footer">The AI chosen below reads the titles and lyrics of the next songs and picks which phrases to mix. Only those parts go to your server, as audio without titles. Each mix uses up to 20 MB. Use only a server you trust.</string>
+    <!-- Translators: Toggle label in the DJ settings. It lets the DJ use a server that separates voices. -->
+    <string name="dj_stems">Separate voices</string>
+    <!-- Translators: Supporting text beneath the separate voices toggle in the DJ settings. -->
+    <string name="dj_stems_desc">Now and then, let the voice of one song sing over the music of the next. Needs your own separation server.</string>
+    <!-- Translators: Label in the DJ settings for the network address of the voice separation server. -->
+    <string name="dj_stems_server">Server address</string>
+    <!-- Translators: Supporting text for the voice separation server address in the DJ settings. -->
+    <string name="dj_stems_server_desc">A computer on your network, or an https address</string>
+    <!-- Translators: Example of a server address with a port. Keep the format. -->
+    <string name="dj_stems_server_placeholder">http://computer:port</string>
+    <!-- Translators: Label in the DJ settings for the password-like key of the voice separation server. -->
+    <string name="dj_stems_key">Server key</string>
+    <!-- Translators: Supporting text for the voice separation server key in the DJ settings. -->
+    <string name="dj_stems_key_desc">The key you set on the server. Stored encrypted on this device.</string>
+    <!-- Translators: Placeholder of the voice separation server key field. -->
+    <string name="dj_stems_key_placeholder">Paste server key</string>
+    <!-- Translators: Label in the DJ settings of the row that checks the voice separation server. -->
+    <string name="dj_stems_test">Test connection</string>
+    <!-- Translators: Supporting text beneath the voice separation connection test. -->
+    <string name="dj_stems_test_desc">Ask the server whether it is ready. No audio is sent.</string>
+    <!-- Translators: Result of the connection test. %1$s is the name of the separation model, %2$s the hardware it runs on, such as cpu or cuda. -->
+    <string name="dj_stems_test_ok">Connected. Model: %1$s, running on: %2$s</string>
+    <!-- Translators: Error of the voice separation connection test. -->
+    <string name="dj_stems_test_address">Enter a valid server address.</string>
+    <!-- Translators: Error of the voice separation connection test, for an unencrypted address on the internet. -->
+    <string name="dj_stems_test_https">This address is outside your network, so it must start with https.</string>
+    <!-- Translators: Error of the voice separation connection test. -->
+    <string name="dj_stems_test_key">The server rejected the key.</string>
+    <!-- Translators: Error of the voice separation connection test. -->
+    <string name="dj_stems_test_unreachable">The server did not answer. Check that it is on and that both devices are on the same network.</string>
+    <!-- Translators: Error of the voice separation connection test, when something else answers at that address. -->
+    <string name="dj_stems_test_other">Something answered, but it is not a voice separation server.</string>
+    <!-- Translators: Toggle label for the DJ mode AI second opinion in the settings. -->
+    <string name="dj_ai">AI assist</string>
+    <!-- Translators: Supporting text beneath the DJ mode AI assist option in the settings. -->
+    <string name="dj_ai_desc">Ask an AI for each track\'s tempo to confirm the detected beat before matching. Uses your lyrics-translation AI unless you pick a dedicated provider below.</string>
+    <!-- Translators: Label for the DJ AI provider dropdown in the settings. -->
+    <string name="dj_ai_provider">AI provider</string>
+    <!-- Translators: Supporting text beneath the DJ AI provider dropdown in the settings. -->
+    <string name="dj_ai_provider_desc">Which AI answers the DJ\'s tempo questions, most capable first. Gemini is tested and has a free tier. Keep Shared to reuse your lyrics AI.</string>
+    <!-- Translators: First DJ AI provider option; reuses the AI configured for lyrics translation. -->
+    <string name="dj_ai_shared">Shared (lyrics AI)</string>
+    <!-- Translators: Label for the dedicated DJ AI API key field in the settings. -->
+    <string name="dj_ai_api_key">API key</string>
+    <!-- Translators: Supporting text beneath the dedicated DJ AI key field in the settings. -->
+    <string name="dj_ai_api_key_desc">Key for the chosen provider. Stored on this device.</string>
+    <!-- Translators: Placeholder shown in the empty DJ AI key field. -->
+    <string name="dj_ai_api_key_placeholder">Paste API key</string>
+    <!-- Translators: Label for the DJ AI model picker in the settings. -->
+    <string name="dj_ai_model">AI model</string>
+    <!-- Translators: Supporting text beneath the DJ AI model picker in the settings. -->
+    <string name="dj_ai_model_desc">Which model looks up the tempo. On OpenRouter and Gemini the answer is web-searched, so a capable model is more accurate. Automatic picks a tested default.</string>
+    <!-- Translators: Title of the DJ AI connection test row in the settings. -->
+    <string name="dj_ai_test">Test connection</string>
+    <!-- Translators: Supporting text beneath the DJ AI connection test row in the settings. -->
+    <string name="dj_ai_test_desc">Send one request to the chosen provider and model to confirm it answers.</string>
+    <!-- Translators: Button that starts the DJ AI connection test. -->
+    <string name="dj_ai_test_run">Test</string>
+    <!-- Translators: DJ AI connection test status while the request is in flight. -->
+    <string name="dj_ai_test_running">Testing…</string>
+    <!-- Translators: DJ AI connection test status when the model answered. -->
+    <string name="dj_ai_test_ok">The model answered. Connection works.</string>
+    <!-- Translators: DJ AI connection test status when no provider or key is configured yet. -->
+    <string name="dj_ai_test_missing">Pick a provider and paste its key first.</string>
+    <!-- Translators: DJ AI connection test status when the key was rejected. -->
+    <string name="dj_ai_test_auth">Key rejected. Check the API key.</string>
+    <!-- Translators: DJ AI connection test status when the account is out of credit. -->
+    <string name="dj_ai_test_credits">Out of credit for this provider.</string>
+    <!-- Translators: DJ AI connection test status when the provider is rate limiting. -->
+    <string name="dj_ai_test_rate">Rate limited. Try again shortly.</string>
+    <!-- Translators: DJ AI connection test status when the chosen model is unavailable. -->
+    <string name="dj_ai_test_unavailable">The chosen model is unavailable.</string>
+    <!-- Translators: DJ AI connection test status when the network request failed. -->
+    <string name="dj_ai_test_network">Network error. Check the connection.</string>
+    <!-- Translators: DJ AI connection test status for any other failure. -->
+    <string name="dj_ai_test_failed">The model did not answer.</string>
+
+    <!-- Translators: Title of the dedicated AI DJ settings page/tab. -->
+    <string name="dj_settings_title">AI DJ</string>
+    <!-- Translators: One-line overview of the AI DJ settings page. -->
+    <string name="dj_settings_overview">Auto-mix your queue like a DJ: beatmatching, harmonic blends, and an optional spoken host.</string>
+    <!-- Translators: Section header for the DJ mixing controls. -->
+    <string name="dj_section_mixing">Mixing</string>
+    <!-- Translators: Section header for the DJ AI brain controls. -->
+    <string name="dj_section_brain">AI brain</string>
+    <!-- Translators: Section header for the DJ voice announcer controls. -->
+    <string name="dj_section_voice">Voice announcer</string>
+
+    <!-- Translators: Toggle that lets the AI DJ speak between tracks using a synthesized voice. -->
+    <string name="dj_voice">DJ voice</string>
+    <!-- Translators: Description of the DJ voice toggle. -->
+    <string name="dj_voice_desc">Let the DJ speak a short line over the next track\'s intro, like a radio host. Needs an ElevenLabs key below.</string>
+    <!-- Translators: Label for the ElevenLabs API key field. -->
+    <string name="dj_voice_api_key">ElevenLabs API key</string>
+    <!-- Translators: Description of the ElevenLabs API key field. -->
+    <string name="dj_voice_api_key_desc">Key from your ElevenLabs account, used to synthesize the DJ\'s voice. Stored on this device.</string>
+    <!-- Translators: DJ voice test row title. -->
+    <string name="dj_voice_test">Test voice</string>
+    <!-- Translators: DJ voice test row description. -->
+    <string name="dj_voice_test_desc">Speak a sample line so you can hear the voice and confirm the key works.</string>
+    <!-- Translators: Sample line the DJ speaks when testing the voice. -->
+    <string name="dj_voice_test_sample">Testing, testing. Your AI DJ is ready to roll.</string>
+    <!-- Translators: DJ voice test status while running. -->
+    <string name="dj_voice_test_running">Speaking…</string>
+    <!-- Translators: DJ voice test status on success. -->
+    <string name="dj_voice_test_ok">The voice played. ElevenLabs is connected.</string>
+    <!-- Translators: DJ voice test status when no key is set. -->
+    <string name="dj_voice_test_missing">Paste your ElevenLabs key first.</string>
+    <!-- Translators: DJ voice test status when no voices load (bad key or network). -->
+    <string name="dj_voice_test_no_voices">Could not load voices. Check the key and the connection.</string>
+    <!-- Translators: DJ voice test status when speech synthesis fails. -->
+    <string name="dj_voice_test_synth">Could not synthesize speech. Check the key or quota.</string>
+    <!-- Translators: DJ voice test status when the synthesized clip could not be played. -->
+    <string name="dj_voice_test_playback">Synthesized, but the clip could not play.</string>
 
     <!-- Romanization Settings -->
     <!-- Translators: Option to show translations included with lyrics. -->
