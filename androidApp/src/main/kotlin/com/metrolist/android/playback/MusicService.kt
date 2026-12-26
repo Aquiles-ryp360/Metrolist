@@ -717,6 +717,8 @@ class MusicService :
                 sabrPlaybackCache = audioCacheManager.sabrPlaybackCache,
                 carConnected = carConnected,
             )
+        // Publish the live player so the DI-built voice announcer can duck and speak.
+        DjVoiceover.player = player
         restorePlaybackParameters()
         queueCoordinator =
             AndroidQueueCoordinator(
@@ -736,6 +738,7 @@ class MusicService :
             )
         transitions =
             AndroidQueueTransitions(
+                context = applicationContext,
                 player = player,
                 scope = serviceScope,
                 audioCacheManager = audioCacheManager,
@@ -4087,6 +4090,7 @@ class MusicService :
             MediaArtworkProvider.controllerPackages.clear()
             updateCastWakeLocks(false)
             MediaArtworkProvider.currentArtwork = null
+            DjVoiceover.player = null
             player.release()
             super.onDestroy()
         }

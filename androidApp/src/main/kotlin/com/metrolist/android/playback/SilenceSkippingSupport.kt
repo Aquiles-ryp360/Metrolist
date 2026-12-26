@@ -68,6 +68,7 @@ internal class SilenceSkippingSupport(
     private val detector = SilenceDetectorAudioProcessor()
     private val audioPositionDiagnostics = AudioPositionDiagnostics()
     val playoutTracker = AudioPlayoutTracker()
+    val djStems = DjStemAudioProcessor { playoutTracker.inputMediaUs }
     val positionDiagnostics: Map<String, String> get() = audioPositionDiagnostics.details
     val lastOutputOffloaded: Boolean get() = audioPositionDiagnostics.lastOutputOffloaded
 
@@ -90,32 +91,34 @@ internal class SilenceSkippingSupport(
             ): AudioSink {
                 val equalizer = EqualizerAudioProcessor().also { this@SilenceSkippingSupport.equalizer = it }
                 val sink =
-                    pitchSafeAudioSink(
-                        context,
-                        enableAudioOutputPlaybackParams,
-                        playoutTracker.wrap(
-                            musicAudioProcessorChain(
-                                *listOfNotNull(splice, splice?.resampler, equalizer).toTypedArray(),
-                                *extraProcessors,
-                                detector,
-                            ),
-                        ),
-                        outputProvider = {
-                            val provider = AudioTrackAudioOutputProvider.Builder(context).build()
+                    playoutTracker.wrap(
+                        pitchSafeAudioSink(
+                            context,
+                            enableAudioOutputPlaybackParams,
                             playoutTracker.wrap(
-                                audioPositionDiagnostics.wrap(
-                                    if (splice != null) AutomixOutputProvider(provider, splice) else provider,
-                                    onOutputSignal = onOutputSignal,
-                                    onOutputEvent =
-                                        onAudioOutputEvent?.let { callback ->
-                                            { event, details ->
-                                                audioOutputDetails = details
-                                                if (event != "sample") callback(event, details)
-                                            }
-                                        },
+                                musicAudioProcessorChain(
+                                    *listOfNotNull(splice, splice?.resampler, djStems, equalizer).toTypedArray(),
+                                    *extraProcessors,
+                                    detector,
                                 ),
-                            )
-                        },
+                            ),
+                            outputProvider = {
+                                val provider = AudioTrackAudioOutputProvider.Builder(context).build()
+                                playoutTracker.wrap(
+                                    audioPositionDiagnostics.wrap(
+                                        if (splice != null) AutomixOutputProvider(provider, splice) else provider,
+                                        onOutputSignal = onOutputSignal,
+                                        onOutputEvent =
+                                            onAudioOutputEvent?.let { callback ->
+                                                { event, details ->
+                                                    audioOutputDetails = details
+                                                    if (event != "sample") callback(event, details)
+                                                }
+                                            },
+                                    ),
+                                )
+                            },
+                        ),
                     )
                 return if (splice != null) AutomixAudioSink(sink, splice) else sink
             }

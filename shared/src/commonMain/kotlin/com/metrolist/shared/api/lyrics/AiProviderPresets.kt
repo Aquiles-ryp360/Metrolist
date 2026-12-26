@@ -63,6 +63,9 @@ data class AiProviderPreset(
 object AiProviderPresets {
     private const val LEGACY_CUSTOM = "Custom"
 
+    // DJ mode's model on Gemini until the user picks one. It can search the web, so a tempo is looked up, not recalled.
+    const val DEFAULT_DJ_GEMINI_MODEL = "gemini-2.5-flash"
+
     val all: List<AiProviderPreset> =
         listOf(
             AiProviderPreset(

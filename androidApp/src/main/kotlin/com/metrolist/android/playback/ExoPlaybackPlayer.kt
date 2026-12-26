@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.media.MediaPlayer
+import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
 import android.os.Build
 import android.os.Looper
@@ -68,6 +70,8 @@ import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.model.isLive
 import com.metrolist.shared.model.isPodcast
 import com.metrolist.shared.network.OfflineModeDataSourceFactory
+import com.metrolist.shared.playback.DjStemSwap
+import com.metrolist.shared.playback.DjTimedMix
 import com.metrolist.shared.playback.MusicQueue
 import com.metrolist.shared.playback.MusicQueueSnapshot
 import com.metrolist.shared.playback.PlaybackFailure
@@ -99,6 +103,7 @@ import com.metrolist.shared.playback.playbackCrossfadeProgress
 import com.metrolist.shared.playback.playbackFailureCategoryFromSabr
 import com.metrolist.shared.playback.playbackOutputGain
 import com.metrolist.shared.playback.songsShareAlbum
+import com.metrolist.shared.playback.voiceoverDuckGain
 import com.metrolist.shared.settings.MixedPlaylists
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.state.GlobalYouTube
@@ -126,6 +131,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
@@ -147,6 +153,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
@@ -155,7 +162,10 @@ import java.io.IOException
 import java.util.WeakHashMap
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.coroutines.resume
 import kotlin.math.abs
+import kotlin.math.pow
+import kotlin.math.roundToInt
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -169,6 +179,14 @@ private const val MAX_SWITCH_RETARGETS = 3
 private const val STATE_UPDATE_INTERVAL_MS = 100L
 private const val FADE_OUT_UPDATE_INTERVAL_MS = 20L
 private const val FADE_OUT_STALL_TIMEOUT_MS = 1_000L
+
+// How the music makes room for the announcer: down, a moment of quiet, the line, and up again. A hard
+// cap keeps a stuck line from ducking the music forever.
+private const val DJ_VOICE_FADE_IN_MS = 900L
+private const val DJ_VOICE_PAUSE_MS = 150L
+private const val DJ_VOICE_FADE_OUT_MS = 1_200L
+private const val DJ_VOICE_FADE_STEP_MS = 30L
+private const val DJ_VOICE_MAX_MS = 60_000L
 
 internal fun queuePlaybackSongToRetry(
     selectedSong: SongItem?,
@@ -439,6 +457,7 @@ class ExoPlaybackPlayer(
     private var automixHandoffMs = C.TIME_UNSET
     private var automixTransition: AutomixTransition? = null
     private var automixOutgoingKey: Long? = null
+    private val djTransitionProcessors = WeakHashMap<ExoPlayer, DjTransitionAudioProcessor>()
     private val audioTrackConfigurations = WeakHashMap<ExoPlayer, AudioTrackConfig>()
     private val playerInstanceIds = WeakHashMap<Player, Long>()
     private val pendingVolumeLogs = mutableMapOf<Player, Job>()
@@ -476,12 +495,14 @@ class ExoPlaybackPlayer(
         val normalization =
             NormalizationAudioProcessor { if (splice.mixing) it.normalizationGain() else it.normalizationGain().coerceAtLeast(1f) }
         splice = AutomixSpliceAudioProcessor(normalization).apply { mixing = isMixQueue() }
+        val djTransition = DjTransitionAudioProcessor()
         lateinit var createdPlayer: ExoPlayer
         var routeObserved = false
         val silence =
             SilenceSkippingSupport(
                 context,
                 normalization,
+                djTransition,
                 splice = splice,
                 onAudioOutputEvent = { event, details ->
                     scope.launch {
@@ -530,6 +551,7 @@ class ExoPlaybackPlayer(
                     }
                 normalizationProcessors[this] = normalization
                 spliceProcessors[this] = splice
+                djTransitionProcessors[this] = djTransition
                 silenceSupport[this] = silence
                 silence.attach(this)
                 val player = this
@@ -826,6 +848,11 @@ class ExoPlaybackPlayer(
     private var sleepTimerGain = 1f
     private var transitionGain = 1f
     private var nextTransitionGain = 0f
+
+    // Music is ducked under this factor while the announcer speaks. It composes with the
+    // crossfade and every other gain because it multiplies the final output, so the fade loop cannot overwrite
+    // it: each volume update reapplies it. 1f is no ducking.
+    private var djVoiceDuckGain = 1f
 
     private val _currentSong = MutableStateFlow<SongItem?>(null)
     private val _isPlaying = MutableStateFlow(false)
@@ -1210,7 +1237,17 @@ class ExoPlaybackPlayer(
                     _playbackSpeed,
                 ) { playing, wantsPlayback, state, visible, speed ->
                     Triple(shouldSamplePlaybackProgress(playing, wantsPlayback, state), visible, speed)
-                }.combine(snapshotFlow { Settings.shared.crossfadeEnabled to Settings.shared.crossfadeDuration }) { playback, crossfade ->
+                }.combine(
+                    snapshotFlow {
+                        // The DJ blend has its own switch and length. Without them here, background polling every 5 s
+                        // started the blend up to 5 s late and cut it short.
+                        if (Settings.shared.djModeEnabled) {
+                            true to Settings.shared.djBlendDuration
+                        } else {
+                            Settings.shared.crossfadeEnabled to Settings.shared.crossfadeDuration
+                        }
+                    },
+                ) { playback, crossfade ->
                     playback to crossfade
                 }.combine(sleepingForOffloadState) { state, sleeping ->
                     state to sleeping
@@ -1478,6 +1515,97 @@ class ExoPlaybackPlayer(
         return if (uri.scheme == "file") uri.path?.let { File(it).canRead() } == true else PlaybackNetworkStateStore.current.connected
     }
 
+    override suspend fun speakVoiceover(
+        path: String,
+        gainDb: suspend () -> Float,
+    ): Boolean {
+        val mediaPlayer = MediaPlayer()
+        val prepared = runCatching { prepareVoice(mediaPlayer, path) }.getOrDefault(false)
+        if (!prepared) {
+            runCatching { mediaPlayer.release() }
+            return false
+        }
+        val completion = CompletableDeferred<Boolean>()
+        mediaPlayer.setOnCompletionListener { if (!completion.isCompleted) completion.complete(true) }
+        mediaPlayer.setOnErrorListener { _, _, _ ->
+            if (!completion.isCompleted) completion.complete(false)
+            true
+        }
+        var enhancer: LoudnessEnhancer? = null
+        return try {
+            coroutineScope {
+                val gain = async { gainDb() }
+                // The music is out of the way before the first word, which then sounds at its full level.
+                fadeMusicUnderVoice(DJ_VOICE_FADE_IN_MS) { voiceoverDuckGain(it) }
+                enhancer = setVoiceGain(mediaPlayer, gain.await())
+                delay(DJ_VOICE_PAUSE_MS)
+            }
+            withContext(Dispatchers.Main) { mediaPlayer.start() }
+            withTimeoutOrNull(DJ_VOICE_MAX_MS) { completion.await() } ?: false
+        } finally {
+            // Smooth exit, and restore even if cancelled so the music never stays ducked.
+            withContext(NonCancellable) {
+                fadeMusicUnderVoice(DJ_VOICE_FADE_OUT_MS) { voiceoverDuckGain(1f - it) }
+            }
+            runCatching { enhancer?.release() }
+            runCatching { mediaPlayer.release() }
+        }
+    }
+
+    private suspend fun fadeMusicUnderVoice(
+        durationMs: Long,
+        gainAt: (Float) -> Float,
+    ) {
+        val steps = (durationMs / DJ_VOICE_FADE_STEP_MS).toInt()
+        for (i in 1..steps) {
+            withContext(Dispatchers.Main) {
+                djVoiceDuckGain = gainAt(i.toFloat() / steps)
+                applyPlaybackGains()
+            }
+            delay(DJ_VOICE_FADE_STEP_MS)
+        }
+    }
+
+    // A player can only turn itself down. Turning up takes an effect, which also keeps the peaks from clipping.
+    private suspend fun setVoiceGain(
+        mediaPlayer: MediaPlayer,
+        gainDb: Float,
+    ): LoudnessEnhancer? =
+        withContext(Dispatchers.Main) {
+            if (gainDb <= 0f) {
+                val level = 10f.pow(gainDb / 20f)
+                mediaPlayer.setVolume(level, level)
+                null
+            } else {
+                runCatching {
+                    LoudnessEnhancer(mediaPlayer.audioSessionId).apply {
+                        setTargetGain((gainDb * 100f).roundToInt())
+                        enabled = true
+                    }
+                }.getOrNull()
+            }
+        }
+
+    // Prepares the announcer MP3 and suspends until it is ready to play, mixed over the music.
+    private suspend fun prepareVoice(
+        mediaPlayer: MediaPlayer,
+        path: String,
+    ): Boolean =
+        suspendCancellableCoroutine { cont ->
+            mediaPlayer.setOnPreparedListener { if (cont.isActive) cont.resume(true) }
+            mediaPlayer.setOnErrorListener { _, _, _ ->
+                if (cont.isActive) cont.resume(false)
+                true
+            }
+            cont.invokeOnCancellation { runCatching { mediaPlayer.stop() } }
+            try {
+                mediaPlayer.setDataSource(path)
+                mediaPlayer.prepareAsync()
+            } catch (_: Throwable) {
+                if (cont.isActive) cont.resume(false)
+            }
+        }
+
     override fun applyAudioPreferences() {
         val splice = spliceProcessors[exo]
         val mixing = isMixQueue()
@@ -1560,6 +1688,119 @@ class ExoPlaybackPlayer(
         speed: Float,
         pitch: Float,
     ) = applyTempoPitch(speed, pitch)
+
+    override fun setNextPlaybackBeatmatch(speed: Float) {
+        if (!speed.isFinite() || speed !in 0.5f..2f) return
+        synchronized(tempoPitchLock) {
+            val next = nextPlayer ?: return
+            setPlaybackParameters(next, PlaybackParameters(speed, _playbackPitch.value))
+        }
+    }
+
+    override fun setCurrentPlaybackBeatmatchTransient(speed: Float) {
+        if (!speed.isFinite() || speed !in 0.5f..2f) return
+        synchronized(tempoPitchLock) {
+            setPlaybackParameters(exo, PlaybackParameters(speed, _playbackPitch.value))
+        }
+    }
+
+    override fun setDjTransitionOutgoing(
+        lowShelfGainDb: Float,
+        highPassCutoffHz: Float,
+    ) {
+        djTransitionProcessors[exo]?.apply {
+            this.lowShelfGainDb = lowShelfGainDb
+            this.highPassCutoffHz = highPassCutoffHz
+        }
+    }
+
+    override fun setDjTransitionIncoming(lowShelfGainDb: Float) {
+        val next = nextPlayer ?: return
+        djTransitionProcessors[next]?.lowShelfGainDb = lowShelfGainDb
+    }
+
+    override fun setDjTimedMix(mix: DjTimedMix?): Boolean {
+        if (mix == null) stopDjStems()
+        val next = nextPlayer ?: return false
+        val outgoing = silenceSupport.getValue(exo).playoutTracker
+        val incoming = silenceSupport.getValue(next).playoutTracker
+        val clock = outgoing.pcmOutput
+        if (mix == null || clock == null || incoming.pcmOutput == null) {
+            outgoing.fade = null
+            incoming.fade = null
+            transitionGain = 1f
+            nextTransitionGain = 0f
+            applyPlaybackGains()
+            return false
+        }
+        outgoing.fade = deckFade(mix, outgoing, clock, exo, incoming = false)
+        incoming.fade = deckFade(mix, incoming, clock, next, incoming = true)
+        // The decks carry the levels in the samples, so both players stay open for the whole mix.
+        if (transitionGain != 1f || nextTransitionGain != 1f) {
+            transitionGain = 1f
+            nextTransitionGain = 1f
+            applyPlaybackGains()
+        }
+        return true
+    }
+
+    private fun deckFade(
+        mix: DjTimedMix,
+        tracker: AudioPlayoutTracker,
+        outgoing: AudioPlayoutTracker.OutputProgress,
+        player: ExoPlayer,
+        incoming: Boolean,
+    ) = PcmCrossfade.Fade(
+        incoming = incoming,
+        progress = 0f,
+        durationMs = 1L,
+        speed = 1f,
+        outgoing = outgoing,
+        deck = PcmCrossfade.Deck(mix, tracker.mediaClockOffsetUs(player.currentPosition * 1_000L)),
+    )
+
+    override fun playDjOutgoingStem(swap: DjStemSwap): Boolean {
+        val support = silenceSupport.getValue(exo)
+        val offsetUs = support.playoutTracker.mediaClockOffsetUs(exo.currentPosition * 1_000L)
+        if (!support.djStems.accepts(swap.stem) || !support.djStems.isAhead(swap, offsetUs)) return false
+        support.djStems.play(swap, offsetUs)
+        return true
+    }
+
+    override fun playDjIncomingStem(swap: DjStemSwap): Boolean {
+        val next = nextPlayer ?: return false
+        val support = silenceSupport.getValue(next)
+        if (!support.djStems.accepts(swap.stem)) return false
+        support.djStems.play(swap, support.playoutTracker.mediaClockOffsetUs(next.currentPosition * 1_000L))
+        return true
+    }
+
+    private fun stopDjStems() {
+        silenceSupport.values.forEach { it.djStems.stop() }
+    }
+
+    override fun seekNextPlayback(positionMs: Long) {
+        val next = nextPlayer ?: return
+        if (nextStarted) return
+        nextAudioSource?.updatePlaybackPosition(positionMs)
+        nextVideoSource?.updatePlaybackPosition(positionMs)
+        recordSeek(next, positionMs, PlaybackSeekSource("replacement", mapOf("reason" to "dj_mix")), nextResource?.videoId)
+        next.seekTo(positionMs)
+    }
+
+    override val isNextPlaybackReady: Boolean
+        get() = nextPlayer?.playbackState == Player.STATE_READY
+
+    override val isNextPlaybackSeparate: Boolean
+        get() = nextPlayer != null && nextPlaylistIndex == C.INDEX_UNSET
+
+    override fun clearDjTransition() {
+        stopDjStems()
+        djTransitionProcessors.values.forEach { processor ->
+            processor.lowShelfGainDb = 0f
+            processor.highPassCutoffHz = 0f
+        }
+    }
 
     override fun setQueue(
         songs: List<SongItem>,
@@ -2087,13 +2328,15 @@ class ExoPlaybackPlayer(
             val mixing = isMixQueue()
             if (spliceProcessors[exo]?.mixing != mixing) applyAudioPreferences()
             val mixPair = mixing && queue.peekNext()?.let { isMixingPair(currentSong.value, it) } == true
+            // DJ mode overlaps two players, so it cannot use the playlist path either, whatever the crossfade setting.
+            val blends = Settings.shared.crossfadeEnabled || Settings.shared.djModeEnabled
             val gapless =
                 startPaused && positionMs == 0L && !resource.hasVideo && !resource.isLive &&
                     currentResource?.hasVideo == false && currentResource?.isLive == false &&
                     // The next song cannot join a player whose renderers were chosen for the other mode.
                     spliceProcessors[exo]?.mixing == mixing &&
                     (
-                        !Settings.shared.crossfadeEnabled || mixPair ||
+                        !blends || mixPair ||
                             (Settings.shared.crossfadeGapless && songsShareAlbum(queue.currentSong(), queue.peekNext()))
                     )
             if (mixSource != null || gapless) {
@@ -2440,8 +2683,10 @@ class ExoPlaybackPlayer(
                     skipSilence = Settings.shared.skipSilence,
                     speed = parameters.speed,
                     pitch = parameters.pitch,
-                    // Offload bypasses the splice, which a mixed playlist's queue needs.
-                    crossfade = Settings.shared.crossfadeEnabled || spliceProcessors[player]?.mixing == true,
+                    // Offload bypasses the splice, which a mixed playlist's queue needs, and the DJ mode filters.
+                    crossfade =
+                        Settings.shared.crossfadeEnabled || Settings.shared.djModeEnabled ||
+                            spliceProcessors[player]?.mixing == true,
                     meterActive = AudioSpectrumMeter.hasConsumers.value,
                     audioResourceAvailable = resource != null,
                     outputFailed = offloadFailed,
@@ -2532,7 +2777,7 @@ class ExoPlaybackPlayer(
                 sleepTimerGain,
                 if (tracker.fade == null) gain else 1f,
                 if (spliceProcessors[player]?.mixing == true) 1f else resource.normalizationGain().coerceAtMost(1f),
-            )
+            ) * djVoiceDuckGain
         if (player === exo || (player === nextPlayer && nextStarted)) tracker.waitingForStart = false
     }
 

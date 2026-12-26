@@ -12,6 +12,7 @@ import com.metrolist.shared.playback.PlaybackFailureCategory
 import com.metrolist.shared.playback.PlaybackFailureClassifier
 import com.metrolist.shared.playback.automix.AUTOMIX_ARM_LEAD_MS
 import com.metrolist.shared.playback.automix.AutomixTransition
+import com.metrolist.shared.playback.ffmpeg.AudioDecoder
 import com.metrolist.shared.playback.ffmpeg.AudioOutputFormat
 import com.metrolist.shared.playback.ffmpeg.AudioPlayer
 import com.metrolist.shared.playback.ffmpeg.AudioPlayerFailureSource
@@ -77,6 +78,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
+import kotlin.math.pow
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeSource
 
@@ -277,6 +279,10 @@ class MusicPlayer(
     private var nextPlaybackInstanceId = 0L
     private var currentVolume = 1f
     private var sleepTimerGain = 1f
+
+    // A global duck multiplier applied while the announcer speaks, so the music dips
+    // under the voice and returns to the user's level afterwards without touching the visible volume.
+    private var voiceDuckGain = 1f
     private var transitionGain = 1f
     private var nextTransitionGain = 0f
 
@@ -1596,6 +1602,80 @@ class MusicPlayer(
         }
     }
 
+    // Duck the music to [fraction] of its level (1f = no duck) while the announcer talks.
+    private fun setVoiceDuck(fraction: Float) {
+        synchronized(playerLock) {
+            voiceDuckGain = fraction.coerceIn(0f, 1f)
+            applyPlaybackGains()
+        }
+    }
+
+    /**
+     * Play the announcer clip at [filePath] on its own player (mixed into the output
+     * alongside the music). The music ducks to [duckTo] of its level and the voice is boosted to [voiceGain],
+     * so the voice sits clearly on top while the music keeps playing underneath. [volumeDb] is added to that boost.
+     * Suspends until the clip finishes (bounded). Returns true when it played. Does not touch the queue.
+     */
+    suspend fun speakVoiceover(
+        filePath: String,
+        duckTo: Float = 0.12f,
+        voiceGain: Float = 1.3f,
+        volumeDb: Float = 0f,
+    ): Boolean =
+        withContext(Dispatchers.IO) {
+            val voice = AudioPlayer()
+            val prepared = runCatching { voice.prepareFile(filePath, startPaused = true) }.getOrDefault(false)
+            if (!prepared) {
+                runCatching { voice.close() }
+                return@withContext false
+            }
+            try {
+                // Smooth entrance: fade the music down to the duck level and the voice up together, so the
+                // announcer eases in instead of popping over the music. The DJ controls how gentle this is.
+                voice.setNormalizationGain(voiceGain * 10f.pow(volumeDb / 20f))
+                voice.setVolume(0f)
+                voice.resume()
+                val rampSteps = 14
+                for (i in 1..rampSteps) {
+                    val t = i.toFloat() / rampSteps
+                    setVoiceDuck(1f - (1f - duckTo) * t)
+                    voice.setVolume(t)
+                    delay(VOICE_FADE_IN_MS / rampSteps)
+                }
+                val deadline = System.currentTimeMillis() + 60_000L
+                while (voice.isPlaying() && System.currentTimeMillis() < deadline) {
+                    delay(80)
+                }
+                // Smooth exit: ease the music back up to full once the voice has finished.
+                for (i in 1..rampSteps) {
+                    val t = i.toFloat() / rampSteps
+                    setVoiceDuck(duckTo + (1f - duckTo) * t)
+                    delay(VOICE_FADE_OUT_MS / rampSteps)
+                }
+                true
+            } catch (_: Throwable) {
+                false
+            } finally {
+                runCatching { voice.close() }
+                setVoiceDuck(1f)
+            }
+        }
+
+    /** DJ bass swap: low-shelf gain (dB) for the outgoing (current) player. */
+    fun setTransitionLowGain(db: Float) {
+        synchronized(playerLock) { audioPlayer.setTransitionLowShelfDb(db.toDouble()) }
+    }
+
+    /** DJ bass swap: low-shelf gain (dB) for the incoming (next) player. */
+    fun setNextLowGain(db: Float) {
+        synchronized(playerLock) { nextPlayer?.setTransitionLowShelfDb(db.toDouble()) }
+    }
+
+    /** DJ "filter out": high-pass cutoff (Hz) for the outgoing (current) player. */
+    fun setTransitionHighPass(hz: Float) {
+        synchronized(playerLock) { audioPlayer.setTransitionHighPassHz(hz.toDouble()) }
+    }
+
     fun setSleepTimerGain(gain: Float) {
         synchronized(playerLock) {
             sleepTimerGain = gain.coerceIn(0f, 1f)
@@ -1617,7 +1697,7 @@ class MusicPlayer(
     ): Float =
         playbackOutputGain(
             currentVolume,
-            sleepTimerGain,
+            sleepTimerGain * voiceDuckGain,
             transition,
             normalization.coerceAtMost(1f),
         )
@@ -1676,6 +1756,24 @@ class MusicPlayer(
             sampleChanges.trySend(Unit)
         }
     }
+
+    /** Playback speed for ONLY the incoming (next) player; leaves the user setting untouched. */
+    fun setNextPlaybackSpeed(speed: Float) {
+        if (!speed.isFinite() || speed !in 0.5f..2f) return
+        synchronized(playerLock) { nextPlayer?.setPlaybackSpeed(speed) }
+    }
+
+    /** DJ beatmatch glide: transient speed for the current player while easing back, without changing the user setting. */
+    fun setCurrentPlaybackSpeedTransient(speed: Float) {
+        if (!speed.isFinite() || speed !in 0.5f..2f) return
+        synchronized(playerLock) {
+            audioPlayer.setPlaybackSpeed(speed)
+            sampleChanges.trySend(Unit)
+        }
+    }
+
+    /** The user-configured playback speed (the glide target after a beatmatched transition). */
+    fun userPlaybackSpeed(): Float = _playbackSpeed.value
 
     fun setQueue(
         songs: List<SongItem>,
@@ -2790,10 +2888,11 @@ class MusicPlayer(
         } ?: prepareFile(resource.url, resource.headers, startPaused, outputFormat)
     }
 
+    // The DJ probes call this without a song or owner: they read a window once and need no URL renewal.
     private fun PlaybackResource.httpRangeInputStream(
-        song: SongItem?,
-        owner: AudioPlayer,
-        recoveryState: RecoveryState,
+        song: SongItem? = null,
+        owner: AudioPlayer? = null,
+        recoveryState: RecoveryState? = null,
     ): HttpRangeInputStream? {
         if (!url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true)) return null
         val mediaSize = contentLengthBytes?.takeIf { it > 0L } ?: return null
@@ -2813,8 +2912,10 @@ class MusicPlayer(
             prefetchAhead = true,
             cacheCapture = playbackCacheCapture(this),
             renewUrl =
-                song?.let { song ->
+                if (song != null && owner != null && recoveryState != null) {
                     directStreamRenewal?.let { renew -> directUrlRenewal(this, song, owner, mediaSize, recoveryState, renew) }
+                } else {
+                    null
                 },
         )
     }
@@ -3013,6 +3114,116 @@ class MusicPlayer(
             ?.toInt()
             ?: 1
 
+    /**
+     * DJ mode "ending eye": decodes the final [windowMs] of [resource] off the playback path
+     * and classifies how the track ends, so the blend length can match an outro or a cold stop.
+     * Reuses the same stream construction as playback. Returns null on any failure, so the caller
+     * falls back to the configured blend length.
+     */
+    private fun openProbeDecoder(resource: PlaybackResource): Pair<AudioDecoder, java.io.InputStream?>? {
+        val sabr = resource.sabrInputStream()
+        val direct = if (sabr == null) resource.httpRangeInputStream() else null
+        val input = sabr ?: direct
+        return try {
+            val decoder =
+                when {
+                    sabr != null -> AudioDecoder(sabr, resource.maximumSabrInputSize())
+                    direct != null -> AudioDecoder(direct, resource.maximumDirectInputSize())
+                    else -> AudioDecoder(resource.url, resource.headers)
+                }
+            decoder to input
+        } catch (_: Throwable) {
+            runCatching { input?.close() }
+            null
+        }
+    }
+
+    /**
+     * Decodes a [windowMs] window of [resource] starting near [startMs] and
+     * estimates its tempo. Detection only; it does not change playback. Returns null on failure
+     * or when no steady beat is found.
+     */
+    suspend fun analyzeTempo(
+        resource: PlaybackResource,
+        startMs: Long,
+        windowMs: Long,
+    ): TempoEstimate? =
+        withContext(Dispatchers.IO) {
+            val opened = openProbeDecoder(resource) ?: return@withContext null
+            val (decoder, input) = opened
+            try {
+                estimateTempo(AudioDecoderPcmProbe(decoder), startMs, windowMs)
+            } catch (_: Throwable) {
+                null
+            } finally {
+                runCatching { decoder.close() }
+                runCatching { input?.close() }
+            }
+        }
+
+    /**
+     * Decodes a [windowMs] window of [resource] starting near [startMs] and
+     * estimates its musical key from the chromagram. Detection only; it does not change playback.
+     * Returns null on failure or when no clear key is found.
+     */
+    suspend fun analyzeKey(
+        resource: PlaybackResource,
+        startMs: Long,
+        windowMs: Long,
+    ): KeyEstimate? =
+        withContext(Dispatchers.IO) {
+            val opened = openProbeDecoder(resource) ?: return@withContext null
+            val (decoder, input) = opened
+            try {
+                estimateKey(AudioDecoderPcmProbe(decoder), startMs, windowMs)
+            } catch (_: Throwable) {
+                null
+            } finally {
+                runCatching { decoder.close() }
+                runCatching { input?.close() }
+            }
+        }
+
+    suspend fun analyzeEnding(
+        resource: PlaybackResource,
+        windowMs: Long,
+        maxBlendMs: Long,
+    ): DjEndingSuggestion? =
+        withContext(Dispatchers.IO) {
+            val opened = openProbeDecoder(resource) ?: return@withContext null
+            val (decoder, input) = opened
+            try {
+                estimateEnding(AudioDecoderPcmProbe(decoder), windowMs, maxBlendMs)
+            } catch (_: Throwable) {
+                null
+            } finally {
+                runCatching { decoder.close() }
+                runCatching { input?.close() }
+            }
+        }
+
+    /**
+     * Estimates how long the intro of [resource] is — the quiet percussive build
+     * before the main body/drop — by reading an RMS envelope of its opening [windowMs]. Returns the
+     * intro-end position in ms, or null when the track opens straight into its body. Detection only.
+     */
+    suspend fun analyzeIntroEnd(
+        resource: PlaybackResource,
+        windowMs: Long,
+    ): Long? =
+        withContext(Dispatchers.IO) {
+            val opened = openProbeDecoder(resource) ?: return@withContext null
+            val (decoder, input) = opened
+            try {
+                estimateIntroEnd(AudioDecoderPcmProbe(decoder), windowMs)
+            } catch (_: Throwable) {
+                null
+            } finally {
+                runCatching { decoder.close() }
+                runCatching { input?.close() }
+            }
+        }
+
     private data class RecoveryReportingFloor(
         val playbackInstanceId: Long,
         val resumePositionMs: Long,
@@ -3054,6 +3265,9 @@ class MusicPlayer(
     }
 
     companion object {
+        // How gently the music ducks under the announcer and comes back after.
+        private const val VOICE_FADE_IN_MS = 500L
+        private const val VOICE_FADE_OUT_MS = 700L
         private const val STALL_INDICATOR_MS = 1_000L
         private const val FADE_OUT_FRAME_MS = 16L
         private const val FADE_OUT_STALL_TIMEOUT_MS = 1_000L

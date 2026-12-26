@@ -7,6 +7,7 @@ package com.metrolist.android.di
 
 import coil3.ImageLoader
 import coil3.imageLoader
+import com.metrolist.android.playback.AndroidDjVoiceAnnouncer
 import com.metrolist.android.playback.AudioCacheManager
 import com.metrolist.android.playback.ExoPlaybackBenchmarkPlayer
 import com.metrolist.android.playback.PlayerConnection
@@ -22,10 +23,14 @@ import com.metrolist.innertubex.extraction.YtConfigParserImpl
 import com.metrolist.innertubex.extraction.strategy.ContentAwareFallbackStrategy
 import com.metrolist.shared.api.YouTubeRepository
 import com.metrolist.shared.api.musicvideo.MusicVideoResolver
+import com.metrolist.shared.api.stems.DjStemClient
+import com.metrolist.shared.api.stems.DjStemServer
+import com.metrolist.shared.api.voice.DjVoiceAnnouncer
 import com.metrolist.shared.db.MusicDatabase
 import com.metrolist.shared.db.daos.DatabaseDao
 import com.metrolist.shared.db.entities.toSongItem
 import com.metrolist.shared.db.getAndroidDatabaseBuilder
+import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.youtube.benchmark.PlaybackBenchmarkEnvironment
 import com.metrolist.shared.youtube.benchmark.PlaybackBenchmarkRunner
 import com.metrolist.shared.youtube.logging.MetrolistInnerTubeLogger
@@ -78,6 +83,19 @@ fun appModule(beforeDatabaseOpen: () -> Unit) =
         single<ImageLoader> {
             androidContext().imageLoader
         }
+
+        single<DjVoiceAnnouncer> {
+            AndroidDjVoiceAnnouncer(context = androidContext())
+        }
+
+        single<DjStemClient> {
+            DjStemClient(
+                address = { Settings.shared.djStemsServerUrl },
+                key = { Settings.shared.djStemsServerKey },
+            )
+        }
+
+        single<DjStemServer> { get<DjStemClient>() }
 
         single<PlayerConnection> {
             PlayerConnection(

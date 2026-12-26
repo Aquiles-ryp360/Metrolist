@@ -158,6 +158,19 @@ class AudioRenderer internal constructor(
     private var closed = false
     private var tempoProcessor: AudioTempoProcessor? = null
     private val equalizer = ParametricEqualizer(sampleRate, channelCount)
+    private val transitionLowShelf = TransitionLowShelf(sampleRate, channelCount)
+    private val transitionHighPass = TransitionHighPass(sampleRate, channelCount)
+
+    /** DJ-mode transition bass swap: negative dB cuts the low end, 0 dB bypasses. */
+    fun setTransitionLowShelfDb(db: Double) {
+        synchronized(safeLock) { transitionLowShelf.gainDb = db }
+    }
+
+    /** DJ-mode transition "filter out": high-pass cutoff in Hz, 0 bypasses. */
+    fun setTransitionHighPassHz(hz: Double) {
+        synchronized(safeLock) { transitionHighPass.cutoffHz = hz }
+    }
+
     private val positionClock = AudioPositionClock(audioFormat.sampleRate)
     private val silenceSkipper = PcmSilenceSkipper(sampleRate, channelCount)
 
@@ -215,8 +228,9 @@ class AudioRenderer internal constructor(
                         null
                     }
                 val equalized = equalize(splice(data), boostDb)
+                val filtered = transitionHighPass.process(transitionLowShelf.process(equalized))
                 val (enabled, instant) = silenceSettings()
-                val input = silenceSkipper.process(equalized, enabled, instant, positionClock::skipSilence)
+                val input = silenceSkipper.process(filtered, enabled, instant, positionClock::skipSilence)
                 longSilenceActive = enabled && instant && silenceSkipper.isLongSilence
                 val chunks =
                     buildList {

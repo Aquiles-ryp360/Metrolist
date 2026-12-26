@@ -37,6 +37,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,12 +55,20 @@ import com.metrolist.shared.api.lyrics.AiModelInfo
 import com.metrolist.shared.api.lyrics.AiProviderGroup
 import com.metrolist.shared.api.lyrics.AiProviderPreset
 import com.metrolist.shared.api.lyrics.AiProviderPresets
+import com.metrolist.shared.api.lyrics.LyricsTranslationClient
+import com.metrolist.shared.api.lyrics.LyricsTranslationFailure
+import com.metrolist.shared.api.stems.DjStemServer
+import com.metrolist.shared.api.stems.DjStemServerStatus
+import com.metrolist.shared.api.voice.DjVoiceAnnouncer
+import com.metrolist.shared.api.voice.DjVoiceTestResult
 import com.metrolist.shared.generated.resources.*
+import com.metrolist.shared.playback.DjAiCredentials
 import com.metrolist.shared.ui.components.BasicAlertDialog
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.menu.ExpressiveSelectionMenu
 import com.metrolist.shared.ui.menu.trackPressPosition
 import com.metrolist.shared.ui.utils.DragScrollableColumn
+import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import org.koin.mp.KoinPlatform
 import kotlin.math.pow
@@ -173,6 +182,250 @@ internal fun AiProviderPicker(
     }
 }
 
+private sealed interface AiTestStatus {
+    data object Idle : AiTestStatus
+
+    data object Running : AiTestStatus
+
+    data object Ok : AiTestStatus
+
+    data object Missing : AiTestStatus
+
+    data class Failed(
+        val failure: LyricsTranslationFailure,
+    ) : AiTestStatus
+}
+
+/**
+ * A row that sends a single request to [credentials] and reports whether the model answered. It
+ * drives the same structured path the DJ brain uses, so a wrong key, an empty credit balance or a
+ * rate limit shows here instead of only failing silently during playback.
+ */
+@Composable
+internal fun AiConnectionTestRow(
+    title: String,
+    description: String?,
+    enabled: Boolean,
+    credentials: () -> DjAiCredentials?,
+) {
+    val scope = rememberCoroutineScope()
+    val client = remember { KoinPlatform.getKoin().get<LyricsTranslationClient>() }
+    var status by remember { mutableStateOf<AiTestStatus>(AiTestStatus.Idle) }
+    val running = status == AiTestStatus.Running
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 72.dp)
+                .alpha(if (enabled) 1f else 0.38f)
+                .padding(horizontal = 16.dp, vertical = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            description?.let {
+                Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            aiTestStatusText(status)?.let { (text, isError) ->
+                Text(
+                    text,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        TextButton(
+            onClick = {
+                status = AiTestStatus.Running
+                scope.launch {
+                    val resolved = credentials()
+                    status =
+                        if (resolved == null) {
+                            AiTestStatus.Missing
+                        } else {
+                            client
+                                .verifyAiModel(resolved.provider, resolved.apiKey, resolved.baseUrl, resolved.model)
+                                ?.let { AiTestStatus.Failed(it) } ?: AiTestStatus.Ok
+                        }
+                }
+            },
+            enabled = enabled && !running,
+            shapes = ButtonDefaults.shapes(),
+        ) { Text(stringResource(Res.string.dj_ai_test_run)) }
+    }
+}
+
+private enum class DjVoiceStatus { IDLE, RUNNING, OK, MISSING, NO_VOICES, SYNTH, PLAYBACK }
+
+@Composable
+internal fun DjVoiceTestRow(
+    title: String,
+    description: String?,
+    enabled: Boolean,
+) {
+    val scope = rememberCoroutineScope()
+    val announcer = remember { KoinPlatform.getKoin().getOrNull<DjVoiceAnnouncer>() }
+    val sample = stringResource(Res.string.dj_voice_test_sample)
+    var status by remember { mutableStateOf(DjVoiceStatus.IDLE) }
+    val running = status == DjVoiceStatus.RUNNING
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 72.dp)
+                .alpha(if (enabled) 1f else 0.38f)
+                .padding(horizontal = 16.dp, vertical = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            description?.let {
+                Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            djVoiceStatusText(status)?.let { (text, isError) ->
+                Text(
+                    text,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        TextButton(
+            onClick = {
+                status = DjVoiceStatus.RUNNING
+                scope.launch {
+                    status =
+                        when (announcer?.test(sample)) {
+                            DjVoiceTestResult.OK -> DjVoiceStatus.OK
+                            DjVoiceTestResult.MISSING_KEY -> DjVoiceStatus.MISSING
+                            DjVoiceTestResult.NO_VOICES -> DjVoiceStatus.NO_VOICES
+                            DjVoiceTestResult.SYNTH_FAILED -> DjVoiceStatus.SYNTH
+                            DjVoiceTestResult.PLAYBACK_FAILED, null -> DjVoiceStatus.PLAYBACK
+                        }
+                }
+            },
+            enabled = enabled && !running && announcer != null,
+            shapes = ButtonDefaults.shapes(),
+        ) { Text(stringResource(Res.string.dj_ai_test_run)) }
+    }
+}
+
+@Composable
+private fun djVoiceStatusText(status: DjVoiceStatus): Pair<String, Boolean>? =
+    when (status) {
+        DjVoiceStatus.IDLE -> null
+        DjVoiceStatus.RUNNING -> stringResource(Res.string.dj_voice_test_running) to false
+        DjVoiceStatus.OK -> stringResource(Res.string.dj_voice_test_ok) to false
+        DjVoiceStatus.MISSING -> stringResource(Res.string.dj_voice_test_missing) to true
+        DjVoiceStatus.NO_VOICES -> stringResource(Res.string.dj_voice_test_no_voices) to true
+        DjVoiceStatus.SYNTH -> stringResource(Res.string.dj_voice_test_synth) to true
+        DjVoiceStatus.PLAYBACK -> stringResource(Res.string.dj_voice_test_playback) to true
+    }
+
+@Composable
+internal fun DjStemsTestRow(
+    title: String,
+    description: String?,
+    enabled: Boolean,
+) {
+    val scope = rememberCoroutineScope()
+    val server = remember { KoinPlatform.getKoin().getOrNull<DjStemServer>() }
+    var status by remember { mutableStateOf<DjStemServerStatus?>(null) }
+    var running by remember { mutableStateOf(false) }
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 72.dp)
+                .alpha(if (enabled) 1f else 0.38f)
+                .padding(horizontal = 16.dp, vertical = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            description?.let {
+                Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            val ready = status as? DjStemServerStatus.Ready
+            val text = if (running) stringResource(Res.string.dj_ai_test_running) else status?.let { djStemsStatusText(it) }
+            text?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (running || ready != null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+                )
+            }
+        }
+        TextButton(
+            onClick = {
+                running = true
+                scope.launch {
+                    status = server?.check()
+                    running = false
+                }
+            },
+            enabled = enabled && !running && server != null,
+            shapes = ButtonDefaults.shapes(),
+        ) { Text(stringResource(Res.string.dj_ai_test_run)) }
+    }
+}
+
+@Composable
+private fun djStemsStatusText(status: DjStemServerStatus): String =
+    when (status) {
+        is DjStemServerStatus.Ready -> stringResource(Res.string.dj_stems_test_ok, status.model, status.device)
+        DjStemServerStatus.InvalidAddress -> stringResource(Res.string.dj_stems_test_address)
+        DjStemServerStatus.NeedsHttps -> stringResource(Res.string.dj_stems_test_https)
+        DjStemServerStatus.KeyRejected -> stringResource(Res.string.dj_stems_test_key)
+        DjStemServerStatus.Unreachable -> stringResource(Res.string.dj_stems_test_unreachable)
+        DjStemServerStatus.NotAStemServer -> stringResource(Res.string.dj_stems_test_other)
+    }
+
+@Composable
+private fun aiTestStatusText(status: AiTestStatus): Pair<String, Boolean>? =
+    when (status) {
+        AiTestStatus.Idle -> {
+            null
+        }
+
+        AiTestStatus.Running -> {
+            stringResource(Res.string.dj_ai_test_running) to false
+        }
+
+        AiTestStatus.Ok -> {
+            stringResource(Res.string.dj_ai_test_ok) to false
+        }
+
+        AiTestStatus.Missing -> {
+            stringResource(Res.string.dj_ai_test_missing) to true
+        }
+
+        is AiTestStatus.Failed -> {
+            stringResource(
+                when (status.failure) {
+                    LyricsTranslationFailure.AUTHENTICATION, LyricsTranslationFailure.DATA_POLICY -> Res.string.dj_ai_test_auth
+
+                    LyricsTranslationFailure.CREDIT_LIMIT -> Res.string.dj_ai_test_credits
+
+                    LyricsTranslationFailure.RATE_LIMIT,
+                    LyricsTranslationFailure.FREE_DAILY_LIMIT,
+                    LyricsTranslationFailure.FREE_MINUTE_LIMIT,
+                    LyricsTranslationFailure.MODEL_BUSY,
+                    -> Res.string.dj_ai_test_rate
+
+                    LyricsTranslationFailure.MODEL_UNAVAILABLE -> Res.string.dj_ai_test_unavailable
+
+                    LyricsTranslationFailure.NETWORK, LyricsTranslationFailure.TIMEOUT -> Res.string.dj_ai_test_network
+
+                    else -> Res.string.dj_ai_test_failed
+                },
+            ) to true
+        }
+    }
+
 private sealed interface ModelsState {
     data object Loading : ModelsState
 
@@ -194,10 +447,12 @@ internal fun AiModelPicker(
     allowBlank: Boolean,
     enabled: Boolean = true,
     freeOnly: Boolean = false,
+    premiumAllowed: Boolean = false,
+    blankLabel: String? = null,
     onSelected: (String) -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
-    val blankLabel = stringResource(Res.string.ai_model_same_as_translation)
+    val blankLabel = blankLabel ?: stringResource(Res.string.ai_model_same_as_translation)
     AiPickerRow(
         title,
         model.ifBlank { if (allowBlank) blankLabel else stringResource(Res.string.ai_provider_default) },
@@ -211,9 +466,12 @@ internal fun AiModelPicker(
     var reload by remember { mutableIntStateOf(0) }
     var showAll by remember { mutableStateOf(false) }
     val query = remember { TextFieldState() }
-    val state by produceState<ModelsState>(ModelsState.Loading, preset.id, apiKey, baseUrl, reload) {
+    val state by produceState<ModelsState>(ModelsState.Loading, preset.id, apiKey, baseUrl, reload, premiumAllowed) {
         value = ModelsState.Loading
-        value = catalog.models(preset, apiKey, baseUrl, refresh = reload > 0).fold({ ModelsState.Loaded(it) }, { ModelsState.Failed })
+        value =
+            catalog
+                .models(preset, apiKey, baseUrl, refresh = reload > 0, premiumAllowed = premiumAllowed)
+                .fold({ ModelsState.Loaded(it) }, { ModelsState.Failed })
     }
     val pick = { id: String ->
         open = false

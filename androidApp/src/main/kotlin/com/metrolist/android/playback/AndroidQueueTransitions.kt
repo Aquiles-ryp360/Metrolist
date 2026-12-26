@@ -1,16 +1,33 @@
 package com.metrolist.android.playback
 
+import android.content.Context
 import android.os.SystemClock
 import androidx.compose.runtime.snapshotFlow
 import androidx.media3.common.Player
 import com.metrolist.android.deviceconnect.AndroidDeviceConnect
 import com.metrolist.android.listentogether.AndroidListenTogetherManager
 import com.metrolist.innertubex.extraction.strategy.PlaybackClientCatalog
+import com.metrolist.shared.api.lyrics.LyricsTranslationClient
 import com.metrolist.shared.api.musicvideo.MusicVideoResolver
+import com.metrolist.shared.api.voice.DjVoice
+import com.metrolist.shared.api.voice.DjVoiceAnnouncer
 import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.model.canSwitchToAudioTrack
 import com.metrolist.shared.model.isPodcast
 import com.metrolist.shared.model.isVideoSong
+import com.metrolist.shared.playback.ACAPELLA_PREROLL_MS
+import com.metrolist.shared.playback.DJ_PREROLL_MS
+import com.metrolist.shared.playback.DjAiCredentials
+import com.metrolist.shared.playback.DjAiSetOracle
+import com.metrolist.shared.playback.DjCandidate
+import com.metrolist.shared.playback.DjEffect
+import com.metrolist.shared.playback.DjMixMode
+import com.metrolist.shared.playback.DjMixOptions
+import com.metrolist.shared.playback.DjMixPlan
+import com.metrolist.shared.playback.DjNarration
+import com.metrolist.shared.playback.DjTimedMix
+import com.metrolist.shared.playback.DjTrackAnalysis
+import com.metrolist.shared.playback.DjTrackHands
 import com.metrolist.shared.playback.MixingPair
 import com.metrolist.shared.playback.MixingTransitionChanges
 import com.metrolist.shared.playback.PLAYBACK_FORWARD_PRE_CACHE_COUNT
@@ -18,20 +35,35 @@ import com.metrolist.shared.playback.PLAYBACK_PRE_CACHE_DELAY_MS
 import com.metrolist.shared.playback.PlaybackCrossfadeController
 import com.metrolist.shared.playback.PlaybackCrossfadeSkip
 import com.metrolist.shared.playback.SleepTimerController
+import com.metrolist.shared.playback.TempoEstimate
+import com.metrolist.shared.playback.analyzeDjTrack
 import com.metrolist.shared.playback.audioQualityOf
 import com.metrolist.shared.playback.automix.AUTOMIX_ARM_LEAD_MS
 import com.metrolist.shared.playback.automix.Automix
 import com.metrolist.shared.playback.automix.AutomixTransition
+import com.metrolist.shared.playback.beatAlignDelayMs
+import com.metrolist.shared.playback.beatmatchSpeed
+import com.metrolist.shared.playback.camelotCompatible
+import com.metrolist.shared.playback.djBassSwapGainsDb
+import com.metrolist.shared.playback.djMixOptions
+import com.metrolist.shared.playback.djOutgoingHighPassHz
+import com.metrolist.shared.playback.djSyncNudge
 import com.metrolist.shared.playback.ffmpeg.DirectPlaybackCache
+import com.metrolist.shared.playback.incomingSwap
 import com.metrolist.shared.playback.isMixingTransition
+import com.metrolist.shared.playback.layeredBlend
+import com.metrolist.shared.playback.mixCompatibility
 import com.metrolist.shared.playback.normalizationGain
+import com.metrolist.shared.playback.outgoingSwap
 import com.metrolist.shared.playback.playbackCrossfadeDurationMs
 import com.metrolist.shared.playback.playbackCrossfadeGains
 import com.metrolist.shared.playback.playbackCrossfadeProgress
 import com.metrolist.shared.playback.songsShareAlbum
+import com.metrolist.shared.repository.LyricsRepository
 import com.metrolist.shared.settings.BlockedContent
 import com.metrolist.shared.settings.MixedPlaylists
 import com.metrolist.shared.settings.Settings
+import com.metrolist.shared.state.GlobalYouTube
 import com.metrolist.shared.state.SongMetadataState
 import com.metrolist.shared.youtube.playback.PlaybackNetworkStateStore
 import com.metrolist.shared.youtube.playback.PlaybackResource
@@ -42,6 +74,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -52,9 +85,19 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.koin.core.context.GlobalContext
 import timber.log.Timber
 import java.io.File
+import java.time.LocalDateTime
+import java.time.format.TextStyle
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToLong
+import kotlin.random.Random
 import kotlin.time.Duration.Companion.milliseconds
 
 // The coordinator and ExoPlayer must agree on when to use the playlist path instead of ordinary crossfade.
@@ -69,6 +112,7 @@ internal fun AndroidPlaybackPlayer.isMixingPair(
 internal fun AndroidPlaybackPlayer.isMixing(song: SongItem): Boolean = isMixingPair(song, song)
 
 internal class AndroidQueueTransitions(
+    private val context: Context,
     private val player: AndroidPlaybackPlayer,
     private val scope: CoroutineScope,
     private val audioCacheManager: AudioCacheManager,
@@ -92,6 +136,77 @@ internal class AndroidQueueTransitions(
         private const val AUTOMIX_TAG = "Automix"
         private const val NEXT_TRACK_PRELOAD_MAX_ATTEMPTS = 3
         private const val NEXT_TRACK_PRELOAD_RETRY_DELAY_MS = 5_000L
+
+        // A steady beat must be found in both tracks before the incoming is sped up or
+        // slowed to match; the window is read near the outgoing end and the incoming start.
+        private const val DJ_BEAT_CONFIDENCE = 0.5f
+        private const val DJ_ANALYSIS_WINDOW_MS = 45_000L
+        private const val DJ_ANALYSIS_CACHE_MAX = 48
+
+        // Each step restarts the time stretch, so there are only as many as it takes for none to be noticed.
+        private const val DJ_GLIDE_TOTAL_MS = 3_000L
+        private const val DJ_GLIDE_STEPS = 10
+
+        // Timed mixes (drop, mashup): how long before the muted run-up the next track is moved to its place, how far it
+        // may be from the beat when it becomes audible, and how long its output takes to play what was already queued.
+        private const val DJ_MIX_SETUP_MS = 6_000.0
+        private const val DJ_MIX_READY_TIMEOUT_MS = 5_000L
+        private const val DJ_MIX_RENDER_TIMEOUT_MS = 1_500L
+        private const val DJ_MAX_FLAM_MS = 30.0
+        private const val DJ_OUTPUT_SETTLE_MS = 600L
+        private const val DJ_SYNC_SAMPLES = 15
+        private const val DJ_MAX_START_LATENCY_MS = 900.0
+
+        // An acapella: how long before its first word the voice must be in place, how far off the beat it may be, and the
+        // shortest phrase worth waiting for the server for.
+        private const val DJ_STEM_LEAD_MS = 1_200.0
+        private const val DJ_MAX_VOICE_ERROR_MS = 60.0
+        private const val DJ_MIN_PHRASE_MS = 9_000.0
+        private const val ACAPELLA_LEAD_MS = ACAPELLA_PREROLL_MS + DJ_MIX_SETUP_MS + 1_000.0
+
+        // Who picks a timed mix: the AI, or without its answer a one-in-three chance on pairs that surely fit. Never two
+        // transitions in a row, so they stay a surprise.
+        private const val DJ_SURPRISE_CHANCE = 1f / 3
+        private const val DJ_RECENT_MODES_MAX = 6
+        private const val DJ_AI_PLAN_TIMEOUT_MS = 30_000L
+
+        // How long the transition will wait for the preload-time phase measurement before giving up on the
+        // beatmatch and downbeat alignment, so a slow probe never stalls the blend.
+        private const val DJ_ALIGN_WAIT_TIMEOUT_MS = 1_500L
+
+        // How many upcoming tracks the brain may consider, how many of them
+        // it may decode to measure a real BPM per transition, and how close two
+        // tempos must fold to count as a beatmatchable pair worth reordering the queue for.
+        private const val DJ_NEXT_CANDIDATE_WINDOW = 8
+        private const val DJ_NEXT_ANALYZE_MAX = 2
+        private const val DJ_TEMPO_MIX_TOLERANCE = 0.06f
+
+        // The brain may end the outgoing track before its natural end, like a real DJ
+        // dropping the next tune on a phrase. Never cut before this much has played, so the intro is kept.
+        private const val DJ_MIN_CUT_POSITION_MS = 45_000L
+
+        // How many recent lines and titles the announcer gets, to vary its wording and
+        // match the set's vibe.
+        private const val DJ_RECENT_LINES_MAX = 6
+        private const val DJ_RECENT_TITLES_MAX = 8
+        private const val DJ_RECENT_VOICES_MAX = 4
+
+        // After this many transitions in a row without a line, the next one is forced to speak,
+        // so the voice comes back at least every (DJ_MAX_SILENT_TRANSITIONS + 1) tracks.
+        private const val DJ_MAX_SILENT_TRANSITIONS = 2
+
+        // How much of the incoming song's lyrics to hand the announcer as theme context,
+        // and the pattern that strips LRC timing/metadata tags like [00:12.34] or [ar:...] to plain words.
+        private const val DJ_LYRICS_EXCERPT_LINES = 6
+        private const val DJ_LYRICS_EXCERPT_CHARS = 320
+        private val DJ_LRC_TAG = Regex("\\[[^\\]]*]")
+
+        // DJ bass swap / filter-out strength on Android. The headphone/earbud output here benefits from a
+        // deeper low-shelf cut and a higher, earlier high-pass sweep than the desktop defaults, so the bass
+        // hand-off and the "lifting away" of the outgoing track are clearly audible, not just the volume fade.
+        private const val DJ_BASS_SWAP_CUT_DB = 30f
+        private const val DJ_FILTER_OUT_MAX_HZ = 900f
+        private const val DJ_FILTER_OUT_START = 0.45f
     }
 
     private data class ForwardPreCacheKey(
@@ -129,6 +244,91 @@ internal class AndroidQueueTransitions(
     private var lostPreloadCount = 0
     private val nextTrackPreloadInvalidation = MutableStateFlow(0L)
     private var crossfadeJob: Job? = null
+    private var djBeatmatchJob: Job? = null
+    private var djAppliedBeatmatchSpeed: Float? = null
+
+    // The outgoing track near the transition and the incoming track at its start,
+    // measured once off the critical path during preload and reused by the timed mixes, the beatmatch and the
+    // beat alignment, so none re-decodes the audio.
+    private var djPhaseJob: Job? = null
+    private var djOutgoingAnalysis: DjTrackAnalysis? = null
+    private var djIncomingAnalysis: DjTrackAnalysis? = null
+
+    private val djOutgoingEndPhase: TempoEstimate? get() = djOutgoingAnalysis?.tempo
+    private val djIncomingStartPhase: TempoEstimate? get() = djIncomingAnalysis?.tempo
+
+    private val djAnalyses = LinkedHashMap<String, DjTrackAnalysis>()
+
+    // The timed mix planned for the next transition, and the job that waits for its moment. The start latency is what
+    // the last mixes measured between starting the next track and hearing it, so each one starts closer to the beat.
+    private var djTimedMix: DjTimedMix? = null
+
+    // An acapella needs both songs separated by the user's server. The stems belong to [djTimedMix] or the mix that runs.
+    private var djMixStems: DjMixStems? = null
+    private var djSeparating = false
+    private var djTimedMixJob: Job? = null
+    private val djRecentModes = ArrayDeque<DjMixMode>()
+    private var djStartLatencyMs = 150.0
+    private var djNextTrackMoved = false
+    private var djRunUpStarted = false
+
+    // The AI oracle reused from commonMain, the plan the brain hands down for the next transition.
+    private val djAiSetOracle by lazy { DjAiSetOracle(GlobalContext.get().get<LyricsTranslationClient>()) }
+    private val djLyricsRepository by lazy { GlobalContext.get().getOrNull<LyricsRepository>() }
+
+    // Only one MediaCodec probe decodes at a time: several at once contend for the hardware opus decoder and
+    // stall the audio path (and, through binder, the UI). Serializing them keeps the probing off the hot path.
+    private val djProbeMutex = Mutex()
+    private var djTransitionPlan: DjMixPlan? = null
+    private val djStemSeparator by lazy { DjStemSeparator(context, GlobalContext.get().get(), djProbeMutex) }
+    private val djAcapellaPlanner by lazy {
+        DjAcapellaPlanner(
+            scope = scope,
+            separator = djStemSeparator,
+            store = DjAcapellaStore(context),
+            oracle = { djAiSetOracle },
+            lyrics = { djLyricsRepository },
+            credentials = { Settings.shared.djAiCredentials() },
+            queue = { player.queueState.value.let { state -> state.entries.drop(state.currentIndex.coerceAtLeast(0)).map { it.song } } },
+            isPlaying = { player.isPlaying.value },
+            fetch = { fetchPlaybackResource(it, false, false) },
+            analyze = { resource, startMs, windowMs -> analyzeTrack(resource, startMs, windowMs) },
+            open = { MediaCodecPcmProbe.open(context, it, GlobalYouTube.client) },
+        )
+    }
+
+    // The announcer (null when the platform has none), the account's voices cached once,
+    // the line planned for the next transition, and a short memory of the last voice and lines so the brain
+    // varies both across the set.
+    private val djVoiceAnnouncer by lazy { GlobalContext.get().getOrNull<DjVoiceAnnouncer>() }
+    private var djVoices: List<DjVoice> = emptyList()
+    private var djNarration: DjNarration? = null
+
+    // The incoming track the current line was written for, so a line that is not ready in time (or belongs to
+    // a different transition) is skipped rather than spoken over the wrong track. And a guard so only one line
+    // speaks at a time — never a second voice over the first.
+    private var djNarrationSongId: String? = null
+    private var djVoiceSpeaking = false
+
+    // Transitions in a row that went by without the announcer speaking.
+    private var djSilentTransitions = 0
+
+    // The AI is asked once per upcoming song. Its answer (a line, or silence when it declined or
+    // failed) is kept for the session and reused when the song comes up again, until the song has actually
+    // played; then a coin decides between the kept line and a fresh one. Requests already sent run to the end
+    // even if the queue changes, so their answer is not paid for twice.
+    private data class DjLineOutcome(
+        val narration: DjNarration?,
+        val forPlay: Int,
+    )
+
+    private val djLineOutcomes = HashMap<String, DjLineOutcome>()
+    private val djLineRequests = HashMap<String, Job>()
+    private val djPlayCounts = HashMap<String, Int>()
+    private var djNarrationTargetId: String? = null
+    private var djLastVoiceId: String? = null
+    private val djRecentLines = ArrayDeque<String>()
+    private val djRecentVoiceIds = ArrayDeque<String>()
     var isCrossfading = false
         private set
     private val crossfadeCompletionGuard = CrossfadeCompletionGuard()
@@ -152,7 +352,10 @@ internal class AndroidQueueTransitions(
     private var cacheQueueSessionId: Long? = null
     private var preCacheJob: Job? = null
 
+    private var sleepTimer: SleepTimerController? = null
+
     fun observe(sleepTimer: SleepTimerController) {
+        this.sleepTimer = sleepTimer
         player.consumePreloadedNext = {
             // Before the mix starts, a skip plays the next song from its beginning rather than where the mix leaves it.
             val automix = armedAutomix
@@ -163,6 +366,36 @@ internal class AndroidQueueTransitions(
             }
         }
         player.skipDuringCrossfade = ::finishCrossfadeForSkip
+
+        scope.launch {
+            // Count each time a song actually starts, so a kept line is only questioned after a replay.
+            player.currentSong
+                .map { it?.id }
+                .distinctUntilChanged()
+                .collect { songId ->
+                    if (songId != null && Settings.shared.djModeEnabled) djPlayCounts[songId] = (djPlayCounts[songId] ?: 0) + 1
+                }
+        }
+
+        scope.launch {
+            // When a new track starts, measure its tempo and reorder the
+            // upcoming queue so the next track mixes well, giving the beatmatch and downbeat alignment a
+            // compatible pair to work with instead of a random draw. collectLatest cancels the probing when
+            // the track changes first, so it never blocks playback.
+            combine(player.currentPlaybackResource, player.currentSong) { resource, song -> resource to song }
+                .distinctUntilChanged()
+                .collectLatest { (resource, song) ->
+                    if (!Settings.shared.djModeEnabled || resource == null) return@collectLatest
+                    // A mixed playlist plays in the order its transitions were made for.
+                    if (player.mixingOrigin?.let(MixedPlaylists::isMixed) == true) return@collectLatest
+                    if (Settings.shared.djStemsEnabled) {
+                        djAcapellaPlanner.restore()
+                        djAcapellaPlanner.songStarted(queue.queueSessionId)
+                        if (placePlannedSongs()) return@collectLatest
+                    }
+                    orderUpcomingSet(resource, song)
+                }
+        }
 
         scope.launch {
             nextTrackPreloadTriggers(
@@ -249,22 +482,30 @@ internal class AndroidQueueTransitions(
                 val current = player.currentSong.value
                 val isGapless =
                     Settings.shared.crossfadeGapless && songsShareAlbum(current, next)
+                val mixing = isMixing(current, next)
+                // DJ mode drives its own equal-power blend even when the plain crossfade is off,
+                // and uses its own, typically longer, blend length. A mixed playlist has its own transitions.
+                val djMode = Settings.shared.djModeEnabled && !mixing
+                val blendActive = Settings.shared.crossfadeEnabled || djMode
+                val blendDurationSeconds = if (djMode) Settings.shared.djBlendDuration else Settings.shared.crossfadeDuration
                 val crossfadeDurationMs =
                     playbackCrossfadeDurationMs(
-                        enabled = Settings.shared.crossfadeEnabled,
+                        enabled = blendActive,
                         preserveSameAlbumGapless = Settings.shared.crossfadeGapless,
                         sameAlbum = isGapless,
-                        configuredDurationMs = (Settings.shared.crossfadeDuration * 1_000f).toLong().coerceAtLeast(1_000L),
+                        configuredDurationMs = (blendDurationSeconds * 1_000f).toLong().coerceAtLeast(1_000L),
                         outgoingDurationMs = duration,
                         incomingDurationMs = next.duration?.takeIf { it > 0L }?.times(1_000L) ?: duration,
                     )
+                // A planned timed mix has its own clock; the plain blend is only for when there is none.
+                if (djMode && djTimedMix != null) return@collect
                 if (
                     shouldStartAndroidCrossfade(
                         playbackPositionMs = position,
                         durationMs = duration,
                         crossfadeDurationMs = crossfadeDurationMs,
                         isPlaying = isPlaying,
-                        crossfadeEnabled = Settings.shared.crossfadeEnabled && !isMixing(current, next),
+                        crossfadeEnabled = blendActive && !mixing,
                         // A new fade waits for the previous outgoing tail so it is not cut off.
                         isCrossfading = isCrossfading || player.fadingOutSongId.value != null,
                         repeatMode = queue.repeatMode.value,
@@ -273,6 +514,17 @@ internal class AndroidQueueTransitions(
                     )
                 ) {
                     startAndroidCrossfade()
+                } else if (djMode && !isCrossfading && djTransitionPlan?.cutEarly == true) {
+                    // The brain planned to end the outgoing track early, like a real DJ
+                    // dropping the next tune before the current one fades out.
+                    maybeSmartCut(
+                        position = position,
+                        duration = duration,
+                        crossfadeDurationMs = crossfadeDurationMs,
+                        isPlaying = isPlaying,
+                        isGapless = isGapless,
+                        stopAfterCurrentSong = sleepTimer.isStopAfterCurrentSong,
+                    )
                 }
             }
         }
@@ -310,7 +562,7 @@ internal class AndroidQueueTransitions(
             snapshotFlow {
                 listOf(
                     Settings.shared.videoViewerVisible,
-                    Settings.shared.crossfadeEnabled,
+                    Settings.shared.crossfadeEnabled || Settings.shared.djModeEnabled,
                     Settings.shared.crossfadeGapless,
                 )
             }.distinctUntilChanged()
@@ -330,7 +582,7 @@ internal class AndroidQueueTransitions(
                     // The player cancels a changed occurrence. Let an unchanged audible pair finish.
                     if (hasStartedMix && !AndroidListenTogetherManager.playbackRequired.value) return@collect
                     val gapless =
-                        !Settings.shared.crossfadeEnabled ||
+                        !(Settings.shared.crossfadeEnabled || Settings.shared.djModeEnabled) ||
                             (Settings.shared.crossfadeGapless && songsShareAlbum(player.currentSong.value, nextTrackPreloadSourceSong))
                     if (!eligible && gapless && armedAutomix == null &&
                         nextTrackPreloadToken?.let(player::isPreloadedPlaybackActive) == true
@@ -476,7 +728,8 @@ internal class AndroidQueueTransitions(
             return
         }
         val sessionId = queue.queueSessionId
-        val currentVideoId = player.currentPlaybackResource.value?.videoId ?: return
+        val currentVideoId =
+            player.currentPlaybackResource.value?.videoId ?: return
         val nextSong =
             player.songQueue.value
                 .getOrNull(player.currentMediaItemIndex.value + 1)
@@ -492,7 +745,9 @@ internal class AndroidQueueTransitions(
                 videoPlaybackEnabled = Settings.shared.musicVideoPlaybackEnabled,
             )
         val attempt = NextTrackPreloadAttempt(trigger.currentPlaybackInstanceId, nextSong.id, wantNextVideo)
-        if (nextTrackPreloadAttempt == attempt) return
+        if (nextTrackPreloadAttempt == attempt) {
+            return
+        }
         cancelNextTrackPreload(resetAttempt = false)
         nextTrackPreloadAttempt = attempt
         nextTrackPreloadJob =
@@ -594,7 +849,12 @@ internal class AndroidQueueTransitions(
         nextTrackPreloadSourceSong = sourceSong
         nextTrackPreloadExpectedInstanceId = trigger.currentPlaybackInstanceId
         nextTrackPreloadAudioQuality = preloadAudioQuality.takeIf { it == Settings.shared.audioQuality }
-        if (wantNextVideo || playbackPositionMs != 0L || !isMixing(player.currentSong.value, nextSong)) return true
+        if (!isMixing(player.currentSong.value, nextSong)) {
+            scheduleDjPhaseMeasurement(player.currentPlaybackResource.value, resource, player.duration.value)
+            scheduleDjNarration(playbackSong)
+            return true
+        }
+        if (wantNextVideo || playbackPositionMs != 0L) return true
         val origin = queue.mixingOrigin ?: return true
         val from = player.songQueue.value.getOrNull(player.currentMediaItemIndex.value) ?: return true
         // Never apply playlist edits or beat times to a different recording.
@@ -750,6 +1010,324 @@ internal class AndroidQueueTransitions(
             }
     }
 
+    // Write the announcer line in its own light task the moment the next track is
+    // preloaded, independent of the heavy tempo/key analysis, so it is ready well before the transition fires
+    // (the mid-song cut gives less lead than an end-of-track transition). The line only needs the incoming
+    // track name, not its DSP analysis.
+    private fun scheduleDjNarration(incoming: SongItem?) {
+        djNarration = null
+        djNarrationSongId = null
+        djNarrationTargetId = incoming?.id
+        if (incoming == null) return
+        if (!Settings.shared.djModeEnabled || !Settings.shared.djVoiceEnabled) return
+        if (Settings.shared.djVoiceApiKey.isBlank()) return
+        val songId = incoming.id
+        val playCount = djPlayCounts[songId] ?: 0
+        djLineOutcomes[songId]?.let { outcome ->
+            if (outcome.forPlay == playCount) {
+                applyDjLine(songId, outcome)
+                return
+            }
+            // The song has played since this answer: heads keeps it, tails asks for a fresh one.
+            if (Random.nextBoolean()) {
+                val kept = outcome.copy(forPlay = playCount)
+                djLineOutcomes[songId] = kept
+                applyDjLine(songId, kept)
+                return
+            }
+            djLineOutcomes.remove(songId)
+        }
+        if (djLineRequests[songId]?.isActive == true) return
+        val credentials = Settings.shared.djAiCredentials() ?: return
+        djLineRequests[songId] =
+            scope.launch {
+                try {
+                    val lyricsExcerpt = fetchLyricsExcerpt(incoming)
+                    val narration =
+                        prepareDjNarration(
+                            incoming =
+                                DjTrackHands(
+                                    title = incoming.title,
+                                    artist = incoming.artists.firstOrNull()?.name,
+                                    bpm = null,
+                                    bpmConfidence = null,
+                                    camelot = null,
+                                    keyConfidence = null,
+                                    durationMs = incoming.duration,
+                                ),
+                            incomingSongId = songId,
+                            credentials = credentials,
+                            lyricsExcerpt = lyricsExcerpt,
+                        ) ?: return@launch
+                    val outcome = DjLineOutcome(narration.getOrNull(), forPlay = djPlayCounts[songId] ?: 0)
+                    djLineOutcomes[songId] = outcome
+                    if (djNarrationTargetId == songId) applyDjLine(songId, outcome)
+                } finally {
+                    djLineRequests.remove(songId)
+                }
+            }
+    }
+
+    private fun applyDjLine(
+        songId: String,
+        outcome: DjLineOutcome,
+    ) {
+        djNarration = outcome.narration
+        djNarrationSongId = songId.takeIf { outcome.narration != null }
+    }
+
+    // A few plain lines of the incoming song's lyrics, so the announcer's line can fit
+    // what the song is about. Off the main thread; null when there are none, which just means no lyric hint.
+    private suspend fun fetchLyricsExcerpt(song: SongItem): String? {
+        val repository = djLyricsRepository ?: return null
+        val artist = song.artists.joinToString(", ") { it.name }.ifBlank { return null }
+        val raw =
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    repository
+                        .getLyrics(song.id, song.title, artist, song.duration)
+                        ?.lyrics
+                }.getOrNull()
+            } ?: return null
+        val plain =
+            raw
+                .lineSequence()
+                .map { it.replace(DJ_LRC_TAG, "").trim() }
+                .filter { it.isNotBlank() }
+                .take(DJ_LYRICS_EXCERPT_LINES)
+                .joinToString(" / ")
+        return plain.take(DJ_LYRICS_EXCERPT_CHARS).ifBlank { null }
+    }
+
+    // Analyse the end of the outgoing track and the start of the incoming one once, off
+    // the critical path, as soon as the next track is preloaded, so everything is ready by the time the transition
+    // fires.
+    private fun scheduleDjPhaseMeasurement(
+        outgoingResource: PlaybackResource?,
+        incomingResource: PlaybackResource,
+        outgoingDurationMs: Long,
+    ) {
+        clearDjAnalysis()
+        if (!Settings.shared.djModeEnabled) return
+        if (outgoingResource == null) return
+        val durationMs = outgoingDurationMs.takeIf { it > 0L } ?: outgoingResource.durationSeconds?.times(1_000L) ?: 0L
+        val windowStart = (durationMs - DJ_ANALYSIS_WINDOW_MS).coerceAtLeast(0L)
+        djPhaseJob =
+            scope.launch {
+                // A finished acapella has its own measurements, so it takes its place at once. The rest is measured all the
+                // same, for the blend that plays if something gets in its way.
+                val isPlanned =
+                    djAcapellaPlanner.planFor(player.currentSong.value?.id)?.prepared != null && playPlannedAcapella()
+                djOutgoingAnalysis = analyzeTrack(outgoingResource, windowStart, DJ_ANALYSIS_WINDOW_MS)
+                djIncomingAnalysis = analyzeTrack(incomingResource, 0L, DJ_ANALYSIS_WINDOW_MS)
+                if (!isPlanned) planNextTransition()
+            }
+    }
+
+    // The same job goes on to ask the AI, which nothing that only needs the measurements should wait for.
+    private suspend fun awaitDjAnalysis() {
+        withTimeoutOrNull(DJ_ALIGN_WAIT_TIMEOUT_MS) {
+            while (djPhaseJob?.isActive == true && djIncomingAnalysis == null) delay(20)
+        }
+    }
+
+    private fun clearDjAnalysis() {
+        djPhaseJob?.cancel()
+        djPhaseJob = null
+        djOutgoingAnalysis = null
+        djIncomingAnalysis = null
+        clearTimedMix()
+    }
+
+    private fun clearTimedMix() {
+        djTimedMixJob?.cancel()
+        djTimedMixJob = null
+        djTimedMix = null
+        djMixStems = null
+        djSeparating = false
+    }
+
+    // The measurements say which mixes this pair allows, the AI picks among them, and the measurements again say where
+    // the picked one goes, because the answer can take seconds and the song has moved on by then.
+    private suspend fun planNextTransition() {
+        if (playPlannedAcapella()) return
+        val options = timedMixOptions()
+        val possible = options.mixes.map { it.mode }
+        computeDjTransitionPlan(possible)
+        val plan = djTransitionPlan
+        val last = djRecentModes.lastOrNull { it != DjMixMode.BLEND }
+        val mode =
+            when {
+                possible.isEmpty() -> DjMixMode.BLEND
+                plan != null -> plan.mode ?: DjMixMode.BLEND
+                !Settings.shared.djSurpriseMixesEnabled || !options.sure -> DjMixMode.BLEND
+                Random.nextFloat() >= DJ_SURPRISE_CHANCE -> DjMixMode.BLEND
+                else -> possible.filter { it != last }.ifEmpty { possible }.random()
+            }
+        if (mode != DjMixMode.BLEND) timedMixOptions().mixes.firstOrNull { it.mode == mode }?.let(::scheduleTimedMix)
+    }
+
+    // The acapella that was planned songs ago for this very pair. False when there is none or it cannot be played, which
+    // leaves the transition to the usual choice.
+    private suspend fun playPlannedAcapella(): Boolean {
+        if (!Settings.shared.djStemsEnabled) return false
+        val plan = djAcapellaPlanner.planFor(player.currentSong.value?.id) ?: return false
+
+        if (nextTrackPreloadToken?.queueSongId != plan.base.id || !canPlayTimedMix(allowRepeat = true)) return false
+        djSeparating = true
+        try {
+            while (!plan.isSettled) {
+                if (player.getRealtimePositionMs() + ACAPELLA_LEAD_MS + DJ_MIN_PHRASE_MS > plan.phrase.endMs) return false
+                delay(500)
+            }
+            val prepared = plan.prepared ?: return false
+            // Another version of a song may be playing.
+            if (player.currentPlaybackResource.value?.videoId != prepared.outgoingId ||
+                nextTrackPreloadResource?.videoId != prepared.incomingId
+            ) {
+                return false
+            }
+            val (mix, stems) = prepared.place(player.getRealtimePositionMs() + ACAPELLA_LEAD_MS) ?: return false
+            djMixStems = stems
+            scheduleTimedMix(mix)
+            return true
+        } finally {
+            djSeparating = false
+        }
+    }
+
+    // [allowRepeat] lifts the rule that two special ones never follow each other.
+    private fun canPlayTimedMix(allowRepeat: Boolean): Boolean {
+        val current = player.currentSong.value ?: return false
+        val next = nextTrackPreloadSong ?: return false
+        if (isCrossfading || !player.isNextPlaybackSeparate || current.isPodcast || next.isPodcast) return false
+        if (!allowRepeat && djRecentModes.lastOrNull().let { it != null && it != DjMixMode.BLEND }) return false
+        if (player.playbackSpeed() != 1f || Settings.shared.skipSilence) return false
+        return !Settings.shared.crossfadeGapless || !songsShareAlbum(current, next)
+    }
+
+    private suspend fun timedMixOptions(): DjMixOptions {
+        if (!canPlayTimedMix(allowRepeat = false)) return DjMixOptions(emptyList(), sure = false)
+        val outgoing = djOutgoingAnalysis
+        val incoming = djIncomingAnalysis
+        val earliestStartMs = player.getRealtimePositionMs() + DJ_PREROLL_MS + DJ_MIX_SETUP_MS + 1_000.0
+        return withContext(Dispatchers.Default) { djMixOptions(outgoing, incoming, earliestStartMs) }
+    }
+
+    private fun scheduleTimedMix(mix: DjTimedMix) {
+        djTimedMix = mix
+        djTimedMixJob = scope.launch { awaitTimedMix(mix) }
+    }
+
+    // Position updates come only every few seconds in the background, so the mix is timed from the player's own clock.
+    private suspend fun awaitTimedMix(mix: DjTimedMix) {
+        val setupAtMs = mix.outDropMs + mixRunUpStartMs(mix) - DJ_MIX_SETUP_MS
+        while (true) {
+            val remainingMs = setupAtMs - player.getRealtimePositionMs()
+            if (remainingMs <= 0.0) break
+            delay(remainingMs.toLong().coerceIn(20L, 1_000L))
+        }
+        val lateMs = player.getRealtimePositionMs() - setupAtMs
+        djTimedMix = null
+        if (lateMs > DJ_MIX_SETUP_MS / 2 || isCrossfading || !player.isPlaying.value) return
+        if (queue.repeatMode.value == Player.REPEAT_MODE_ONE || sleepTimer?.isStopAfterCurrentSong == true) return
+        if (!Settings.shared.djModeEnabled || Settings.shared.skipSilence || player.playbackSpeed() != 1f) return
+        startAndroidCrossfade(mix)
+    }
+
+    /** Mix time at which the incoming track starts playing, muted. */
+    private fun mixRunUpStartMs(mix: DjTimedMix): Double = -mix.leadBeats * mix.beatMs - mix.prerollMs
+
+    // Moves the next track to its place, starts it muted and brings it onto the beat before anyone hears it. Returns the
+    // mix to play, without its overlap if the two tracks could not be brought close enough, or null to give up.
+    private suspend fun runUpTimedMix(mix: DjTimedMix): DjTimedMix? {
+        val runUpMs = mixRunUpStartMs(mix)
+        val stems = djMixStems
+        djMixStems = null
+
+        fun outgoingMixMs() = player.getRealtimePositionMs() - mix.outDropMs
+        if (!player.setDjTimedMix(mix)) return null
+        if (mix.mode == DjMixMode.ACAPELLA) {
+            val music = stems?.music
+            if (stems == null || (music != null && !player.playDjIncomingStem(mix.incomingSwap(music)))) return null
+        }
+        djNextTrackMoved = true
+        player.setNextPlaybackBeatmatch(mix.speed)
+        player.seekNextPlayback(mix.incomingPositionMs(runUpMs).roundToLong())
+        // A seek leaves the ready state on the next pass of the playback thread, so an instant answer is still the old one.
+        delay(100)
+        val ready =
+            withTimeoutOrNull(DJ_MIX_READY_TIMEOUT_MS) {
+                while (!player.isNextPlaybackReady) delay(20)
+                true
+            } == true
+        if (!ready || outgoingMixMs() > runUpMs + mix.prerollMs / 4) return null
+        while (outgoingMixMs() < runUpMs - djStartLatencyMs) delay(if (player.isPlaying.value) 5 else 100)
+        if (!player.setDjTimedMix(mix) || !player.startNextPlayback()) return null
+        djRunUpStarted = true
+        val rendering =
+            withTimeoutOrNull(DJ_MIX_RENDER_TIMEOUT_MS) {
+                while (!player.isNextPlaybackRendering) delay(CROSSFADE_UPDATE_INTERVAL_MS)
+                true
+            } == true
+        if (!rendering) return null
+        djAppliedBeatmatchSpeed = mix.speed
+
+        // The voice has to be swapped in before the output takes the samples it starts with.
+        val stemLeadMs = if (mix.mode == DjMixMode.ACAPELLA) DJ_STEM_LEAD_MS else 0.0
+        val heardAtMs = -mix.leadBeats * mix.beatMs - stemLeadMs
+        var errorMs = Double.POSITIVE_INFINITY
+        var firstMeasure = true
+        while (outgoingMixMs() < heardAtMs - DJ_OUTPUT_SETTLE_MS - DJ_SYNC_SAMPLES * CROSSFADE_UPDATE_INTERVAL_MS) {
+            delay(DJ_OUTPUT_SETTLE_MS)
+            errorMs = measureSyncErrorMs(mix)
+            if (firstMeasure) {
+                djStartLatencyMs = (djStartLatencyMs + errorMs).coerceIn(0.0, DJ_MAX_START_LATENCY_MS)
+                firstMeasure = false
+            }
+            val nudge = djSyncNudge(errorMs) ?: break
+            // A correction that would still be running when the track is first heard is worse than the error.
+            if (outgoingMixMs() + nudge.durationMs + DJ_OUTPUT_SETTLE_MS > heardAtMs) break
+            player.setNextPlaybackBeatmatch(mix.speed * nudge.speedFactor)
+            delay(nudge.durationMs)
+            player.setNextPlaybackBeatmatch(mix.speed)
+        }
+        if (mix.mode == DjMixMode.ACAPELLA) {
+            // Singing is looser than a drum, so it bears a larger error than two beats on top of each other.
+            val onBeat = stems != null && abs(errorMs) <= DJ_MAX_VOICE_ERROR_MS
+            if (!onBeat || !player.playDjOutgoingStem(mix.outgoingSwap(stems.voice))) return mix.withoutLayer()
+            djAcapellaPlanner.mixPlayed(player.currentSong.value?.id)
+            // Two sets of drums next to each other need to be closer than a voice and its music.
+            return if (abs(errorMs) > DJ_MAX_FLAM_MS) mix.copy(introBeats = 0) else mix
+        }
+        return if (mix.layerBeats > 0 && abs(errorMs) > DJ_MAX_FLAM_MS) mix.withoutLayer() else mix
+    }
+
+    private suspend fun measureSyncErrorMs(mix: DjTimedMix): Double {
+        val errors = ArrayList<Double>(DJ_SYNC_SAMPLES)
+        while (errors.size < DJ_SYNC_SAMPLES) {
+            if (player.isPlaying.value && player.isNextPlaybackRendering) {
+                errors += mix.syncErrorMs(player.getRealtimePositionMs().toDouble(), player.nextPlaybackPositionMs.toDouble())
+            }
+            delay(CROSSFADE_UPDATE_INTERVAL_MS)
+        }
+        return errors.sorted()[DJ_SYNC_SAMPLES / 2]
+    }
+
+    // Leaves everything as it was before the run-up, so the plain blend can still happen at the end of the track.
+    private fun abandonTimedMix() {
+        djAppliedBeatmatchSpeed = null
+        player.setDjTimedMix(null)
+        if (djRunUpStarted) {
+            // It already plays, muted and out of place, so it is prepared again from the start.
+            cancelNextTrackPreload()
+            return
+        }
+        player.setNextPlaybackBeatmatch(player.playbackSpeed())
+        player.seekNextPlayback(0L)
+        djNextTrackMoved = false
+    }
+
     private fun preloadFailureHandler(
         resource: PlaybackResource,
         song: SongItem,
@@ -769,6 +1347,13 @@ internal class AndroidQueueTransitions(
         resetAttempt: Boolean = true,
         reason: String = "the queue or playback changed",
     ) {
+        clearDjAnalysis()
+        djNextTrackMoved = false
+        djRunUpStarted = false
+        djTransitionPlan = null
+        djNarration = null
+        djNarrationSongId = null
+        djNarrationTargetId = null
         nextTrackPreloadJob?.cancel()
         nextTrackPreloadJob = null
         nextTrackPreloadToken = null
@@ -786,7 +1371,31 @@ internal class AndroidQueueTransitions(
         player.cancelNext()
     }
 
-    fun startAndroidCrossfade() {
+    // When the brain's plan asks to end the outgoing track early, start the transition
+    // so the blend lands around the requested point — but only past the intro and with room left for the
+    // blend. Silent when there is no early-cut plan or the preload is not ready yet.
+    private fun maybeSmartCut(
+        position: Long,
+        duration: Long,
+        crossfadeDurationMs: Long,
+        isPlaying: Boolean,
+        isGapless: Boolean,
+        stopAfterCurrentSong: Boolean,
+    ) {
+        val plan = djTransitionPlan ?: return
+        if (!plan.cutEarly || duration <= 0L || djSeparating) return
+        if (nextTrackPreloadToken == null || !isPlaying || isGapless || stopAfterCurrentSong) return
+        if (queue.repeatMode.value == Player.REPEAT_MODE_ONE) return
+        // The brain's point counts as long as it is past the intro and leaves room for the blend.
+        val cutAtMs = plan.cutAtSeconds * 1_000L
+        if (cutAtMs < DJ_MIN_CUT_POSITION_MS || cutAtMs >= duration) return
+        val triggerAt = (cutAtMs - crossfadeDurationMs).coerceAtLeast(DJ_MIN_CUT_POSITION_MS)
+        if (position >= triggerAt && duration - position > crossfadeDurationMs) {
+            startAndroidCrossfade()
+        }
+    }
+
+    fun startAndroidCrossfade(timedMix: DjTimedMix? = null) {
         if (AndroidDeviceConnect.manager.remote.isFollowing || AndroidListenTogetherManager.isGuestPlaybackLocked) return
         val token = nextTrackPreloadToken ?: return
         val resource = nextTrackPreloadResource ?: return
@@ -799,13 +1408,29 @@ internal class AndroidQueueTransitions(
             return
         }
         isCrossfading = true
+        if (Settings.shared.djModeEnabled && timedMix == null) {
+            startDjBeatmatch()
+            speakDjLine(nextSong)
+        }
         crossfadeFramesActive = false
         crossfadeSkip = null
         crossfadeCompletionGuard.arm(expectedInstanceId)
         crossfadeJob?.cancel()
         crossfadeJob =
             scope.launch {
-                if (!isPreloadedPlaybackModeCurrent() || !player.startNextPlayback()) {
+                val modeCurrent = isPreloadedPlaybackModeCurrent()
+                val mix = if (modeCurrent && timedMix != null) runUpTimedMix(timedMix) else null
+                if (timedMix != null && mix == null) {
+                    abandonTimedMix()
+                    crossfadeCompletionGuard.clear()
+                    isCrossfading = false
+                    crossfadeJob = null
+                    return@launch
+                }
+                val alignedDropMs =
+                    if (modeCurrent && timedMix == null && Settings.shared.djModeEnabled) alignIncomingDownbeat() else null
+                val started = modeCurrent && if (timedMix == null) player.startNextPlayback() else true
+                if (!started) {
                     val advanceAfterAbort = crossfadeCompletionGuard.takeConsumedCompletion()
                     crossfadeCompletionGuard.clear()
                     cancelNextTrackPreload(resetAttempt = false)
@@ -831,12 +1456,42 @@ internal class AndroidQueueTransitions(
                     if (advanceAfterAbort) onAdvance()
                     return@launch
                 }
-                val startPositionMs = player.getRealtimePositionMs()
+                val startPositionMs = mix?.outStartMs?.roundToLong() ?: player.getRealtimePositionMs()
+                // DJ blends run over a fixed window (the configured blend length) from where they start,
+                // so an early transition fades over that time instead of being spread across the
+                // whole remaining track. At the natural end this equals the track end, as before.
+                val blendEndPositionMs =
+                    if (mix != null) {
+                        minOf(endPositionMs, mix.outEndMs.roundToLong())
+                    } else if (Settings.shared.djModeEnabled) {
+                        minOf(endPositionMs, startPositionMs + djBlendMs())
+                    } else {
+                        endPositionMs
+                    }
+                // The brain may turn the bass swap off, which leaves the plain crossfade.
+                val swapsBass = djTransitionPlan?.effects?.contains(DjEffect.BASS_SWAP) != false
+                val blend =
+                    if (Settings.shared.djModeEnabled && mix == null && swapsBass) {
+                        layeredBlend(
+                            outgoing = djOutgoingAnalysis,
+                            incoming = djIncomingAnalysis,
+                            outPositionMs = startPositionMs.toDouble(),
+                            inPositionMs = player.nextPlaybackPositionMs.toDouble(),
+                            durationMs = (blendEndPositionMs - startPositionMs).toDouble(),
+                            speed = djAppliedBeatmatchSpeed ?: 1f,
+                            dropMs = alignedDropMs,
+                        )
+                    } else {
+                        null
+                    }
+                if (blend != null && alignedDropMs != null) learnStartLatency(blend)
                 var progress = if (crossfadeCompletionGuard.hasConsumedCompletion) 1f else 0f
                 // The incoming song becomes current once it is audible; the outgoing player only fades out.
                 // Podcast SponsorBlock skips seek the current episode, which would cut the fade short, so a fade from or into
-                // an episode keeps the swap at the fade's end.
-                if (player.canFadeOutAfterPromotion &&
+                // an episode keeps the swap at the fade's end. DJ mode also keeps the swap at the end, because its bass swap,
+                // filter and beatmatch shape both players on every frame of the blend.
+                if (!Settings.shared.djModeEnabled &&
+                    player.canFadeOutAfterPromotion &&
                     player.currentSong.value?.isPodcast != true &&
                     !nextSong.isPodcast &&
                     expectedInstanceId == player.currentPlaybackInstanceId &&
@@ -881,6 +1536,7 @@ internal class AndroidQueueTransitions(
                     if (!isPreloadedPlaybackModeCurrent() || !player.isPreloadedPlaybackActive(token)) {
                         val advanceAfterAbort = crossfadeCompletionGuard.takeConsumedCompletion()
                         player.setTransitionVolume(100f)
+                        player.clearDjTransition()
                         crossfadeFramesActive = false
                         crossfadeController.cancel()
                         crossfadeCompletionGuard.clear()
@@ -895,11 +1551,12 @@ internal class AndroidQueueTransitions(
                             progress,
                             playbackCrossfadeProgress(
                                 startPositionMs,
-                                endPositionMs,
+                                blendEndPositionMs,
                                 player.getRealtimePositionMs(),
                                 outgoingHasEnded = crossfadeCompletionGuard.hasConsumedCompletion,
                             ),
                         )
+                    val djActive = Settings.shared.djModeEnabled
                     crossfadeSkip?.let {
                         progress =
                             maxOf(
@@ -907,7 +1564,25 @@ internal class AndroidQueueTransitions(
                                 it.progress(player.nextPlaybackPositionMs, playing = true, clockSpeed = player.playbackSpeed.value),
                             )
                     }
-                    player.setCrossfadeProgress(progress, endPositionMs - startPositionMs)
+                    val playingMix = (mix ?: blend)?.takeIf { crossfadeSkip == null }
+                    val shaped = playingMix != null && player.setDjTimedMix(playingMix)
+                    if (!shaped) player.setCrossfadeProgress(progress, blendEndPositionMs - startPositionMs)
+                    if (djActive && mix == null && !shaped) {
+                        // Bass swap keeps only one bassline at a time; the outgoing track is also high-passed
+                        // so it thins and lifts away as it leaves. The brain may enable only some of these.
+                        val plan = djTransitionPlan
+                        val bassSwap = plan == null || DjEffect.BASS_SWAP in plan.effects
+                        val filterOut = plan == null || DjEffect.FILTER_OUT in plan.effects
+                        val (outgoingLowDb, incomingLowDb) = djBassSwapGainsDb(progress, cutDb = DJ_BASS_SWAP_CUT_DB)
+                        val highPassHz =
+                            if (filterOut) {
+                                djOutgoingHighPassHz(progress, maxHz = DJ_FILTER_OUT_MAX_HZ, startAt = DJ_FILTER_OUT_START)
+                            } else {
+                                0f
+                            }
+                        player.setDjTransitionOutgoing(if (bassSwap) outgoingLowDb else 0f, highPassHz)
+                        player.setDjTransitionIncoming(if (bassSwap) incomingLowDb else 0f)
+                    }
                     crossfadeController.update(
                         progress = progress,
                         positionMs = player.nextPlaybackPositionMs,
@@ -916,6 +1591,7 @@ internal class AndroidQueueTransitions(
                     progress < 1f
                 }
                 crossfadeController.complete()
+                djBeatmatchJob?.cancel()
                 crossfadeFramesActive = false
                 crossfadeSkip = null
                 var advanceAfterAbort = false
@@ -932,16 +1608,434 @@ internal class AndroidQueueTransitions(
                     nextTrackPreloadSourceSong = null
                     nextTrackPreloadExpectedInstanceId = 0L
                     nextTrackPreloadAttempt = null
+                    djNextTrackMoved = false
+                    djRunUpStarted = false
+                    djRecentModes.addLast(mix?.mode ?: DjMixMode.BLEND)
+                    while (djRecentModes.size > DJ_RECENT_MODES_MAX) djRecentModes.removeFirst()
+                    if (mix != null) {
+                        // After the drop, so the announcer does not talk over the moment the mix was built for.
+                        speakDjLine(nextSong)
+                    }
+                    // The promoted track inherited the incoming's beatmatched rate; ease it back to normal.
+                    djAppliedBeatmatchSpeed?.let { glideBeatmatchBack(it) }
                 } else {
                     crossfadeController.cancel()
                     advanceAfterAbort = crossfadeCompletionGuard.takeConsumedCompletion()
                     cancelNextTrackPreload(resetAttempt = false)
+                    djAppliedBeatmatchSpeed = null
                     if (!advanceAfterAbort && expectedInstanceId == player.currentPlaybackInstanceId) player.skipToNext()
                 }
+                player.clearDjTransition()
                 isCrossfading = false
                 crossfadeJob = null
                 if (advanceAfterAbort) onAdvance()
             }
+    }
+
+    // Speak the planned line, but only when it was written for this very track and no other line is still
+    // speaking, so the voice never describes the wrong track or talks over itself. Fire-and-forget so it never blocks
+    // or delays the blend.
+    private fun speakDjLine(nextSong: SongItem) {
+        val narration = djNarration
+        djNarration = null
+        val willSpeak = narration != null && djNarrationSongId == nextSong.id && !djVoiceSpeaking
+        if (Settings.shared.djVoiceEnabled) {
+            djSilentTransitions = if (willSpeak) 0 else djSilentTransitions + 1
+        }
+        if (willSpeak && narration != null) {
+            djVoiceSpeaking = true
+            scope.launch {
+                try {
+                    djVoiceAnnouncer?.announce(narration.text, narration.voiceId, narration.volume)
+                } finally {
+                    djVoiceSpeaking = false
+                }
+            }
+        }
+    }
+
+    // When both beats are steady and close, speed the incoming to match. Reuses the
+    // tempos measured for the beat alignment instead of decoding again. The pitch stays put, so two tracks
+    // measured to be in key still are. Falls back to the plain equal-power blend when detection is unsure.
+    private fun startDjBeatmatch() {
+        djBeatmatchJob?.cancel()
+        djAppliedBeatmatchSpeed = null
+        if (djTransitionPlan?.beatmatch == false) return
+        djBeatmatchJob =
+            scope.launch {
+                awaitDjAnalysis()
+                val out = djOutgoingEndPhase ?: return@launch
+                val inc = djIncomingStartPhase ?: return@launch
+                if (out.confidence < DJ_BEAT_CONFIDENCE || inc.confidence < DJ_BEAT_CONFIDENCE) return@launch
+                val speed = beatmatchSpeed(out.bpm, inc.bpm) ?: return@launch
+                if (!isCrossfading) return@launch
+                player.setNextPlaybackBeatmatch(speed)
+                djAppliedBeatmatchSpeed = speed
+            }
+    }
+
+    // The brain may shorten the blend (never lengthen past the user's setting).
+    private fun djBlendMs(): Long {
+        val userBlendSec = Settings.shared.djBlendDuration
+        val blendSec = djTransitionPlan?.blendSeconds?.toFloat()?.coerceIn(0f, userBlendSec) ?: userBlendSec
+        return (blendSec * 1000f).toLong()
+    }
+
+    // Hold the incoming track back by up to one beat so that the bar where its kick takes
+    // over lands on the outgoing track's beat grid, instead of at an arbitrary point. At that bar and not at the start,
+    // because tracks whose tempos were not matched have drifted apart by then. Uses the phases measured during preload;
+    // skips silently when the beats are not confident enough to trust. Returns the position of that bar.
+    private suspend fun alignIncomingDownbeat(): Double? {
+        awaitDjAnalysis()
+        val outgoing = djOutgoingAnalysis ?: return null
+        val incoming = djIncomingAnalysis ?: return null
+        val outPhase = outgoing.tempo ?: return null
+        val inPhase = incoming.tempo ?: return null
+        if (outPhase.confidence < DJ_BEAT_CONFIDENCE || inPhase.confidence < DJ_BEAT_CONFIDENCE) return null
+        if (outPhase.bpm <= 0f) return null
+        val speed = djAppliedBeatmatchSpeed ?: 1f
+        val positionMs = player.getRealtimePositionMs()
+        val blend =
+            layeredBlend(
+                outgoing = outgoing,
+                incoming = incoming,
+                outPositionMs = positionMs.toDouble(),
+                inPositionMs = 0.0,
+                durationMs = minOf(djBlendMs(), player.duration.value - positionMs).coerceAtLeast(1L).toDouble(),
+                speed = speed,
+            )
+        if (!blend.onBeat) return null
+        val periodMs = 60_000f / outPhase.bpm
+        val alignMs =
+            beatAlignDelayMs(
+                outgoingWindowStartMs = outgoing.startMs.toFloat(),
+                outgoingBeatPhaseMs = outPhase.beatPhaseMs,
+                // The incoming track is only heard some time after it is told to start.
+                outgoingPositionMs = positionMs.toFloat() + djStartLatencyMs.toFloat(),
+                incomingBeatPhaseMs = blend.inDropMs.toFloat(),
+                incomingSpeed = speed,
+                periodMs = periodMs,
+            )
+        if (alignMs != null && alignMs.isFinite() && alignMs >= 1f && alignMs < periodMs) {
+            delay(alignMs.toLong())
+        }
+        return blend.inDropMs
+    }
+
+    // What remains between the drop and the outgoing beat comes from how long the start really took, so the next one is closer.
+    private fun learnStartLatency(blend: DjTimedMix) {
+        val beat = djOutgoingAnalysis?.grid ?: return
+        val lateMs = (blend.outDropMs - beat.firstDownbeatMs + beat.beatMs / 2).mod(beat.beatMs) - beat.beatMs / 2
+        djStartLatencyMs = (djStartLatencyMs + lateMs / 2).coerceIn(0.0, DJ_MAX_START_LATENCY_MS)
+    }
+
+    // Always decodes on the IO dispatcher: MediaCodec probing is heavy and must never run on the caller's
+    // thread (the player scope is the main thread, where it would freeze the UI and trip an ANR). A window is decoded
+    // once per session: a song that is reordered, preloaded again or was a candidate before reuses its result.
+    private suspend fun analyzeTrack(
+        resource: PlaybackResource,
+        startMs: Long,
+        windowMs: Long,
+    ): DjTrackAnalysis? {
+        val key = "${resource.videoId}@$startMs+$windowMs"
+        djAnalyses[key]?.let { return it }
+        val analysis =
+            withContext(Dispatchers.IO) {
+                djProbeMutex.withLock {
+                    ensureActive()
+                    val probe = MediaCodecPcmProbe.open(context, resource, GlobalYouTube.client) ?: return@withLock null
+                    try {
+                        analyzeDjTrack(probe, startMs, windowMs, keepGoing = { isActive })
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
+                        // The stream or the decoder gave out. The song just plays without a beatmatch.
+                        null
+                    } finally {
+                        probe.close()
+                    }
+                }
+            }
+        if (analysis != null) {
+            djAnalyses[key] = analysis
+            while (djAnalyses.size > DJ_ANALYSIS_CACHE_MAX) djAnalyses.remove(djAnalyses.keys.first())
+        }
+        return analysis
+    }
+
+    // Measure this track's tempo, then reorder the upcoming queue so the next
+    // track is the most beatmatchable one. Each candidate's BPM is measured at most once (cached per video).
+    // When nothing upcoming is tempo-compatible, the brain picks by energy/genre so the set still flows.
+    private suspend fun orderUpcomingSet(
+        resource: PlaybackResource,
+        currentSong: SongItem?,
+    ) {
+        if (!Settings.shared.djAiEnabled) return
+        val analysis = analyzeTrack(resource, 0L, DJ_ANALYSIS_WINDOW_MS)
+        val tempo = analysis?.tempo
+        val currentBpm = tempo?.bpm?.takeIf { it > 0f } ?: return
+        val snapshot = player.queueState.value
+        val upcoming =
+            snapshot.entries
+                .drop(snapshot.currentIndex + 1)
+                .filterNot { isHeldForAcapella(it.song.id) }
+                .take(DJ_NEXT_CANDIDATE_WINDOW)
+        if (upcoming.size < 2) return
+        var probed = 0
+        var bestSongId: String? = null
+        var bestDistance = Float.MAX_VALUE
+        var bestInKey = false
+        for (entry in upcoming) {
+            var candidate = djAnalyses["${entry.song.id}@0+$DJ_ANALYSIS_WINDOW_MS"]
+            if (candidate == null && probed < DJ_NEXT_ANALYZE_MAX) {
+                probed++
+                val candResource = withContext(Dispatchers.IO) { fetchPlaybackResource(entry.song, false, false) }
+                candidate = candResource?.let { analyzeTrack(it, 0L, DJ_ANALYSIS_WINDOW_MS) }
+            }
+            val distance = candidate?.tempo?.let { tempoFoldDistance(currentBpm, it.bpm) } ?: continue
+            if (distance > DJ_TEMPO_MIX_TOLERANCE) continue
+            // Any tempo inside the tolerance can be matched, but a key cannot, so among those the key decides first.
+            val currentKey = analysis.key
+            val candidateKey = candidate.key
+            val inKey = currentKey != null && candidateKey != null && camelotCompatible(currentKey, candidateKey)
+            if (bestSongId == null || (inKey && !bestInKey) || (inKey == bestInKey && distance < bestDistance)) {
+                bestDistance = distance
+                bestSongId = entry.song.id
+                bestInKey = inKey
+            }
+        }
+        // The search takes seconds, in which a mix may have been planned with the song it found.
+        if (bestSongId != null && isHeldForAcapella(bestSongId)) return
+        if (bestSongId != null) {
+            moveToNextSlot(bestSongId)
+        } else {
+            Settings.shared.djAiCredentials()?.let { credentials ->
+                val current =
+                    DjTrackHands(
+                        title = currentSong?.title ?: (resource.videoId ?: ""),
+                        artist = currentSong?.artists?.firstOrNull()?.name,
+                        bpm = tempo?.bpm,
+                        bpmConfidence = tempo?.confidence,
+                        camelot = null,
+                        keyConfidence = null,
+                        durationMs = currentSong?.duration,
+                    )
+                val candidates =
+                    upcoming.map { entry ->
+                        DjCandidate(
+                            entry.song.id,
+                            entry.song.title,
+                            entry.song.artists
+                                .firstOrNull()
+                                ?.name,
+                        )
+                    }
+                val chosenId = withContext(Dispatchers.IO) { djAiSetOracle.chooseNextTrack(current, candidates, credentials) }
+                if (chosenId != null && !isHeldForAcapella(chosenId)) {
+                    moveToNextSlot(chosenId)
+                }
+            }
+        }
+    }
+
+    private fun isHeldForAcapella(songId: String) = Settings.shared.djStemsEnabled && djAcapellaPlanner.isPlanned(songId)
+
+    // Gives the songs of the planned acapellas their place, now that a song starts. True when that settles which one is next:
+    // the partner of the current voice, or the voice of a finished mix whose turn has come. Otherwise others play first.
+    private suspend fun placePlannedSongs(): Boolean {
+        while (isCrossfading) delay(CROSSFADE_UPDATE_INTERVAL_MS.milliseconds)
+        djAcapellaPlanner.planFor(player.currentSong.value?.id)?.let { plan ->
+            moveToNextSlot(plan.base.id)
+            return true
+        }
+        djAcapellaPlanner.dueMix()?.let { plan ->
+            moveToNextSlot(plan.base.id)
+            moveToNextSlot(plan.voice.id)
+            return true
+        }
+        val upcoming = player.queueState.value.let { state -> state.entries.drop(state.currentIndex + 1).map { it.song.id } }
+        if (upcoming.firstOrNull()?.let(::isHeldForAcapella) == true) {
+            upcoming.firstOrNull { !isHeldForAcapella(it) }?.let { other ->
+                moveToNextSlot(other)
+            }
+        }
+        return false
+    }
+
+    private fun moveToNextSlot(songId: String) {
+        // Changing the next track under a running mix would cut it off.
+        if (isCrossfading) return
+        val latest = player.queueState.value
+        val nextSlot = latest.currentIndex + 1
+        val fromIndex = (nextSlot..latest.entries.lastIndex).firstOrNull { latest.entries[it].song.id == songId } ?: return
+        if (fromIndex > nextSlot) player.moveQueueItem(fromIndex, nextSlot)
+    }
+
+    private fun tempoFoldDistance(
+        current: Float,
+        candidate: Float,
+    ): Float {
+        if (current <= 0f || candidate <= 0f) return Float.MAX_VALUE
+        var folded = candidate
+        while (folded < current / 1.414f) folded *= 2f
+        while (folded > current * 1.414f) folded /= 2f
+        return abs(folded - current) / current
+    }
+
+    // Ask the AI oracle how to mix the preloaded track in — blend length, whether to
+    // beatmatch, which effects, whether to cut early — reusing the tempos measured for the alignment. Runs off
+    // the critical path during preload so the plan is ready when the transition fires. The crossfade reads
+    // [djTransitionPlan] to narrow the blend, veto the beatmatch and gate the effects.
+    private suspend fun computeDjTransitionPlan(possibleModes: List<DjMixMode>) {
+        djTransitionPlan = null
+        if (!Settings.shared.djAiEnabled) return
+        val credentials = Settings.shared.djAiCredentials() ?: return
+        val out = djOutgoingEndPhase
+        val inc = djIncomingStartPhase
+        val currentSong = player.currentSong.value
+        val nextSong = nextTrackPreloadSong
+        val outKey = djOutgoingAnalysis?.key
+        val inKey = djIncomingAnalysis?.key
+        // The outgoing length is the live playback duration (ms); the incoming length comes from the preloaded
+        // resource (seconds → ms). Without a real length the brain cannot place a cut and skips every early cut.
+        val outgoingDurationMs = player.duration.value.takeIf { it > 0L }
+        val incomingDurationMs = nextTrackPreloadResource?.durationSeconds?.takeIf { it > 0L }?.times(1000L)
+        val outHands =
+            DjTrackHands(
+                title = currentSong?.title ?: "",
+                artist = currentSong?.artists?.firstOrNull()?.name,
+                bpm = out?.bpm,
+                bpmConfidence = out?.confidence,
+                camelot = outKey?.camelot,
+                keyConfidence = outKey?.confidence,
+                durationMs = outgoingDurationMs,
+            )
+        val inHands =
+            DjTrackHands(
+                title = nextSong?.title ?: "",
+                artist = nextSong?.artists?.firstOrNull()?.name,
+                bpm = inc?.bpm,
+                bpmConfidence = inc?.confidence,
+                camelot = inKey?.camelot,
+                keyConfidence = inKey?.confidence,
+                durationMs = incomingDurationMs,
+            )
+        val compat = mixCompatibility(out, outKey, inc, inKey).summary
+        val maxBlend = Settings.shared.djBlendDuration.toInt()
+        djTransitionPlan =
+            withTimeoutOrNull(DJ_AI_PLAN_TIMEOUT_MS) {
+                withContext(Dispatchers.IO) {
+                    djAiSetOracle.planTransition(
+                        outgoing = outHands,
+                        incoming = inHands,
+                        compatibilitySummary = compat,
+                        maxBlendSeconds = maxBlend,
+                        credentials = credentials,
+                        specialModes = possibleModes,
+                        recentModes = djRecentModes.toList(),
+                    )
+                }
+            }
+    }
+
+    // Write the short spoken line for the upcoming track, off the critical path during
+    // preload, so it is ready to speak the moment the blend fires. Independent of the DSP plan: it only needs
+    // the incoming track name, not its tempo/key analysis.
+    private suspend fun prepareDjNarration(
+        incoming: DjTrackHands,
+        incomingSongId: String?,
+        credentials: DjAiCredentials,
+        lyricsExcerpt: String?,
+    ): Result<DjNarration?>? {
+        val announcer = djVoiceAnnouncer ?: return null
+        if (djVoices.isEmpty()) djVoices = announcer.availableVoices()
+        if (djVoices.isEmpty()) return null
+        val mustSpeak = djSilentTransitions >= DJ_MAX_SILENT_TRANSITIONS
+        val outgoing = player.currentSong.value
+        val narration =
+            djAiSetOracle.narrateTransition(
+                incoming = incoming,
+                recentTitles = djRecentTitles(outgoing),
+                timeContext = djTimeContext(),
+                language = djVoiceLanguage(),
+                voices = djVoices,
+                credentials = credentials,
+                lastVoiceId = djLastVoiceId,
+                recentLines = djRecentLines.toList(),
+                lyricsExcerpt = lyricsExcerpt,
+                mustSpeak = mustSpeak,
+            ) ?: return Result.success(null)
+        // Enforce variety: rotate through all available voices instead of letting the brain settle on a few.
+        // If the picked voice was used recently, swap it for one that was not, so the voice clearly changes.
+        val recent = djRecentVoiceIds.toSet()
+        val voiceId =
+            if (narration.voiceId !in recent) {
+                narration.voiceId
+            } else {
+                djVoices.map { it.id }.firstOrNull { it !in recent } ?: narration.voiceId
+            }
+        val line = narration.copy(voiceId = voiceId)
+        djLastVoiceId = voiceId
+        djRecentVoiceIds.addLast(voiceId)
+        val recentVoiceCap = (djVoices.size - 1).coerceIn(1, DJ_RECENT_VOICES_MAX)
+        while (djRecentVoiceIds.size > recentVoiceCap) djRecentVoiceIds.removeFirst()
+        djRecentLines.addLast(narration.text)
+        while (djRecentLines.size > DJ_RECENT_LINES_MAX) djRecentLines.removeFirst()
+        return Result.success(line)
+    }
+
+    // The DJ speaks in the app's language, derived from the default locale (set from the
+    // app-language setting, or the system locale when SYSTEM). The English display name goes to the LLM as the
+    // target language, never shown to the user.
+    private fun djVoiceLanguage(): String {
+        val locale = Locale.getDefault()
+        return locale.getDisplayLanguage(Locale.ENGLISH).ifBlank { locale.toLanguageTag() }
+    }
+
+    // A factual moment for the announcer to riff on. Month rather than season, since the
+    // hemisphere is unknown; the brain phrases it naturally in the target language.
+    private fun djTimeContext(): String {
+        val now = LocalDateTime.now()
+        val partOfDay =
+            when (now.hour) {
+                in 5..11 -> "morning"
+                in 12..17 -> "afternoon"
+                in 18..22 -> "evening"
+                else -> "late night"
+            }
+        val day = now.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
+        val month = now.month.getDisplayName(TextStyle.FULL, Locale.ENGLISH)
+        return "$day $partOfDay in $month"
+    }
+
+    // A few recently played titles so the announcer can match the set's vibe.
+    private fun djRecentTitles(outgoing: SongItem?): List<String> {
+        val state = player.queueState.value
+        val played =
+            state.entries
+                .take((state.currentIndex + 1).coerceAtLeast(0))
+                .takeLast(DJ_RECENT_TITLES_MAX)
+                .map { it.song.titleWithArtist() }
+        return (played + listOfNotNull(outgoing?.titleWithArtist())).distinct().takeLast(DJ_RECENT_TITLES_MAX)
+    }
+
+    private fun SongItem.titleWithArtist(): String {
+        val artist = artists.joinToString(", ") { it.name }.ifBlank { null }
+        return if (artist == null) title else "$title by $artist"
+    }
+
+    private suspend fun glideBeatmatchBack(fromSpeed: Float) {
+        val target = player.playbackSpeed()
+        if (fromSpeed != target) {
+            for (i in 1..DJ_GLIDE_STEPS) {
+                val t = i / DJ_GLIDE_STEPS.toFloat()
+                val eased = t * t * (3f - 2f * t)
+                player.setCurrentPlaybackBeatmatchTransient(fromSpeed + (target - fromSpeed) * eased)
+                delay(DJ_GLIDE_TOTAL_MS / DJ_GLIDE_STEPS)
+            }
+            player.setCurrentPlaybackBeatmatchTransient(target)
+        }
+        djAppliedBeatmatchSpeed = null
     }
 
     // Skipping during an audible fade finishes it quickly and keeps the incoming track playing instead of restarting it.
@@ -956,6 +2050,12 @@ internal class AndroidQueueTransitions(
     fun cancelAndroidCrossfade() {
         crossfadeJob?.cancel()
         crossfadeJob = null
+        clearTimedMix()
+        djNextTrackMoved = false
+        djRunUpStarted = false
+        djBeatmatchJob?.cancel()
+        djAppliedBeatmatchSpeed = null
+        player.clearDjTransition()
         crossfadeFramesActive = false
         crossfadeSkip = null
         crossfadeController.cancel()
@@ -1091,6 +2191,8 @@ internal class AndroidQueueTransitions(
             cancelNextTrackPreload()
             return false
         }
+        // A skip during the set-up of a timed mix finds the next track moved to where the mix wanted it.
+        if (djNextTrackMoved) abandonTimedMix()
         val swapped = player.swapToPreloadedQueueNext(token, resource, preloadedQueueSongForPromotion())
         endAutomix("the handover failed".takeUnless { swapped })
         // A render still running is for a change that has now happened.
