@@ -728,8 +728,7 @@ internal class AndroidQueueTransitions(
             return
         }
         val sessionId = queue.queueSessionId
-        val currentVideoId =
-            player.currentPlaybackResource.value?.videoId ?: return
+        val currentVideoId = player.currentPlaybackResource.value?.videoId ?: return
         val nextSong =
             player.songQueue.value
                 .getOrNull(player.currentMediaItemIndex.value + 1)
@@ -745,9 +744,7 @@ internal class AndroidQueueTransitions(
                 videoPlaybackEnabled = Settings.shared.musicVideoPlaybackEnabled,
             )
         val attempt = NextTrackPreloadAttempt(trigger.currentPlaybackInstanceId, nextSong.id, wantNextVideo)
-        if (nextTrackPreloadAttempt == attempt) {
-            return
-        }
+        if (nextTrackPreloadAttempt == attempt) return
         cancelNextTrackPreload(resetAttempt = false)
         nextTrackPreloadAttempt = attempt
         nextTrackPreloadJob =
@@ -1172,7 +1169,6 @@ internal class AndroidQueueTransitions(
     private suspend fun playPlannedAcapella(): Boolean {
         if (!Settings.shared.djStemsEnabled) return false
         val plan = djAcapellaPlanner.planFor(player.currentSong.value?.id) ?: return false
-
         if (nextTrackPreloadToken?.queueSongId != plan.base.id || !canPlayTimedMix(allowRepeat = true)) return false
         djSeparating = true
         try {
