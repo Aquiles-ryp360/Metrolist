@@ -1679,7 +1679,7 @@ class MusicPlayer(
         volumeDb: Float = 0f,
     ): Boolean =
         withContext(Dispatchers.IO) {
-            val voice = AudioPlayer()
+            val voice = AudioPlayer().also { it.setPreferredDevice(preferredDevice) }
             val prepared = runCatching { voice.prepareFile(filePath, startPaused = true) }.getOrDefault(false)
             if (!prepared) {
                 runCatching { voice.close() }
