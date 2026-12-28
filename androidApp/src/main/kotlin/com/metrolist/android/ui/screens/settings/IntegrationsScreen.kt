@@ -49,6 +49,7 @@ fun IntegrationsScreen(
     val playbackSpeed by playerConnection?.playbackSpeedFlow?.collectAsState() ?: remember { mutableFloatStateOf(1f) }
     val isPlaying by playerConnection?.isPlaying?.collectAsState(initial = false) ?: remember { mutableStateOf(false) }
     val isLoading by playerConnection?.isPlaybackLoading?.collectAsState() ?: remember { mutableStateOf(false) }
+    val playlistName by playerConnection?.discordPlaylistName?.collectAsState() ?: remember { mutableStateOf(null) }
     val discordLoginInProgress = DiscordLoginFlow.isActive
     val requestLocalNetworkAccess = rememberLocalNetworkAccessRequest()
 
@@ -82,6 +83,7 @@ fun IntegrationsScreen(
                             isPlaying = isPlaying,
                             playbackSpeed = playbackSpeed,
                             isLoading = isLoading,
+                            playlistName = playlistName,
                         )
                     },
                 onStartDiscordLogin = { session ->
