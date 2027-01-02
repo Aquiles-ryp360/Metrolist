@@ -39,8 +39,7 @@ data class DjTrackHands(
  * [blendSeconds] is the crossfade length, [beatmatch]/[matchKey] ask the engine to lock tempo and
  * respect the Camelot wheel, [effects] names the transition effects to apply (a subset of
  * [DjEffect]), and [cutEarly]/[cutAtSeconds] let the brain end the outgoing track before its natural
- * end, like a real DJ. [mode] is the way of mixing it picked among the ones offered to it, null when none were or it
- * named none of them. [reason] is a short human line for diagnostics.
+ * end, like a real DJ. [reason] is a short human line for diagnostics.
  */
 data class DjMixPlan(
     val blendSeconds: Int,
@@ -50,7 +49,6 @@ data class DjMixPlan(
     val cutEarly: Boolean,
     val cutAtSeconds: Int,
     val reason: String,
-    val mode: DjMixMode? = null,
 )
 
 /** One upcoming track the brain may pick as the next to play, by metadata only. */
@@ -86,6 +84,8 @@ object DjEffect {
  *
  * [planTransition] is read-first: it returns a plan the caller logs and (later) executes, so the
  * brain's judgement can be confirmed before it is handed control of the audio.
+ *
+ * [planSet] plans several songs with one request. [DjSetDirector] decides when that is needed.
  */
 class DjAiSetOracle(
     private val client: LyricsTranslationClient,
@@ -96,11 +96,7 @@ class DjAiSetOracle(
         compatibilitySummary: String,
         maxBlendSeconds: Int,
         credentials: DjAiCredentials,
-        bold: Boolean = false,
-        specialModes: List<DjMixMode> = emptyList(),
-        recentModes: List<DjMixMode> = emptyList(),
     ): DjMixPlan? {
-        val modes = if (specialModes.isEmpty()) emptyList() else listOf(DjMixMode.BLEND) + specialModes
         val systemPrompt =
             "You are the brain of an AI DJ inside a music player, mixing one continuous set like a real club " +
                 "DJ. You never touch the audio; you direct the DSP engine — your hands — and it executes your " +
@@ -123,76 +119,32 @@ class DjAiSetOracle(
                 "- effects: any of ${DjEffect.all.joinToString(", ")}. Never let two basslines play at once, so " +
                 "include bass_swap on every real blend; filter_out high-passes the outgoing late in the blend; " +
                 "echo adds a tail.\n" +
-                (
-                    if (bold) {
-                        "- cutEarly + cutAtSeconds (TEST MODE, be aggressive): cut the outgoing track before it " +
-                            "finishes on MOST transitions, even when it mixes smoothly, so the mid-song cut is clearly " +
-                            "audible. Set cutEarly true and cutAtSeconds to about 60-75% of the outgoing track's length " +
-                            "(later than now, before its end). Only skip the cut with a strong musical reason.\n\n"
-                    } else {
-                        "- cutEarly + cutAtSeconds: a real DJ need not play every track to its end — optionally cut the " +
-                            "outgoing before its natural end when the energy calls for it, giving the second to cut at.\n\n"
-                    }
-                ) +
-                (if (modes.isEmpty()) "" else modeInstructions(specialModes)) +
+                "- cutEarly + cutAtSeconds: a real DJ need not play every track to its end — optionally cut the " +
+                "outgoing before its natural end when the energy calls for it, giving the second to cut at.\n\n" +
                 "Keep the energy flowing: prefer mixing tracks of similar energy, read a small tempo rise as a " +
                 "lift and a drop as an ease-off, and avoid jarring jumps. Answer only with the structured fields " +
                 "plus a short reason."
         val userPrompt =
             "Outgoing track: ${describe(outgoing)}.\n" +
                 "Incoming track: ${describe(incoming)}.\n" +
-                "Engine compatibility: $compatibilitySummary.\n" +
-                (
-                    if (modes.isEmpty()) {
-                        ""
-                    } else {
-                        "How the last transitions were mixed, oldest first: " +
-                            "${recentModes.joinToString(", ") { it.id }.ifEmpty { "none yet" }}.\n"
-                    }
-                ) +
-                "\n" +
+                "Engine compatibility: $compatibilitySummary.\n\n" +
                 "Give the transition plan."
         val content =
-            ask("plan", credentials) {
+            ask("plan", credentials) { model ->
                 client.askStructured(
                     provider = credentials.provider,
                     apiKey = credentials.apiKey,
                     baseUrl = credentials.baseUrl,
-                    model = credentials.model,
+                    model = model,
                     systemPrompt = systemPrompt,
                     userPrompt = userPrompt,
                     schemaName = "dj_mix_plan",
-                    schema = planSchema(modes),
+                    schema = planSchema(),
                     maxTokens = MAX_TOKENS,
                 )
-            } ?: return null
-        return parse(content, maxBlendSeconds)?.let { plan -> plan.copy(mode = plan.mode?.takeIf { it in modes }) }
+            }.getOrNull() ?: return null
+        return parse(content, maxBlendSeconds)
     }
-
-    private fun modeInstructions(specialModes: List<DjMixMode>): String =
-        "- mode: how this transition is mixed. \"${DjMixMode.BLEND.id}\" is the usual one and uses the fields above. The " +
-            "engine has checked that this pair also allows:\n" +
-            specialModes.joinToString("") { mode ->
-                when (mode) {
-                    DjMixMode.DROP -> {
-                        "  \"${mode.id}\": the outgoing track is filtered, cut one beat short with an echo, and the " +
-                            "incoming one lands at full power on beat 1. For energy and surprise.\n"
-                    }
-
-                    DjMixMode.MASHUP -> {
-                        "  \"${mode.id}\": both tracks play together for several bars, the rhythm of the outgoing under " +
-                            "the melody of the incoming, then a build-up and a drop. For two songs that would be fun " +
-                            "to hear at once.\n"
-                    }
-
-                    // Acapellas are planned songs ahead, by their lyrics.
-                    DjMixMode.ACAPELLA, DjMixMode.BLEND -> {
-                        ""
-                    }
-                }
-            } +
-            "Those are spontaneous moments, not a habit: pick one about one time in three that it is offered, when these " +
-            "two songs in particular call for it, and prefer the one you used longer ago.\n\n"
 
     /**
      * Order the set. Given the current track's measured hands and the upcoming
@@ -238,19 +190,19 @@ class DjAiSetOracle(
                 put("additionalProperties", JsonPrimitive(false))
             }
         val content =
-            ask("next_track", credentials) {
+            ask("next_track", credentials) { model ->
                 client.askStructured(
                     provider = credentials.provider,
                     apiKey = credentials.apiKey,
                     baseUrl = credentials.baseUrl,
-                    model = credentials.model,
+                    model = model,
                     systemPrompt = systemPrompt,
                     userPrompt = userPrompt,
                     schemaName = "dj_next_track",
                     schema = schema,
                     maxTokens = MAX_TOKENS,
                 )
-            } ?: return null
+            }.getOrNull() ?: return null
         val chosen =
             runCatching {
                 Json
@@ -263,30 +215,28 @@ class DjAiSetOracle(
     }
 
     /**
-     * Acapella mixes: read the lyrics of the upcoming [tracks] and choose which phrase of one to sing over which other,
-     * among the pairs in [fits] that can be mixed at all. Null when the AI did not answer.
+     * Plans the songs that [brief] asks for, and picks acapellas if it asks for those, with a single request. What to say, how
+     * a song comes in and what should follow it depend little on the songs around it, so they can be decided in advance.
      */
-    suspend fun chooseAcapellas(
-        tracks: List<DjSungTrack>,
-        fits: List<DjAcapellaFit>,
+    suspend fun planSet(
+        brief: DjSetBrief,
         credentials: DjAiCredentials,
-    ): List<DjAcapellaIdea>? {
-        val userPrompt = djAcapellaUserPrompt(tracks, fits)
-        val content =
-            ask("acapella (${userPrompt.length} chars)", credentials) {
-                client.askStructured(
-                    provider = credentials.provider,
-                    apiKey = credentials.apiKey,
-                    baseUrl = credentials.baseUrl,
-                    model = credentials.model,
-                    systemPrompt = DJ_ACAPELLA_SYSTEM_PROMPT,
-                    userPrompt = userPrompt,
-                    schemaName = "dj_acapella_mixes",
-                    schema = djAcapellaSchema(),
-                    maxTokens = ACAPELLA_MAX_TOKENS,
-                )
-            } ?: return null
-        return parseDjAcapellaIdeas(content, tracks, fits)
+    ): Result<DjSetAnswer> {
+        val userPrompt = djSetUserPrompt(brief, ::describe)
+        val subject = "${brief.wanted.size} songs${if (brief.acapella == null) "" else " and acapellas"}"
+        return ask("set for $subject (${userPrompt.length} chars)", credentials) { model ->
+            client.askStructured(
+                provider = credentials.provider,
+                apiKey = credentials.apiKey,
+                baseUrl = credentials.baseUrl,
+                model = model,
+                systemPrompt = djSetSystemPrompt(brief),
+                userPrompt = userPrompt,
+                schemaName = "dj_set_plan",
+                schema = djSetSchema(brief),
+                maxTokens = SET_MAX_TOKENS,
+            )
+        }.mapCatching { content -> checkNotNull(parseDjSetAnswer(content, brief)) { "The AI planned none of the songs" } }
     }
 
     /**
@@ -303,18 +253,11 @@ class DjAiSetOracle(
         language: String,
         voices: List<DjVoice>,
         credentials: DjAiCredentials,
-        bold: Boolean = false,
         lastVoiceId: String? = null,
         recentLines: List<String> = emptyList(),
-        lyricsExcerpt: String? = null,
         mustSpeak: Boolean = false,
     ): DjNarration? {
         if (voices.isEmpty()) return null
-        val voiceList =
-            voices.joinToString("\n") { voice ->
-                val labels = voice.labels.entries.joinToString(", ") { (k, v) -> "$k: $v" }
-                "- id ${voice.id}: ${voice.name}${if (labels.isBlank()) "" else " ($labels)"}"
-            }
         val recent =
             recentTitles
                 .filter { it.isNotBlank() }
@@ -324,48 +267,13 @@ class DjAiSetOracle(
         val systemPrompt =
             "You are the voice of an AI radio DJ. Occasionally you say a spoken line over the intro of " +
                 "the track coming up, like a real radio or club DJ hosting the set. Rules:\n" +
-                "- Speak in $language. Write the line in that language only, whatever language the track names are in.\n" +
-                "- Vary the length from line to line, the way a radio host does: often a quick hand-off of a few " +
-                "words that just names the artist or the track; sometimes one natural sentence; and now and then a " +
-                "longer, atmospheric comment of two or three sentences (at most about 40 words) that sets the scene " +
-                "with the moment, the mood of the set or the song coming up. Pick the length that fits this song and " +
-                "moment, and do not repeat the length of your recent lines.\n" +
-                "- Sound natural: no robotic reading of metadata, no track durations or BPM, no emojis or stage " +
-                "directions.\n" +
-                "- The line is read aloud by text-to-speech, so write exactly how it should sound. Spell out " +
-                "stylized titles and names the way they are pronounced: expand 'x' to 'por' (\"solo x ti\" → " +
-                "\"solo por ti\"), read '&' as 'and'/'y', turn leetspeak or odd casing into normal words, and " +
-                "drop symbols that would be read literally. Keep the name recognizable but speakable.\n" +
-                "- Fit the moment and the vibe, and vary what you draw on from line to line: the set so far (the " +
-                "run of tracks and artists already played and where the energy or genre is heading), the track or " +
-                "artist coming up, or now and then the time of day or season. Do not open every line the same way — " +
-                "leaning on the day or time each time gets stale.\n" +
-                "- When an excerpt of the upcoming song's lyrics is given, you may let its theme or mood inspire the " +
-                "line — but treat it as just one option alongside the set so far, the artist and the moment, and keep " +
-                "varying which you lean on so it never becomes lyric-commentary every time. Never quote the lyrics " +
-                "verbatim.\n" +
-                "- Do not reuse the wording, opening or angle of your recent lines; each one should feel fresh.\n" +
-                "- Choose a voice from the list whose labels (gender, age, accent, mood) fit the vibe, and vary it " +
-                "across the set: alternate between male and female voices rather than always using the same one" +
-                (lastVoiceId?.let { ", and avoid repeating the last voice ($it)" } ?: "") +
-                ".\n" +
-                "- volume is how loud the line is heard. It is \"normal\" for most lines. Only now and then, when the moment " +
-                "asks for it, use \"softer\" for an intimate line or \"louder\" for an excited one.\n" +
+                djLineRules(language, lastVoiceId) +
                 (
-                    when {
-                        mustSpeak -> {
-                            "- The set has been quiet for a while: you must speak this time (speak=true).\n"
-                        }
-
-                        bold -> {
-                            "- Speak on most transitions (speak=true) so the set feels hosted; stay silent only when a " +
-                                "line would clearly intrude.\n"
-                        }
-
-                        else -> {
-                            "- Speak on roughly every other transition (speak=true about half the time) so the set " +
-                                "feels hosted; stay silent when a line would intrude or you just spoke.\n"
-                        }
+                    if (mustSpeak) {
+                        "- The set has been quiet for a while: you must speak this time (speak=true).\n"
+                    } else {
+                        "- Speak on roughly every other transition (speak=true about half the time) so the set " +
+                            "feels hosted; stay silent when a line would intrude or you just spoke.\n"
                     }
                 ) +
                 "Answer only with the structured fields."
@@ -375,14 +283,12 @@ class DjAiSetOracle(
                 .takeIf { it.isNotEmpty() }
                 ?.joinToString("; ")
                 .orEmpty()
-        val lyrics = lyricsExcerpt?.trim().orEmpty()
         val userPrompt =
             "Track coming up: ${describe(incoming)}.\n" +
                 (if (recent.isBlank()) "" else "Set so far (most recent last): $recent.\n") +
                 (if (recentLineList.isBlank()) "" else "Your recent lines, do not echo them: $recentLineList.\n") +
-                (if (lyrics.isBlank()) "" else "A few lines of the upcoming song's lyrics, for theme only: $lyrics\n") +
                 "The moment: $timeContext.\n" +
-                "Available voices:\n$voiceList\n\n" +
+                "Available voices:\n${djVoiceList(voices)}\n\n" +
                 "Decide whether to speak, and if so the line and the voice id."
         val schema =
             buildJsonObject {
@@ -406,54 +312,50 @@ class DjAiSetOracle(
                 put("additionalProperties", JsonPrimitive(false))
             }
         val content =
-            ask("narration", credentials) {
+            ask("narration", credentials) { model ->
                 client.askStructured(
                     provider = credentials.provider,
                     apiKey = credentials.apiKey,
                     baseUrl = credentials.baseUrl,
-                    model = credentials.model,
+                    model = model,
                     systemPrompt = systemPrompt,
                     userPrompt = userPrompt,
                     schemaName = "dj_narration",
                     schema = schema,
                     maxTokens = NARRATION_MAX_TOKENS,
                 )
-            } ?: return null
+            }.getOrNull() ?: return null
         val parsed = runCatching { Json.parseToJsonElement(content).jsonObject }.getOrNull() ?: return null
         // When a line is forced, take any text the model wrote even if it still answered speak=false.
         if (!mustSpeak && parsed["speak"]?.jsonPrimitive?.booleanOrNull != true) return null
-        val text =
-            parsed["text"]
-                ?.jsonPrimitive
-                ?.contentOrNull
-                ?.trim()
-                .orEmpty()
-        if (text.isBlank()) return null
-        val requestedVoice = parsed["voiceId"]?.jsonPrimitive?.contentOrNull
-        val voiceId = voices.firstOrNull { it.id == requestedVoice }?.id ?: voices.first().id
-        // A model that leaves it out, or makes one up, gets the usual volume.
-        val requestedVolume = (parsed["volume"] as? JsonPrimitive)?.contentOrNull
-        val volume = DjLineVolume.entries.firstOrNull { it.id == requestedVolume } ?: DjLineVolume.NORMAL
-        return DjNarration(text, voiceId, volume)
+        return readLine(parsed, voices)
     }
 
+    // A model whose quota is used up is not asked at all. The request that found out is not repeated with another model either:
+    // the next one goes to that.
     private suspend fun ask(
         label: String,
         credentials: DjAiCredentials,
-        request: suspend () -> Result<String>,
-    ): String? {
+        request: suspend (model: String) -> Result<String>,
+    ): Result<String> {
+        val model =
+            DjAiQuota.modelsFor(credentials).firstOrNull() ?: run {
+                DjDiagnostics.log { "ai $label not asked: every model is paused after its quota ran out" }
+                return Result.failure(IllegalStateException("AI quota used up"))
+            }
         val started = TimeSource.Monotonic.markNow()
-        val result = request()
+        val result = request(model)
+        val pausedSeconds = DjAiQuota.pauseIfExhausted(credentials, model, result.exceptionOrNull())
         DjDiagnostics.log {
             val outcome =
                 result.fold(
                     { "ok ${it.length} chars" },
                     { "error ${DjDiagnostics.describeError(it, credentials.apiKey)}" },
                 )
-            "ai $label provider=${credentials.provider} model=${credentials.model} " +
-                "${started.elapsedNow().inWholeMilliseconds}ms $outcome"
+            "ai $label provider=${credentials.provider} model=$model " +
+                "${started.elapsedNow().inWholeMilliseconds}ms $outcome${pausedSeconds?.let { ", paused ${it}s" }.orEmpty()}"
         }
-        return result.getOrNull()
+        return result
     }
 
     private fun describe(hands: DjTrackHands): String {
@@ -469,7 +371,7 @@ class DjAiSetOracle(
 
     private fun percent(value: Float?): String = value?.let { "${(it * 100).roundToInt()}%" } ?: "n/a"
 
-    private fun planSchema(modes: List<DjMixMode>): JsonObject =
+    private fun planSchema(): JsonObject =
         buildJsonObject {
             put("type", JsonPrimitive("object"))
             put(
@@ -493,25 +395,14 @@ class DjAiSetOracle(
                     )
                     put("cutEarly", boolField())
                     put("cutAtSeconds", intField())
-                    if (modes.isNotEmpty()) {
-                        put(
-                            "mode",
-                            buildJsonObject {
-                                put("type", JsonPrimitive("string"))
-                                put("enum", JsonArray(modes.map { JsonPrimitive(it.id) }))
-                            },
-                        )
-                    }
                     put("reason", buildJsonObject { put("type", JsonPrimitive("string")) })
                 },
             )
             put(
                 "required",
                 JsonArray(
-                    (
-                        listOf("blendSeconds", "beatmatch", "matchKey", "effects", "cutEarly", "cutAtSeconds") +
-                            listOfNotNull("mode".takeIf { modes.isNotEmpty() }) + "reason"
-                    ).map(::JsonPrimitive),
+                    listOf("blendSeconds", "beatmatch", "matchKey", "effects", "cutEarly", "cutAtSeconds", "reason")
+                        .map(::JsonPrimitive),
                 ),
             )
             put("additionalProperties", JsonPrimitive(false))
@@ -541,7 +432,6 @@ class DjAiSetOracle(
                 cutEarly = obj.bool("cutEarly"),
                 cutAtSeconds = obj.int("cutAtSeconds").coerceAtLeast(0),
                 reason = obj["reason"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-                mode = obj["mode"]?.jsonPrimitive?.contentOrNull?.let { id -> DjMixMode.entries.firstOrNull { it.id == id } },
             )
         }.getOrNull()
 
@@ -558,7 +448,7 @@ class DjAiSetOracle(
         // A spoken line of up to about 40 words plus the voice choice, with headroom for thinking models.
         private const val NARRATION_MAX_TOKENS = 400
 
-        // Up to three short mixes, with headroom for thinking models.
-        private const val ACAPELLA_MAX_TOKENS = 4_000
+        // Up to 17 short plans with their lines and up to three acapellas, with headroom for thinking models.
+        private const val SET_MAX_TOKENS = 8_000
     }
 }

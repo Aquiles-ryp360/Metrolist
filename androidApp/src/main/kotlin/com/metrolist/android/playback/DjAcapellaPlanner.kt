@@ -7,9 +7,9 @@ import com.metrolist.shared.model.isLive
 import com.metrolist.shared.model.isPodcast
 import com.metrolist.shared.playback.DJ_SURE_DOWNBEAT
 import com.metrolist.shared.playback.DjAcapellaFit
+import com.metrolist.shared.playback.DjAcapellaIdea
+import com.metrolist.shared.playback.DjAcapellaQuestion
 import com.metrolist.shared.playback.DjAcapellaTest
-import com.metrolist.shared.playback.DjAiCredentials
-import com.metrolist.shared.playback.DjAiSetOracle
 import com.metrolist.shared.playback.DjDiagnostics
 import com.metrolist.shared.playback.DjLyricLine
 import com.metrolist.shared.playback.DjStem
@@ -55,9 +55,10 @@ internal class DjAcapellaPlanner(
     private val scope: CoroutineScope,
     private val separator: DjStemSeparator,
     private val store: DjAcapellaStore,
-    private val oracle: () -> DjAiSetOracle,
     private val lyrics: () -> LyricsRepository?,
-    private val credentials: () -> DjAiCredentials?,
+    private val hasAi: () -> Boolean,
+    /** Lets the AI pick phrases of these songs, whose tracks are in the question in the same order. Null without an answer. */
+    private val choose: suspend (List<SongItem>, DjAcapellaQuestion) -> List<DjAcapellaIdea>?,
     /** The current song and those after it, in order. */
     private val queue: () -> List<SongItem>,
     private val isPlaying: () -> Boolean,
@@ -541,7 +542,7 @@ internal class DjAcapellaPlanner(
         val songs = candidates()
         val ids = songs.map { it.id }.toSet()
         if (ids.size < 2 || (ids - consideredIds).size < minOf(MIN_NEW_SONGS, ids.size)) return
-        val credentials = credentials() ?: return
+        if (!hasAi()) return
         val analyses = measured(songs)
         val fits = fits(songs, analyses).sortedByDescending { isInKey(it, analyses) }
         val involved = fits.flatMap { listOf(it.voice, it.base) }.toSet()
@@ -564,7 +565,7 @@ internal class DjAcapellaPlanner(
         }
         askedDuringId = currentId
         if (sung.isEmpty()) return
-        val ideas = withContext(Dispatchers.IO) { oracle().chooseAcapellas(tracks, sung, credentials) }
+        val ideas = choose(songs, DjAcapellaQuestion(tracks, sung))
         if (ideas == null) {
             DjDiagnostics.log { "acapella plan: no AI answer, trying again when the next song starts" }
             return

@@ -1,9 +1,6 @@
 package com.metrolist.shared.playback
 
-import com.metrolist.shared.api.lyrics.AiProtocol
-import com.metrolist.shared.api.lyrics.AiProviderPresets
 import com.metrolist.shared.api.lyrics.LyricsTranslationClient
-import com.metrolist.shared.api.lyrics.LyricsTranslationHttpException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -15,7 +12,6 @@ import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
-import kotlin.time.Clock
 import kotlin.time.TimeSource
 
 /**
@@ -36,15 +32,13 @@ data class DjAiCredentials(
  * missing answer only leaves the offline confidence untouched.
  *
  * Answers are cached per track so the rate-limited AI is queried at most once per song. A model
- * that answers HTTP 429 is put on cooldown for as long as the provider asks and, on Gemini, the
- * lookup moves to the provider's lighter default model, which has its own free-tier quota. Failed
- * lookups are not cached, so a song can still be corroborated once the quota recovers.
+ * that answers HTTP 429 is paused and, on Gemini, the lookup moves to the provider's lighter
+ * default model (see [DjAiQuota]). Failed lookups are not cached, so a song can still be corroborated once the quota recovers.
  */
 class DjAiBpmOracle(
     private val client: LyricsTranslationClient,
 ) {
     private val cache = mutableMapOf<String, Float?>()
-    private val cooldownUntil = mutableMapOf<String, Long>()
     private val mutex = Mutex()
 
     suspend fun bpmFor(
@@ -60,13 +54,6 @@ class DjAiBpmOracle(
         DjDiagnostics.log { "ai bpm answer for $videoId: ${bpm ?: "unparsed"}" }
         mutex.withLock { cache[videoId] = bpm }
         return bpm
-    }
-
-    /** The configured model first, then (on Gemini) the provider's lighter default as a fallback. */
-    private fun modelsFor(credentials: DjAiCredentials): List<String> {
-        val isGemini = AiProviderPresets.protocolFor(credentials.provider, credentials.baseUrl, credentials.model) == AiProtocol.GEMINI
-        val fallback = AiProviderPresets.find("Gemini")?.defaultModel?.takeIf { isGemini }
-        return listOfNotNull(credentials.model, fallback).filter(String::isNotBlank).distinct()
     }
 
     private suspend fun query(
@@ -91,9 +78,7 @@ class DjAiBpmOracle(
                 put("required", JsonArray(listOf(JsonPrimitive("bpm"))))
                 put("additionalProperties", JsonPrimitive(false))
             }
-        for (model in modelsFor(credentials)) {
-            val now = Clock.System.now().toEpochMilliseconds()
-            if (mutex.withLock { (cooldownUntil[model] ?: 0L) > now }) continue
+        for (model in DjAiQuota.modelsFor(credentials)) {
             var attempt = 0
             while (attempt < MAX_ATTEMPTS) {
                 val started = TimeSource.Monotonic.markNow()
@@ -120,14 +105,9 @@ class DjAiBpmOracle(
                         "${started.elapsedNow().inWholeMilliseconds}ms $outcome"
                 }
                 result.getOrNull()?.let { return it }
-                val error = result.exceptionOrNull()
-                if (error is LyricsTranslationHttpException && error.statusCode == 429) {
-                    // Retrying an exhausted quota only burns more of it: park this model and try the next.
-                    val until = rateLimitedUntil(error, Clock.System.now().toEpochMilliseconds())
-                    mutex.withLock { cooldownUntil[model] = until }
-                    DjDiagnostics.log {
-                        "ai bpm model=$model rate limited, paused ${(until - Clock.System.now().toEpochMilliseconds()) / 1_000}s"
-                    }
+                val pausedSeconds = DjAiQuota.pauseIfExhausted(credentials, model, result.exceptionOrNull())
+                if (pausedSeconds != null) {
+                    DjDiagnostics.log { "ai bpm model=$model rate limited, paused ${pausedSeconds}s" }
                     break
                 }
                 attempt++
@@ -135,25 +115,6 @@ class DjAiBpmOracle(
             }
         }
         return null
-    }
-
-    /**
-     * When a rate-limited model may be asked again: Gemini puts the wait in the body as
-     * `"retryDelay": "37s"`; other providers use the standard headers; a per-day quota without a
-     * hint waits an hour rather than hammering the API every song.
-     */
-    private fun rateLimitedUntil(
-        error: LyricsTranslationHttpException,
-        now: Long,
-    ): Long {
-        RETRY_DELAY
-            .find(error.responseBody)
-            ?.groupValues
-            ?.get(1)
-            ?.toDoubleOrNull()
-            ?.let { return now + (it * 1_000).toLong() }
-        error.retryAtMillis(now)?.let { return it }
-        return now + if ("PerDay" in error.responseBody) DAILY_COOLDOWN_MS else DEFAULT_COOLDOWN_MS
     }
 
     private fun parseBpm(content: String): Float? {
@@ -181,9 +142,6 @@ class DjAiBpmOracle(
 
         // Thinking models (Gemini 2.5) spend output tokens reasoning before the answer.
         private const val MAX_TOKENS = 1_024
-        private const val DEFAULT_COOLDOWN_MS = 60_000L
-        private const val DAILY_COOLDOWN_MS = 3_600_000L
-        private val RETRY_DELAY = Regex("\"retryDelay\"\\s*:\\s*\"(\\d+(?:\\.\\d+)?)s\"")
         private val VALID_BPM = 30..300
         private val BPM_TOKEN = Regex("\\b\\d{2,3}\\b")
     }
